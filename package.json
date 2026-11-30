@@ -21,7 +21,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p scripts/tsconfig.json && tsc -p desk/tsconfig.json",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "desk": "node --disable-warning=ExperimentalWarning desk/src/cli.ts",
+    "desk": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning desk/src/cli.ts",
     "test:desk": "node --disable-warning=ExperimentalWarning --test desk/test/*.test.ts"
   },
   "devDependencies": {
