@@ -1,0 +1,52 @@
+import { newYorkNow, weekStart } from "../core/clock.ts";
+import type { Ledger } from "../core/db.ts";
+import type { DeskConfig } from "../core/types.ts";
+import type { DeskState } from "../risk/riskDesk.ts";
+
+/**
+ * The paper account and today's limits, read from the ledger. Only alerted ideas count toward the
+ * account: vetoed and shadow ideas are graded too, but nobody would have traded them.
+ */
+export function deskState(ledger: Ledger, config: DeskConfig, session: string, now = new Date()): DeskState {
+  const today = newYorkNow(now).date;
+  const monday = weekStart(today);
+  const alerted = ledger.graded({ alertedOnly: true });
+
+  let equity = config.account.size;
+  let peakEquity = equity;
+  let pnlToday = 0;
+  let pnlThisWeek = 0;
+  let lossesToday = 0;
+  const stoppedToday = new Set<string>();
+  for (const g of alerted) {
+    equity += g.worst.pnl;
+    peakEquity = Math.max(peakEquity, equity);
+    if (g.worst.tradeDate === today) {
+      pnlToday += g.worst.pnl;
+      if (g.worst.pnl < 0) lossesToday++;
+      if (g.worst.status === "stop") stoppedToday.add(g.proposal.symbol);
+    }
+    if (g.worst.tradeDate >= monday) pnlThisWeek += g.worst.pnl;
+  }
+
+  const alertsThisSession = ledger.alertsFor(session);
+  const symbolsToday = new Set<string>();
+  for (const a of alertsThisSession) {
+    const symbol = a.proposalId.split(":")[1];
+    if (symbol) symbolsToday.add(symbol);
+  }
+
+  return {
+    equity: Math.round(equity * 100) / 100,
+    peakEquity: Math.round(peakEquity * 100) / 100,
+    pnlToday,
+    pnlThisWeek,
+    lossesToday,
+    alertsToday: alertsThisSession.length,
+    openTrades: 0, // intraday tracking arrives with Sam and minute bars (step 4)
+    symbolsToday,
+    stoppedToday,
+    killSwitch: ledger.getState("kill_switch") === "on",
+    halted: ledger.getState("halted") === "on",
+  };
+}

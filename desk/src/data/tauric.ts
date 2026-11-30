@@ -1,8 +1,8 @@
-import type { Bar } from "./types.ts";
+import { dataFetch } from "../core/guard.ts";
+import type { Bar } from "../core/types.ts";
+import { type DailyBarsProvider, DataError } from "./provider.ts";
 
 const BASE_URL = (process.env.TAURIC_BASE_URL ?? "https://api.tauric.ai").replace(/\/+$/, "");
-
-export class DataError extends Error {}
 
 interface BarsResponse {
   data?: {
@@ -29,7 +29,7 @@ async function get(path: string, query: Record<string, string>): Promise<BarsRes
   for (let attempt = 0; ; attempt++) {
     let response: Response;
     try {
-      response = await fetch(url, { headers: { Authorization: `Bearer ${apiKey()}` } });
+      response = await dataFetch(url, { Authorization: `Bearer ${apiKey()}` });
     } catch (error) {
       if (attempt < 2) {
         await sleep(1000 * 2 ** attempt);
@@ -59,7 +59,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * latest session. Without `start`, one year. Tauric serves at most a year per request, so longer spans
  * are fetched a year at a time.
  */
-export async function dailyBars(symbol: string, start?: string, end?: string): Promise<Bar[]> {
+async function dailyBars(symbol: string, start?: string, end?: string): Promise<Bar[]> {
   const path = `/v1/securities/${encodeURIComponent(symbol)}/history`;
   const byDate = new Map<string, Bar>();
   let cursor: string | undefined = end;
@@ -88,3 +88,5 @@ export async function dailyBars(symbol: string, start?: string, end?: string): P
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
+
+export const tauric: DailyBarsProvider = { name: "Tauric", dailyBars };

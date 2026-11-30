@@ -1,0 +1,86 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { DeskConfig, Genes, Recipe } from "./types.ts";
+
+export const DESK_ROOT = resolve(import.meta.dirname, "..", "..");
+
+export class ConfigError extends Error {}
+
+const GENE_NUMBERS: (keyof Genes)[] = [
+  "trendFast",
+  "trendSlow",
+  "breakoutLookback",
+  "nearExtremePct",
+  "atrPeriod",
+  "entryBufferAtr",
+  "entryRangeAtr",
+  "stopAtr",
+  "target1R",
+  "target2R",
+  "minPrice",
+  "minAvgVolume",
+];
+
+/** A recipe's id: its name and a short hash of its genes, so any changed gene is a new recipe. */
+export function recipeId(name: string, genes: Genes): string {
+  const canonical = JSON.stringify(
+    Object.fromEntries(Object.entries(genes).sort(([a], [b]) => a.localeCompare(b))),
+  );
+  return `${name}@${createHash("sha256").update(canonical).digest("hex").slice(0, 8)}`;
+}
+
+function readJson(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new ConfigError(`could not read ${path}: ${(error as Error).message}`);
+  }
+}
+
+export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskConfig {
+  const config = readJson(path) as DeskConfig & { timezoneLabel?: string };
+  const fail = (what: string) => {
+    throw new ConfigError(`${path}: ${what}`);
+  };
+  if (!Array.isArray(config.watchlist) || config.watchlist.length === 0)
+    fail('"watchlist" needs at least one symbol');
+  if (!(config.account?.size > 0)) fail('"account.size" must be a positive number');
+  if (!/^\d{2}:\d{2}$/.test(config.outBy ?? "")) fail('"outBy" must look like "13:45"');
+  for (const [key, value] of Object.entries(config.risk ?? {})) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+      fail(`risk.${key} must be a number`);
+  }
+  config.watchlist = config.watchlist.map((s) => s.toUpperCase());
+  return config;
+}
+
+export function loadRecipes(dir = join(DESK_ROOT, "recipes")): Recipe[] {
+  const recipes: Recipe[] = [];
+  for (const file of readdirSync(dir)
+    .filter((f) => f.endsWith(".json"))
+    .sort()) {
+    const path = join(dir, file);
+    const raw = readJson(path) as Omit<Recipe, "id">;
+    const fail = (what: string) => {
+      throw new ConfigError(`${path}: ${what}`);
+    };
+    if (!/^[a-z0-9-]+$/.test(raw.name ?? "")) fail('"name" must be lowercase letters, digits and hyphens');
+    if (!["champion", "challenger", "retired"].includes(raw.status))
+      fail('"status" must be champion, challenger or retired');
+    if (!raw.genes || !["long", "short"].includes(raw.genes.side)) fail('"genes.side" must be long or short');
+    for (const key of GENE_NUMBERS) {
+      const value = raw.genes[key];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+        fail(`genes.${key} must be a number`);
+    }
+    if (raw.genes.target2R < raw.genes.target1R) fail("genes.target2R must be at least target1R");
+    recipes.push({ ...raw, id: recipeId(raw.name, raw.genes) });
+  }
+  const names = new Set<string>();
+  for (const r of recipes) {
+    if (names.has(r.name)) throw new ConfigError(`two recipes are named "${r.name}"`);
+    names.add(r.name);
+  }
+  return recipes;
+}

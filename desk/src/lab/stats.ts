@@ -1,18 +1,12 @@
-import type { Outcome } from "./types.ts";
-
-export interface Graded {
-  symbol: string;
-  side: string;
-  setup: string;
-  outcome: Outcome;
-}
+import type { Outcome } from "../core/types.ts";
 
 export interface Summary {
-  alerts: number;
+  ideas: number;
   filled: number;
   noFill: number;
-  gapSkip: number;
-  targets: number;
+  expired: number;
+  target2: number;
+  target1: number;
   stops: number;
   closes: number;
   wins: number;
@@ -23,15 +17,13 @@ export interface Summary {
   maxDrawdownR: number;
   pnl: number;
   maxDrawdownPnl: number;
-  bestR: number | null;
-  worstR: number | null;
 }
 
-/** Summarizes graded alerts. Drawdowns follow trade date order. */
-export function summarize(items: readonly Graded[]): Summary {
-  const sorted = [...items].sort((a, b) => a.outcome.tradeDate.localeCompare(b.outcome.tradeDate));
-  const filled = sorted.filter((g) => g.outcome.fill !== null);
-  const rs = filled.map((g) => g.outcome.r);
+/** Summarizes graded outcomes. Drawdowns follow trade date order. */
+export function summarize(outcomes: readonly Outcome[]): Summary {
+  const sorted = [...outcomes].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate));
+  const filled = sorted.filter((o) => o.fill !== null);
+  const rs = filled.map((o) => o.r);
   const gains = rs.filter((r) => r > 0).reduce((a, b) => a + b, 0);
   const losses = -rs.filter((r) => r < 0).reduce((a, b) => a + b, 0);
 
@@ -41,23 +33,23 @@ export function summarize(items: readonly Graded[]): Summary {
   let cumP = 0;
   let peakP = 0;
   let ddP = 0;
-  for (const g of filled) {
-    cumR += g.outcome.r;
+  for (const o of filled) {
+    cumR += o.r;
     peakR = Math.max(peakR, cumR);
     ddR = Math.max(ddR, peakR - cumR);
-    cumP += g.outcome.pnl;
+    cumP += o.pnl;
     peakP = Math.max(peakP, cumP);
     ddP = Math.max(ddP, peakP - cumP);
   }
-
-  const count = (status: Outcome["status"]) => sorted.filter((g) => g.outcome.status === status).length;
+  const count = (status: Outcome["status"]) => sorted.filter((o) => o.status === status).length;
   const wins = rs.filter((r) => r > 0).length;
   return {
-    alerts: sorted.length,
+    ideas: sorted.length,
     filled: filled.length,
     noFill: count("no_fill"),
-    gapSkip: count("gap_skip"),
-    targets: count("target"),
+    expired: count("expired"),
+    target2: count("target2"),
+    target1: count("target1"),
     stops: count("stop"),
     closes: count("close"),
     wins,
@@ -68,8 +60,6 @@ export function summarize(items: readonly Graded[]): Summary {
     maxDrawdownR: ddR,
     pnl: Math.round(cumP * 100) / 100,
     maxDrawdownPnl: Math.round(ddP * 100) / 100,
-    bestR: rs.length ? Math.max(...rs) : null,
-    worstR: rs.length ? Math.min(...rs) : null,
   };
 }
 

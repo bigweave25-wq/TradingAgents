@@ -1,4 +1,4 @@
-import type { Bar } from "./types.ts";
+import type { Bar } from "../core/types.ts";
 
 /** Simple moving average of the last `n` values, or null when there are too few. */
 export function sma(values: readonly number[], n: number): number | null {

@@ -1,0 +1,176 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ricoPropose } from "../agents/rico.ts";
+import { completedBars, dayLabel } from "../core/clock.ts";
+import type { Ledger } from "../core/db.ts";
+import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
+import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { rule } from "../risk/riskDesk.ts";
+import { formatAlert } from "./alert.ts";
+import { recipeRecord } from "./record.ts";
+import { type ReviewResult, review } from "./review.ts";
+import { deskState } from "./state.ts";
+
+export interface ScanResult {
+  review: ReviewResult;
+  session: string | null;
+  alerts: Alert[];
+  /** Champion ideas the Risk Desk turned down, with why. */
+  vetoed: { proposal: Proposal; reasons: string[] }[];
+  /** Challengers' ideas, logged in shadow. */
+  shadow: number;
+  /** Ideas already logged by an earlier scan of the same session. */
+  repeats: number;
+  dataErrors: string[];
+  watchOnly: string | null;
+  alertFile: string | null;
+}
+
+/**
+ * The morning run: grade what finished, then Rico proposes, the Risk Desk rules, and approved champion
+ * ideas become alerts. Every idea is logged, whatever happens to it. Nothing is ever ordered.
+ */
+export async function morningScan(opts: {
+  ledger: Ledger;
+  config: DeskConfig;
+  recipes: readonly Recipe[];
+  provider: DailyBarsProvider;
+  alertsDir: string;
+  now?: Date;
+}): Promise<ScanResult> {
+  const { ledger, config, recipes, provider } = opts;
+  const now = opts.now ?? new Date();
+  const reviewed = await review(ledger, config, provider, now);
+
+  const bars = new Map<string, Bar[]>();
+  const dataErrors = [...reviewed.skipped];
+  for (const symbol of config.watchlist) {
+    try {
+      bars.set(symbol, completedBars(await provider.dailyBars(symbol), now));
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      dataErrors.push(`${symbol}: ${error.message}`);
+    }
+  }
+  // The session the alerts are for follows the latest finished session. A symbol whose data stops
+  // earlier is left out rather than planned from stale bars.
+  const session =
+    [...bars.values()]
+      .map((b) => b.at(-1)?.date ?? "")
+      .sort()
+      .at(-1) || null;
+  for (const [symbol, series] of bars) {
+    if (series.at(-1)?.date !== session) {
+      dataErrors.push(`${symbol}: no bar for ${session}, left out`);
+      bars.delete(symbol);
+    }
+  }
+
+  const result: ScanResult = {
+    review: reviewed,
+    session,
+    alerts: [],
+    vetoed: [],
+    shadow: 0,
+    repeats: 0,
+    dataErrors,
+    watchOnly: null,
+    alertFile: null,
+  };
+  if (!session) return result;
+
+  const runId = ledger.startRun("scan", `session after ${session}`);
+  const state = deskState(ledger, config, session, now);
+  const byId = new Map(recipes.map((r) => [r.id, r]));
+
+  for (const idea of ricoPropose(bars, recipes)) {
+    if (ledger.hasProposal(idea.recipeId, idea.symbol, idea.basedOn)) {
+      result.repeats++;
+      continue;
+    }
+    const proposal: Proposal = {
+      ...idea,
+      id: `${idea.basedOn}:${idea.symbol}:${idea.recipeId}`,
+      runId,
+    };
+    const ruling = rule(proposal, state, config);
+    result.watchOnly ??= ruling.watchOnly;
+
+    if (idea.recipeStatus !== "champion") {
+      ledger.addProposal(proposal, ruling.shares, "shadow");
+      ledger.addVerdict({
+        proposalId: proposal.id,
+        by: "desk",
+        kind: "comment",
+        reason: "challenger idea: graded in shadow, never alerted",
+      });
+      result.shadow++;
+      continue;
+    }
+    if (!ruling.approved) {
+      ledger.addProposal(proposal, ruling.shares, "vetoed");
+      ledger.addVerdict({
+        proposalId: proposal.id,
+        by: "risk-desk",
+        kind: "veto",
+        reason: ruling.vetoes.join("; "),
+      });
+      result.vetoed.push({ proposal, reasons: ruling.vetoes });
+      continue;
+    }
+
+    const recipe = byId.get(proposal.recipeId);
+    const text = formatAlert(
+      proposal,
+      ruling,
+      config,
+      state.equity,
+      recipeRecord(ledger, proposal.recipeId),
+      "Rico",
+    );
+    const alert: Alert = {
+      id: `alert:${proposal.id}`,
+      proposalId: proposal.id,
+      shares: ruling.shares,
+      riskDollars: ruling.riskDollars,
+      outBy: config.outBy,
+      text,
+      createdAt: now.toISOString(),
+    };
+    ledger.addProposal(proposal, ruling.shares, "alerted");
+    ledger.addVerdict({
+      proposalId: proposal.id,
+      by: "risk-desk",
+      kind: "approve",
+      reason: `${ruling.shares} shares, $${ruling.riskDollars.toFixed(2)} at risk (${recipe?.name ?? proposal.recipeId})`,
+    });
+    ledger.addAlert(alert);
+    result.alerts.push(alert);
+    state.alertsToday++;
+    (state.symbolsToday as Set<string>).add(proposal.symbol);
+  }
+  ledger.finishRun(
+    runId,
+    `${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.shadow} shadow`,
+  );
+
+  result.alertFile = writeAlertFile(opts.alertsDir, session, ledger.alertsFor(session), result);
+  return result;
+}
+
+/** Today's alerts as a Markdown file: the morning's record, and what a phone message will carry. */
+function writeAlertFile(dir: string, session: string, alerts: readonly Alert[], result: ScanResult): string {
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${session}.md`);
+  const lines = [`# Alerts for the session after ${dayLabel(session)} (${session})`, ""];
+  if (alerts.length === 0) lines.push("No alerts.", "");
+  for (const a of alerts) lines.push("```text", a.text, "```", "");
+  if (result.vetoed.length) {
+    lines.push("## Turned down by the Risk Desk", "");
+    for (const v of result.vetoed)
+      lines.push(`- ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
+    lines.push("");
+  }
+  writeFileSync(path, lines.join("\n"));
+  return path;
+}

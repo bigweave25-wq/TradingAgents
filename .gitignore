@@ -4,4 +4,4 @@ coverage/
 *.log
 .env
 dist-bin/
-scanner/data/
+desk/data/

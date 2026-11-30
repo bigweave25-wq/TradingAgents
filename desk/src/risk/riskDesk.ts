@@ -1,0 +1,110 @@
+import type { DeskConfig, Proposal } from "../core/types.ts";
+
+/**
+ * The Risk Desk: plain code that no agent can talk past. It sizes every trade and vetoes anything that
+ * breaks a limit in blueprint.md. A veto cannot be outvoted.
+ */
+
+/** Where the paper account stands when the Risk Desk rules. */
+export interface DeskState {
+  /** Paper account value: the starting size plus every graded alert's profit or loss. */
+  equity: number;
+  /** The highest the paper account has been. */
+  peakEquity: number;
+  /** Realized profit or loss today and this week (negative is a loss). */
+  pnlToday: number;
+  pnlThisWeek: number;
+  lossesToday: number;
+  alertsToday: number;
+  openTrades: number;
+  /** Symbols already alerted today: one entry per stock per day. */
+  symbolsToday: ReadonlySet<string>;
+  /** Symbols stopped out today: no re-entry. */
+  stoppedToday: ReadonlySet<string>;
+  killSwitch: boolean;
+  /** Set when the account fell `drawdownHaltPct` from its high; only `desk resume` clears it. */
+  halted: boolean;
+}
+
+export interface RiskRuling {
+  approved: boolean;
+  shares: number;
+  riskDollars: number;
+  /** Every limit the proposal broke. Empty when approved. */
+  vetoes: string[];
+  /** The desk is watch-only for the rest of the day or week: nothing will be approved. */
+  watchOnly: string | null;
+}
+
+const pct = (x: number) => `${Number(x.toFixed(2))}%`;
+const money = (x: number) => `$${x.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+
+/** Why the whole desk is watch-only right now, or null. Checked before any single trade. */
+export function deskStop(state: DeskState, config: DeskConfig): string | null {
+  const r = config.risk;
+  const base = config.account.size;
+  if (state.killSwitch) return "the kill switch is on";
+  if (state.halted)
+    return `the paper account fell ${pct(r.drawdownHaltPct)} from its high; run "desk resume" to restart`;
+  if (
+    state.peakEquity > 0 &&
+    (state.peakEquity - state.equity) / state.peakEquity >= r.drawdownHaltPct / 100
+  ) {
+    return `the paper account is ${pct(r.drawdownHaltPct)} or more below its high`;
+  }
+  if (-state.pnlToday >= (base * r.dailyStopPct) / 100)
+    return `the daily stop (${pct(r.dailyStopPct)}) was hit`;
+  if (-state.pnlThisWeek >= (base * r.weeklyStopPct) / 100)
+    return `the weekly stop (${pct(r.weeklyStopPct)}) was hit`;
+  if (state.lossesToday >= r.maxLossesPerDay) return `${state.lossesToday} losing trades today`;
+  if (state.alertsToday >= r.maxAlertsPerDay)
+    return `the daily budget of ${r.maxAlertsPerDay} alerts is spent`;
+  return null;
+}
+
+export function rule(p: Proposal, state: DeskState, config: DeskConfig): RiskRuling {
+  const r = config.risk;
+  const watchOnly = deskStop(state, config);
+  const vetoes: string[] = watchOnly ? [`watch-only: ${watchOnly}`] : [];
+
+  const dir = p.side === "long" ? 1 : -1;
+  const far = p.side === "long" ? p.entryHigh : p.entryLow;
+  const riskPerShare = dir * (far - p.stop);
+  const reward = dir * (p.target1 - far);
+
+  if (!(riskPerShare > 0)) vetoes.push("no valid stop beyond the entry");
+  if (!config.outBy) vetoes.push("no out-by time");
+  if (p.lastClose < r.minPrice) vetoes.push(`price ${money(p.lastClose)} is under ${money(r.minPrice)}`);
+  if (p.avgVolume < r.minAvgVolume) {
+    vetoes.push(
+      `average volume ${p.avgVolume.toLocaleString("en-US")} is under ${r.minAvgVolume.toLocaleString("en-US")}`,
+    );
+  }
+  // Prices are in cents, so allow half a cent of rounding.
+  if (riskPerShare > 0 && reward < r.minRewardRisk * riskPerShare - 0.005) {
+    vetoes.push(`target 1 is ${(reward / riskPerShare).toFixed(2)}x the risk, under ${r.minRewardRisk}x`);
+  }
+  const roundTripCost = 2 * far * (config.costs.slippageBps / 10_000) + 2 * config.costs.commissionPerShare;
+  if (reward < r.minRewardToCost * roundTripCost) {
+    vetoes.push(`target 1 is under ${r.minRewardToCost}x the round-trip cost`);
+  }
+  if (state.symbolsToday.has(p.symbol)) vetoes.push(`${p.symbol} already has an alert today`);
+  if (state.stoppedToday.has(p.symbol)) vetoes.push(`${p.symbol} was stopped out today: no re-entry`);
+
+  // Size: lose `riskPerTradePct` of the account at the stop, never more than `maxPositionPct` of it in
+  // one stock, and no margin. Sized on the far end of the entry range, the worst fill allowed.
+  let shares = 0;
+  if (riskPerShare > 0 && far > 0) {
+    const byRisk = Math.floor((state.equity * r.riskPerTradePct) / 100 / riskPerShare);
+    const byPosition = Math.floor((state.equity * r.maxPositionPct) / 100 / far);
+    shares = Math.max(0, Math.min(byRisk, byPosition));
+    if (shares === 0) vetoes.push("the account is too small for even one share at this risk");
+  }
+  return {
+    approved: vetoes.length === 0,
+    shares,
+    riskDollars: Math.round(shares * Math.max(riskPerShare, 0) * 100) / 100,
+    vetoes,
+    watchOnly,
+  };
+}
