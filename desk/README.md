@@ -116,10 +116,21 @@ day-trade setups need intraday levels and minute bars, which is step 4.
 The desk cannot place an order:
 
 - Every network request goes through `dataFetch` in `src/core/guard.ts`, which allows only `GET`
-  requests to market data hosts (`api.tauric.ai`, `data.alpaca.markets`). No broker trading host is
-  on the list.
+  requests to market data hosts (`api.tauric.ai`, `data.alpaca.markets`), or `alertFetch`, which
+  allows only `getMe`, `getUpdates` and `sendMessage` on `api.telegram.org` for phone alerts. No broker
+  trading host is on either list.
 - `test/guard.test.ts` fails the build if any desk code calls `fetch` directly or mentions an order
   endpoint, Alpaca's trading API or Webull.
+
+## Phone alerts (Telegram)
+
+1. Make a bot with @BotFather and put its token in `.env` as `TELEGRAM_BOT_TOKEN`.
+2. Open Telegram and send your bot any message, like "hi".
+3. Run `npm run desk -- telegram chat-id` and copy the `TELEGRAM_CHAT_ID=` line it prints into `.env`.
+4. Run `npm run desk -- telegram test` to get a test alert on your phone.
+
+After that, `scan` sends each morning alert to Telegram as well as printing it. A failed send is
+reported and never stops the scan. The Paper trade it, Pass and Kill switch buttons come next.
 
 ## Alpaca
 

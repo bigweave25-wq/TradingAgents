@@ -15,6 +15,7 @@ import { review } from "./flow/review.ts";
 import { deskState } from "./flow/state.ts";
 import { backtest, shiftDays } from "./lab/backtest.ts";
 import { summarize } from "./lab/stats.ts";
+import { TEST_ALERT, Telegram, telegramChatId, telegramToken } from "./notify/telegram.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
@@ -28,6 +29,9 @@ Paper journal:
 Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
   backtest    replay recipes over past prices and record each run in the trial ledger
+Phone alerts (Telegram):
+  telegram chat-id   find your chat ID: message your bot first, then run this
+  telegram test      send a test alert to TELEGRAM_CHAT_ID
 Safety:
   kill        kill switch: stop all alerts until "resume"
   resume      clear the kill switch and the drawdown halt
@@ -41,7 +45,7 @@ Options:
   --symbols <A,B>      backtest: other symbols than the watch list
   --trades <file.csv>  backtest: write every graded trade
 
-Needs TAURIC_API_KEY. The desk only reads market data; it has no way to place an order.`;
+Needs TAURIC_API_KEY; phone alerts need TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. The desk only reads market data; it has no way to place an order.`;
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -63,6 +67,7 @@ async function main(): Promise<number> {
     console.log(USAGE);
     return command || values.help ? 0 : 2;
   }
+  if (command === "telegram") return telegram(positionals[1]);
   const config = loadConfig();
   const recipes = loadRecipes();
   const ledger = new Ledger(values.db ?? join(DESK_ROOT, "data", "desk.db"));
@@ -166,6 +171,58 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   ].filter(Boolean);
   if (notes.length) console.log(`\n${notes.join("; ")}.`);
   if (result.alertFile) console.log(`Alerts saved to ${result.alertFile}`);
+  if (result.alerts.length) await pushAlerts(result.alerts.map((a) => a.text));
+}
+
+/** Sends the morning's alerts to your phone when Telegram is set up. A failed send never stops the scan. */
+async function pushAlerts(texts: string[]): Promise<void> {
+  const token = telegramToken();
+  const chatId = telegramChatId();
+  if (!token || !chatId) {
+    console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
+    return;
+  }
+  const bot = new Telegram(token);
+  let sent = 0;
+  for (const text of texts) {
+    try {
+      await bot.send(chatId, text);
+      sent++;
+    } catch (error) {
+      console.error(`  telegram: ${(error as Error).message}`);
+    }
+  }
+  console.log(`Sent ${sent} of ${texts.length} alerts to Telegram.`);
+}
+
+async function telegram(sub: string | undefined): Promise<number> {
+  const token = telegramToken();
+  if (!token) throw new ConfigError("TELEGRAM_BOT_TOKEN is not set. Put the token from @BotFather in .env.");
+  const bot = new Telegram(token);
+  const name = await bot.botName();
+  if (sub === "chat-id") {
+    const chats = await bot.recentChats();
+    if (chats.length === 0) {
+      console.log(`${name} has no messages yet. Open Telegram, send ${name} any message (like "hi"),`);
+      console.log("then run this again within a day.");
+      return 1;
+    }
+    console.log(`Chats that messaged ${name} (newest last):`);
+    for (const c of chats) console.log(`  ${String(c.id).padEnd(14)} ${c.name} [${c.type}]`);
+    const mine = chats.at(-1) as (typeof chats)[number];
+    console.log(`\nAdd this line to .env (use another ID above if that isn't you):`);
+    console.log(`TELEGRAM_CHAT_ID=${mine.id}`);
+    return 0;
+  }
+  if (sub === "test") {
+    const chatId = telegramChatId();
+    if (!chatId)
+      throw new ConfigError('TELEGRAM_CHAT_ID is not set. Run "npm run desk -- telegram chat-id" first.');
+    await bot.send(chatId, TEST_ALERT);
+    console.log(`Test alert sent from ${name} to chat ${chatId}. Check your phone.`);
+    return 0;
+  }
+  throw new ConfigError("usage: npm run desk -- telegram <chat-id|test>");
 }
 
 async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
