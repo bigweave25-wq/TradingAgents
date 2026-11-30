@@ -1,0 +1,24 @@
+{
+  "name": "rico-breakout-long-tight",
+  "agent": "rico",
+  "status": "challenger",
+  "horizon": "day",
+  "description": "Challenger: the long breakout with a half-ATR stop (one gene changed). Graded beside the champion in shadow; never alerts.",
+  "parent": "rico-breakout-long",
+  "genes": {
+    "setup": "trend-extreme",
+    "side": "long",
+    "trendFast": 20,
+    "trendSlow": 50,
+    "breakoutLookback": 20,
+    "nearExtremePct": 3,
+    "atrPeriod": 14,
+    "entryBufferAtr": 0.05,
+    "entryRangeAtr": 0.1,
+    "stopAtr": 0.5,
+    "target1R": 2,
+    "target2R": 3,
+    "minPrice": 5,
+    "minAvgVolume": 1000000
+  }
+}

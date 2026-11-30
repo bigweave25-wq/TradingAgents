@@ -1,0 +1,22 @@
+{
+  "timezone": "America/Denver",
+  "timezoneLabel": "MT",
+  "outBy": "13:45",
+  "account": { "size": 10000 },
+  "risk": {
+    "riskPerTradePct": 0.5,
+    "dailyStopPct": 1.5,
+    "weeklyStopPct": 3,
+    "maxAlertsPerDay": 3,
+    "maxOpenTrades": 2,
+    "maxPositionPct": 25,
+    "drawdownHaltPct": 8,
+    "minPrice": 5,
+    "minAvgVolume": 1000000,
+    "minRewardRisk": 2,
+    "minRewardToCost": 2,
+    "maxLossesPerDay": 2
+  },
+  "costs": { "slippageBps": 5, "commissionPerShare": 0 },
+  "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"]
+}

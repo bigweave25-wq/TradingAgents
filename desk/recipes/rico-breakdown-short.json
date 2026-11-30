@@ -1,0 +1,23 @@
+{
+  "name": "rico-breakdown-short",
+  "agent": "rico",
+  "status": "champion",
+  "horizon": "day",
+  "description": "Downtrend closing near its 20-day low: sell short if it trades just below yesterday's low. Lost money in the first 3-year backtest (see desk/README.md); a placeholder champion until the lab finds better.",
+  "genes": {
+    "setup": "trend-extreme",
+    "side": "short",
+    "trendFast": 20,
+    "trendSlow": 50,
+    "breakoutLookback": 20,
+    "nearExtremePct": 3,
+    "atrPeriod": 14,
+    "entryBufferAtr": 0.05,
+    "entryRangeAtr": 0.1,
+    "stopAtr": 1,
+    "target1R": 2,
+    "target2R": 3,
+    "minPrice": 5,
+    "minAvgVolume": 1000000
+  }
+}

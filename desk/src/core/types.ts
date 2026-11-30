@@ -1,0 +1,152 @@
+// The desk's shared vocabulary. Part 2 of blueprint.md (the bot league and the voting council) builds on
+// these same shapes: a recipe is a bot's genes, a proposal is a ticket, and a verdict is a vote or veto.
+
+/** One daily bar: open, high, low, close and volume for a session. */
+export interface Bar {
+  date: string; // YYYY-MM-DD
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export type Side = "long" | "short";
+
+/** The settings that define one strategy. Changing any gene makes a different recipe with a new id. */
+export interface Genes {
+  /** Name of a setup in the setup library (engine/setups.ts). */
+  setup: string;
+  side: Side;
+  trendFast: number;
+  trendSlow: number;
+  breakoutLookback: number;
+  /** The last close must be within this % of the lookback high (long) or low (short). */
+  nearExtremePct: number;
+  atrPeriod: number;
+  /** The entry range starts this many ATRs past yesterday's high (long) or low (short)... */
+  entryBufferAtr: number;
+  /** ...and is this many ATRs wide. Past it, the alert expires: no chasing. */
+  entryRangeAtr: number;
+  /** Stop distance below (long) or above (short) the start of the entry range, in ATRs. */
+  stopAtr: number;
+  /** First target, half the position, in multiples of the risk from the far end of the entry range. */
+  target1R: number;
+  /** Second target, the rest. */
+  target2R: number;
+  minPrice: number;
+  minAvgVolume: number;
+}
+
+export type RecipeStatus = "champion" | "challenger" | "retired";
+
+/** A strategy as a config file. Only champions send alerts; challengers are graded beside them. */
+export interface Recipe {
+  /** `name@hash`, where the hash is of the genes: a changed gene is a new recipe in the trial ledger. */
+  id: string;
+  name: string;
+  /** The agent whose playbook this is. */
+  agent: string;
+  status: RecipeStatus;
+  horizon: "day";
+  description: string;
+  genes: Genes;
+  parent?: string;
+}
+
+/** A trade idea from a scout, before any check. Every proposal is logged, taken or not. */
+export interface Proposal {
+  id: string;
+  runId: string;
+  recipeId: string;
+  agent: string;
+  symbol: string;
+  side: Side;
+  /** The last finished session the plan was drawn from; the trade is for the next session. */
+  basedOn: string;
+  entryLow: number;
+  entryHigh: number;
+  stop: number;
+  target1: number;
+  target2: number;
+  atr: number;
+  lastClose: number;
+  avgVolume: number;
+  /** Strength of the setup; ranks proposals. */
+  score: number;
+  why: string;
+}
+
+export type VerdictKind = "approve" | "veto" | "comment";
+
+/** One agent's or desk's ruling on a proposal. Vetoes cannot be outvoted. */
+export interface Verdict {
+  proposalId: string;
+  by: string;
+  kind: VerdictKind;
+  reason: string;
+}
+
+export interface Alert {
+  id: string;
+  proposalId: string;
+  shares: number;
+  riskDollars: number;
+  /** Out-by time, local to the desk's time zone, e.g. "13:45". */
+  outBy: string;
+  text: string;
+  createdAt: string;
+}
+
+export type OutcomeStatus =
+  | "no_fill" // price never reached the entry range
+  | "expired" // opened past the entry range, so the alert expired
+  | "stop" // stopped out
+  | "target1" // half at target 1, rest out at the close (or stop in the worst case)
+  | "target2" // both targets hit
+  | "close"; // neither: flat by the out-by time
+
+export type GradeOrder = "worst" | "best";
+
+export interface Outcome {
+  proposalId: string;
+  order: GradeOrder;
+  tradeDate: string;
+  status: OutcomeStatus;
+  fill: number | null;
+  /** Average exit price across both halves. */
+  exit: number | null;
+  /** Result in multiples of the planned risk, after costs. 0 when not filled. */
+  r: number;
+  /** Paper profit or loss in dollars, after costs, for the size the Risk Desk gave. */
+  pnl: number;
+}
+
+export interface RiskLimits {
+  riskPerTradePct: number;
+  dailyStopPct: number;
+  weeklyStopPct: number;
+  maxAlertsPerDay: number;
+  maxOpenTrades: number;
+  maxPositionPct: number;
+  drawdownHaltPct: number;
+  minPrice: number;
+  minAvgVolume: number;
+  /** Target 1 must be at least this many times the stop distance. */
+  minRewardRisk: number;
+  /** Target 1's reward must be at least this many times the round-trip cost. */
+  minRewardToCost: number;
+  maxLossesPerDay: number;
+}
+
+export interface DeskConfig {
+  /** The desk's clock: alerts show times here. US stocks still trade on New York hours. */
+  timezone: string;
+  /** How alerts name that time zone, e.g. "MT". */
+  timezoneLabel: string;
+  outBy: string;
+  account: { size: number };
+  risk: RiskLimits;
+  costs: { slippageBps: number; commissionPerShare: number };
+  watchlist: string[];
+}
