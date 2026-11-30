@@ -312,7 +312,12 @@ function journal(ledger: Ledger, config: DeskConfig, days: number): void {
       g.alerted ? yourTap(ledger, g.proposal.id) : "",
     ]);
   if (rows.length)
-    table(["Session", "Symbol", "Side", "Idea", "Outcome", "R", "Best case R", "Paper P&L", "You"], rows, 5);
+    table(
+      ["Session", "Symbol", "Side", "Idea", "Outcome", "R", "Best case R", "Paper P&L", "You"],
+      rows,
+      5,
+      [8],
+    );
   else console.log("Nothing graded yet. Alerts are graded the morning after their session.");
 
   const alerted = graded.filter((g) => g.alerted);
