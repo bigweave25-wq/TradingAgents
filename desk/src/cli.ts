@@ -21,6 +21,7 @@ import { review } from "./flow/review.ts";
 import { deskState } from "./flow/state.ts";
 import { backtest, shiftDays } from "./lab/backtest.ts";
 import { summarize } from "./lab/stats.ts";
+import { walkForwardReport } from "./lab/walkforward.ts";
 import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } from "./notify/buttons.ts";
 import { alertCard, cardPng } from "./notify/card.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
@@ -39,6 +40,7 @@ Paper journal:
 Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
   backtest    replay recipes over past prices and record each run in the trial ledger
+  walkforward pick on a training window, grade on the months after, and compare with random entries
 Phone alerts (Telegram):
   telegram chat-id   find your chat ID: message your bot first, then run this
                      (--send: the bot sends it to you in Telegram instead of printing it)
@@ -59,8 +61,13 @@ Options:
   --from, --to <date>  backtest: a window instead of --years
   --symbols <A,B>      backtest: other symbols than the watch list
   --trades <file.csv>  backtest: write every graded trade
+  --train <months>     walkforward: training window (default 12)
+  --test <months>      walkforward: test window after it (default 3)
+  --runs <n>           walkforward: random-entry baseline runs (default 200)
 
-Needs TAURIC_API_KEY; phone alerts need TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. The desk only reads market data; it has no way to place an order.`;
+Needs TAURIC_API_KEY; phone alerts need TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Optional:
+ALPACA_API_KEY and ALPACA_SECRET_KEY (free market data: minute-bar paper fills) and ANTHROPIC_API_KEY
+(the case against each alert). The desk only reads market data; it has no way to place an order.`;
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -74,6 +81,9 @@ async function main(): Promise<number> {
       to: { type: "string" },
       symbols: { type: "string" },
       trades: { type: "string" },
+      train: { type: "string" },
+      test: { type: "string" },
+      runs: { type: "string" },
       out: { type: "string" },
       send: { type: "boolean" },
       help: { type: "boolean", short: "h" },
@@ -128,6 +138,37 @@ async function main(): Promise<number> {
           from: values.from ?? shiftDays(today, -Math.round(years * 365.25)),
           to: values.to,
           tradesCsv: values.trades,
+        });
+        return 0;
+      }
+      case "walkforward": {
+        const chosen = values.recipe
+          ? recipes.filter((r) => r.name === values.recipe)
+          : recipes.filter((r) => r.status !== "retired");
+        if (chosen.length === 0) throw new ConfigError(`no recipe named "${values.recipe}"`);
+        const whole = (v: string | undefined, d: number, what: string) => {
+          const n = Number(v ?? d);
+          if (!(Number.isInteger(n) && n > 0))
+            throw new ConfigError(`--${what} must be a whole number above 0`);
+          return n;
+        };
+        const years = Number(values.years ?? 3);
+        if (!(years > 0)) throw new ConfigError("--years must be a positive number");
+        const today = new Date().toISOString().slice(0, 10);
+        await walkForwardReport({
+          recipes: chosen,
+          config,
+          provider: tauric,
+          ledger,
+          symbols: values.symbols
+            ? values.symbols.split(",").map((s) => s.trim().toUpperCase())
+            : config.watchlist,
+          from: values.from ?? shiftDays(today, -Math.round(years * 365.25)),
+          to: values.to ?? today,
+          trainMonths: whole(values.train, 12, "train"),
+          testMonths: whole(values.test, 3, "test"),
+          minTrades: 20,
+          runs: whole(values.runs, 200, "runs"),
         });
         return 0;
       }
