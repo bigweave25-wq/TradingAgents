@@ -82,29 +82,39 @@ async function cikFor(symbol: string, ledger: Ledger, get: Getter, now: Date): P
   return map[symbol.toUpperCase().replace("/", "-")] ?? null;
 }
 
+interface Recent {
+  accessionNumber: string[];
+  filingDate: string[];
+  form: string[];
+  items: string[];
+  primaryDocument: string[];
+}
+
+/** A company's recent filings list (about its last thousand filings), or null for an unknown ticker. */
+async function submissions(
+  symbol: string,
+  opts: { ledger: Ledger; get: Getter; now?: Date },
+): Promise<{ cik: number; recent: Recent | null } | null> {
+  const cik = await cikFor(symbol, opts.ledger, opts.get, opts.now ?? new Date());
+  if (cik === null) return null;
+  const res = await opts.get(`https://data.sec.gov/submissions/CIK${String(cik).padStart(10, "0")}.json`);
+  if (!res.ok) throw new SecError(`SEC filings for ${symbol}: HTTP ${res.status}`);
+  const body = (await res.json()) as { filings?: { recent?: Recent } };
+  return { cik, recent: body.filings?.recent ?? null };
+}
+
+const archiveUrl = (cik: number, accession: string, doc: string) =>
+  `https://www.sec.gov/Archives/edgar/data/${cik}/${accession.replaceAll("-", "")}/${doc}`;
+
 /** The filings for one stock since `since` (a date, inclusive). */
 export async function recentFilings(
   symbol: string,
   since: string,
   opts: { ledger: Ledger; get: Getter; now?: Date },
 ): Promise<FilingsNote> {
-  const now = opts.now ?? new Date();
-  const cik = await cikFor(symbol, opts.ledger, opts.get, now);
-  if (cik === null) return { symbol, eightKs: [], insiderForms: 0, line: null };
-  const res = await opts.get(`https://data.sec.gov/submissions/CIK${String(cik).padStart(10, "0")}.json`);
-  if (!res.ok) throw new SecError(`SEC filings for ${symbol}: HTTP ${res.status}`);
-  const body = (await res.json()) as {
-    filings?: {
-      recent?: {
-        accessionNumber: string[];
-        filingDate: string[];
-        form: string[];
-        items: string[];
-        primaryDocument: string[];
-      };
-    };
-  };
-  const r = body.filings?.recent;
+  const found = await submissions(symbol, opts);
+  if (!found) return { symbol, eightKs: [], insiderForms: 0, line: null };
+  const { cik, recent: r } = found;
   const eightKs: Filing[] = [];
   let insiderForms = 0;
   for (let i = 0; r && i < r.form.length; i++) {
@@ -113,7 +123,6 @@ export async function recentFilings(
     const form = r.form[i] ?? "";
     if (form === "4") insiderForms++;
     if (form !== "8-K" && form !== "8-K/A") continue;
-    const accession = (r.accessionNumber[i] ?? "").replaceAll("-", "");
     eightKs.push({
       form,
       date,
@@ -121,10 +130,132 @@ export async function recentFilings(
         .split(",")
         .map((x) => x.trim())
         .filter(Boolean),
-      url: `https://www.sec.gov/Archives/edgar/data/${cik}/${accession}/${r.primaryDocument[i] ?? ""}`,
+      url: archiveUrl(cik, r.accessionNumber[i] ?? "", r.primaryDocument[i] ?? ""),
     });
   }
   return { symbol, eightKs, insiderForms, line: filingsLine(eightKs, insiderForms) };
+}
+
+/** One open-market trade from a Form 4: P is a purchase, S a sale. */
+export interface InsiderTrade {
+  code: string;
+  shares: number;
+  price: number;
+}
+
+/**
+ * The non-derivative transactions in a Form 4's XML. Only the transaction code, shares and price are
+ * read; grants (A), exercises (M), tax withholding (F) and gifts (G) are kept so the caller can skip them.
+ */
+export function parseForm4(xml: string): InsiderTrade[] {
+  const out: InsiderTrade[] = [];
+  const num = (block: string, tag: string) => {
+    const m = new RegExp(`<${tag}>\\s*<value>\\s*([0-9.]+)\\s*</value>`).exec(block);
+    return m ? Number(m[1]) : 0;
+  };
+  for (const m of xml.matchAll(/<nonDerivativeTransaction>([\s\S]*?)<\/nonDerivativeTransaction>/g)) {
+    const block = m[1] ?? "";
+    const code = /<transactionCode>\s*([A-Z])\s*<\/transactionCode>/.exec(block)?.[1];
+    if (code)
+      out.push({
+        code,
+        shares: num(block, "transactionShares"),
+        price: num(block, "transactionPricePerShare"),
+      });
+  }
+  return out;
+}
+
+/** Open-market insider buys and sales in dollars: P buys, S sales, every other code left out. */
+export function insiderSummary(trades: readonly InsiderTrade[]): {
+  buys: number;
+  sells: number;
+  netDollars: number;
+} {
+  let buys = 0;
+  let sells = 0;
+  let net = 0;
+  for (const t of trades) {
+    const value = Math.abs(t.shares) * t.price;
+    if (t.code === "P") {
+      buys++;
+      net += value;
+    } else if (t.code === "S") {
+      sells++;
+      net -= value;
+    }
+  }
+  return { buys, sells, netDollars: Math.round(net * 100) / 100 };
+}
+
+/** A quarterly reporter's gap runs about 91 days; outside this range there's no pattern to trust. */
+const GAP = { min: 70, max: 120 };
+
+/**
+ * The next earnings date estimated from past 8-K item 2.02 (results) filing dates: the last one plus
+ * the median gap between them. Null with fewer than three, or when the gaps aren't quarterly.
+ */
+export function estimateNextEarnings(
+  dates: readonly string[],
+  today: string,
+): { date: string; basis: string } | null {
+  const past = [...new Set(dates.filter((d) => d <= today))].sort().slice(-8);
+  if (past.length < 3) return null;
+  const day = (d: string) => Date.parse(`${d}T12:00:00Z`) / 86_400_000;
+  const gaps = past
+    .slice(1)
+    .map((d, i) => day(d) - day(past[i] as string))
+    .sort((a, b) => a - b);
+  const mid = gaps.length / 2;
+  const gap = Math.round(
+    gaps.length % 2
+      ? (gaps[Math.floor(mid)] as number)
+      : ((gaps[mid - 1] as number) + (gaps[mid] as number)) / 2,
+  );
+  if (gap < GAP.min || gap > GAP.max) return null;
+  let next = day(past.at(-1) as string) + gap;
+  while (next < day(today) - 7) next += gap;
+  return {
+    date: new Date(next * 86_400_000).toISOString().slice(0, 10),
+    basis: `${past.length} past 8-K item 2.02 filings, every ${gap} days`,
+  };
+}
+
+/**
+ * Insider trades over the last `days` and the estimated next earnings date, for one stock, from the
+ * same free SEC data as the filings line. Reads at most `maxForms` Form 4s.
+ */
+export async function stockCatalysts(
+  symbol: string,
+  today: string,
+  opts: { ledger: Ledger; get: Getter; now?: Date; days?: number; maxForms?: number },
+): Promise<{
+  insiders: { buys: number; sells: number; netDollars: number };
+  nextEarnings?: { date: string; basis: string };
+} | null> {
+  const found = await submissions(symbol, opts);
+  if (!found) return null;
+  const { cik, recent: r } = found;
+  const since = new Date(Date.parse(`${today}T12:00:00Z`) - (opts.days ?? 30) * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const results: string[] = [];
+  const trades: InsiderTrade[] = [];
+  let read = 0;
+  for (let i = 0; r && i < r.form.length; i++) {
+    const form = r.form[i] ?? "";
+    const date = r.filingDate[i] ?? "";
+    if (form === "8-K" && (r.items[i] ?? "").split(",").some((x) => x.trim() === "2.02")) results.push(date);
+    if (form !== "4" || date < since || read >= (opts.maxForms ?? 10)) continue;
+    // The listed document is the rendered page (xslF345X05/...); the raw XML has the same name one level up.
+    const doc = (r.primaryDocument[i] ?? "").split("/").at(-1) ?? "";
+    if (!doc.endsWith(".xml")) continue;
+    read++;
+    const res = await opts.get(archiveUrl(cik, r.accessionNumber[i] ?? "", doc));
+    if (res.ok) trades.push(...parseForm4(await res.text()));
+  }
+  const next = estimateNextEarnings(results, today);
+  return { insiders: insiderSummary(trades), ...(next ? { nextEarnings: next } : {}) };
 }
 
 export function filingsLine(eightKs: readonly Filing[], insiderForms: number): string | null {

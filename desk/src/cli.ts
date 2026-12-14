@@ -32,7 +32,8 @@ import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
 import { alpacaKeys, alpacaMinutes, alpacaPreMarket, alpacaSnapshots } from "./data/alpaca.ts";
 import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./data/alpacaDaily.ts";
-import { refreshEarnings } from "./data/earnings.ts";
+import { insiderLine, loadCatalysts, refreshCatalysts } from "./data/catalysts.ts";
+import { refreshEarnings, reportsOn } from "./data/earnings.ts";
 import { type DailyBarsProvider, DataError } from "./data/provider.ts";
 import { recentFilings, secGetter } from "./data/sec.ts";
 import { tauric } from "./data/tauric.ts";
@@ -42,7 +43,7 @@ import { type GateScore, gateScore, type SettleResult, settleTickets } from "./e
 import { PaperAdapter } from "./exec/paper.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
 import { saveVotes, takeDebateSlot, voteRecord, voteRecordLine } from "./flow/debate.ts";
-import { morningDelivery } from "./flow/digest.ts";
+import { type MorningContext, morningContextLines, morningDelivery } from "./flow/digest.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
 import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
@@ -50,6 +51,7 @@ import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { holdsOf, review } from "./flow/review.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
+import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { diagnose, diagnoses, saveDiagnosis } from "./lab/doctor.ts";
 import {
@@ -73,6 +75,7 @@ import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. It never trades: you place every order yourself.
 import { lessonsHtml } from "./report/lessons.ts";
+import { regimeOn } from "./risk/regime.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
@@ -430,7 +433,8 @@ async function deliver(
       return;
     }
     try {
-      await desk.bot.send(desk.chatId, plan.header);
+      const extra = morningContextLines(await morningContext(ledger, config, plan.alerts, now));
+      await desk.bot.send(desk.chatId, [plan.header, ...extra].join("\n"));
       console.log(`Sent the morning list (${plan.alerts.length} ideas).`);
     } catch (error) {
       // The alerts still go out below, each on its own: a failed list must not hold them back.
@@ -440,6 +444,72 @@ async function deliver(
     ledger.setState(plan.key, now.toISOString());
   }
   await sendToPhone(desk, ledger, config, plan.alerts, ai);
+}
+
+/**
+ * The market around the morning list's ideas, from data the desk already has: pre-market moves (Alpaca's
+ * free data), the market mood, today's earnings on the watch list and the swing trades still open. Each
+ * part that fails is left out; none holds the list back.
+ */
+async function morningContext(
+  ledger: Ledger,
+  config: DeskConfig,
+  alerts: readonly Alert[],
+  now: Date,
+): Promise<MorningContext> {
+  const today = newYorkNow(now).date;
+  const ctx: MorningContext = {};
+  const provider = data().provider;
+  const prevClose = async (symbol: string) => {
+    const bars = (await provider.dailyBars(symbol)).filter((b) => b.date < today);
+    return { bars, close: bars.at(-1)?.close ?? 0 };
+  };
+  const index = ["SPY", "QQQ"];
+  const watch = config.watchlist.filter((s) => !index.includes(s)).slice(0, 30);
+  const keys = alpacaKeys();
+  if (keys) {
+    try {
+      const pre = await alpacaPreMarket(keys, [...index, ...watch], today);
+      const rows = async (symbols: string[]) => {
+        const out: { symbol: string; prevClose: number; last: number }[] = [];
+        for (const symbol of symbols) {
+          const q = pre.get(symbol);
+          if (!q) continue;
+          try {
+            out.push({ symbol, prevClose: (await prevClose(symbol)).close, last: q.last });
+          } catch {
+            // No prior close: leave the symbol out.
+          }
+        }
+        return out;
+      };
+      ctx.market = await rows(index);
+      ctx.movers = await rows(watch);
+    } catch (error) {
+      console.error(`  morning list: no pre-market moves (${(error as Error).message})`);
+    }
+  }
+  if (config.regime) {
+    try {
+      const { bars } = await prevClose(config.regime.symbol);
+      const last = bars.at(-1)?.date;
+      if (last) ctx.regime = regimeOn(config.regime.symbol, bars, config.regime.days, last);
+    } catch {
+      // The mood line is left out.
+    }
+  }
+  const names = new Set([
+    ...config.watchlist,
+    ...alerts.map((a) => ledger.proposal(a.proposalId)?.symbol ?? ""),
+  ]);
+  ctx.earnings = reportsOn(ledger, today, names, now);
+  ctx.swings = swingsHeld(ledger, leagueRecipes(loadRecipes(), ledger), today).map((s) => ({
+    symbol: s.proposal.symbol,
+    side: s.proposal.side,
+    lastSession: s.lastSession,
+    dayLabel: dayLabel(s.lastSession),
+  }));
+  return ctx;
 }
 
 /** Sends alerts with their chart cards, or says why phone alerts are off. */
@@ -604,7 +674,10 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   const lines = changes.map(leagueLine);
   console.log(lines.length ? lines.join("\n") : "No changes this round.");
   if (desk && lines.length) await desk.bot.send(desk.chatId, lines.join("\n"));
-  const holds = holdBoardText(holdBoard(leagueRecipes(base, ledger), ledger.graded()));
+  const holds = [
+    holdBoardText(holdBoard(leagueRecipes(base, ledger), ledger.graded())),
+    swingRecordText(swingRecord(leagueRecipes(base, ledger), ledger.graded(), swingAlerted(ledger))),
+  ].join("\n\n");
   console.log(`\n${holds}`);
   if (desk) await desk.bot.send(desk.chatId, holds);
   return changes;
@@ -800,10 +873,13 @@ async function withFilings(ledger: Ledger, config: DeskConfig, alerts: readonly 
   const get = config.filings ? secGetter() : null;
   const since = shiftDays(new Date().toISOString().slice(0, 10), -(config.filings?.lookbackDays ?? 3));
   const all = ledger.proposals();
+  const catalysts = loadCatalysts(newYorkNow().date);
   const out: Alert[] = [];
   for (const alert of alerts) {
     const proposal = ledger.proposal(alert.proposalId);
     const lines = proposal ? [panelLine(all, proposal)] : [];
+    const insiders = proposal ? insiderLine(catalysts?.symbols[proposal.symbol]) : null;
+    if (insiders) lines.push(insiders);
     if (get && proposal && /^[A-Z.]{1,6}$/.test(proposal.symbol)) {
       try {
         const found = await recentFilings(proposal.symbol, since, { ledger, get });
@@ -1012,6 +1088,71 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
       console.log(`\n${recap}`);
       if (desk) await desk.bot.send(desk.chatId, recap);
     }
+  }
+  await secCatalysts(ledger, config);
+  await afterCloseSwings(ledger, config, recipes, desk);
+}
+
+/** Insider trades and estimated earnings dates for the watch list and recent ideas (data/catalysts.ts). */
+async function secCatalysts(ledger: Ledger, config: DeskConfig): Promise<void> {
+  const get = secGetter();
+  if (!get) {
+    console.log("SEC catalysts: no SEC_CONTACT_EMAIL, so none this run.");
+    return;
+  }
+  const today = newYorkNow().date;
+  const since = shiftDays(today, -5);
+  const recent = ledger
+    .proposals()
+    .filter((p) => p.basedOn >= since)
+    .sort((a, b) => b.score - a.score)
+    .map((p) => p.symbol);
+  try {
+    const note = await refreshCatalysts({ ledger, symbols: [...config.watchlist, ...recent], get, today });
+    console.log(`SEC catalysts: ${note}.`);
+  } catch (error) {
+    console.error(`  SEC catalysts: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * The after-close swing alerts (flow/swing.ts): the swing recipes on today's finished bar, each approved
+ * idea sent with its bracket ticket. Both evening review runs call it; the second finds nothing new.
+ */
+async function afterCloseSwings(
+  ledger: Ledger,
+  config: DeskConfig,
+  recipes: Recipe[],
+  desk: ButtonDesk | null,
+): Promise<void> {
+  try {
+    const wide = await widen(ledger, config);
+    const result = await swingScan({ ledger, config: wide, recipes, provider: data().provider });
+    if (!result.session) {
+      console.log(`Swing alerts: skipped (${result.notes.join("; ") || "nothing to scan"}).`);
+      return;
+    }
+    for (const n of result.notes) console.error(`  swing: ${n}`);
+    console.log(
+      `Swing alerts: ${result.alerts.length} sent, ${result.skipped.length} held back (${result.alerts.map((a) => `${a.proposal.symbol} ${a.proposal.side} ${a.holdDays}d`).join(", ") || "none"}).`,
+    );
+    const catalysts = loadCatalysts(result.session);
+    for (const a of result.alerts) {
+      const insiders = insiderLine(catalysts?.symbols[a.proposal.symbol]);
+      const text = insiders ? `${a.text}\n${insiders}` : a.text;
+      if (!desk) {
+        console.log(`\n${text}`);
+        continue;
+      }
+      try {
+        await sendAlert(desk, `alert:${a.proposal.id}`, text);
+      } catch (error) {
+        console.error(`  telegram: ${a.proposal.symbol}: ${(error as Error).message}`);
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error;
+    console.error(`  swing: ${error.message}`);
   }
 }
 

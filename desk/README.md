@@ -394,8 +394,8 @@ with numbers.
 
 **Cost.** At Claude Opus 5.5 prices ($4 a million input tokens, $20 output) the estimate is about $11 a
 month: Ivan about $3.84, each specialist about $1, and the Chief about $1. With three debates every
-trading day it could reach about $17. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $25: once
-the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so. Turn one
+trading day it could reach about $17. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $100 (spend
+stays near the estimate; the cap is a ceiling, not a target): once the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so. Turn one
 agent off with `"ai": { "seats": { "week": false } }`.
 
 **To turn them on:** add the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables >
@@ -412,6 +412,56 @@ by quarter of the year. How it all fits, and why the AI never promotes its own i
 **Market-trend skills.** The free claude-trading-skills pack (tradermonty/claude-trading-skills on
 GitHub) is a set of Claude skills for reading market trends in your own Claude sessions. It isn't
 copied into this repository: install it in Claude following its own README.
+
+## After-close swing alerts
+
+The swing recipes (holds of 2, 3 and 5 sessions, and the 3-session short) run in the evening review,
+on the day's finished bar, so an idea reaches your phone after the close (about 2:30 to 3:30 PM MT),
+with the Paper trade it, Pass and Kill switch buttons. Each comes with a bracket ticket to type into
+your own app; the desk places nothing:
+
+- **Entry:** stop-limit, good for the next session only. Not filled that day: cancel it.
+- **Stop:** GTC, placed once the entry fills. **Targets:** half at 2R, half at 4R, limit, GTC.
+- **Valid until:** the close of the last session of the hold; whatever is left is closed then.
+
+Overnight limits: half the usual risk per trade, no position over 20% of the account, at most 3 swing
+trades open, no stock that reports earnings inside the hold, no longs while SPY is under its average,
+and every desk-wide stop (kill switch, drawdown halt, daily and weekly stops) still applies. A gap can
+open past the stop; the paper grade exits at that open, so a loss can be more than 1R.
+
+Each alert says **UNPROVEN** until its hold length and side has 30 graded paper trades. Swing ideas
+keep their own record (the SWING RECORD in the weekly notes): graded over the whole hold, never counted
+in the day-trade account, its alert budget or the 50-trade money gate.
+
+## SEC catalysts
+
+The desk has one SEC reader (`src/data/sec.ts`, free EDGAR data, needs `SEC_CONTACT_EMAIL`). Besides
+the filings line on each alert, once each evening it reads the watch list and the stocks planned in the
+last five days (at most 60) and keeps `data/catalysts.json`:
+
+- **Insiders:** open-market buys and sales by officers, directors and big holders in the last 30 days,
+  from the Form 4s' own transaction codes (P and S), shown as one line on the alert. Grants, option
+  exercises and tax withholding are left out.
+- **Estimated earnings:** the next report date from the company's past 8-K item 2.02 filings. When the
+  Alpha Vantage calendar has nothing for a stock, the desk keeps it out within two days of that date.
+
+## The weekly overseer
+
+`.github/workflows/overseer.yml` runs Claude ([claude-code-action](https://github.com/anthropics/claude-code-action))
+on Sundays. It writes no memo (the Chief's weekly memo is the one memo); it only looks for at most two
+clear problems in the code and the public dashboard files and fixes each with a test. A second job, with
+no AI in it, refuses any change outside the desk's code and docs, runs the paper-only guard and every
+test, and only then opens a **draft** pull request for you to read and merge or close. A week with
+nothing to fix opens none. Caps per run: $3 of API spend, 30 turns, 25 minutes (at most about $13 a
+month). It uses the same `ANTHROPIC_API_KEY`, and needs Settings > Actions > General > "Allow GitHub
+Actions to create and approve pull requests".
+
+## Run-health monitor
+
+Each scheduled run pings the `HEALTHCHECKS_PING_URL` secret (a free Healthchecks.io check) when it ends:
+the plain URL after a good run, `/fail` after a failed one. Healthchecks then alerts you on its own when a
+run fails or when runs stop coming, even if GitHub never starts them. Set the check's period to 1 day and
+its grace to 2 hours.
 
 ## The intraday scan and moonshots
 
@@ -439,6 +489,9 @@ copied into this repository: install it in Claude following its own README.
   message naming every idea that passed all checks, then each idea's own alert with its order ticket
   and buttons, the morning scan's ideas included. Each idea keeps its own message so a tap stays tied
   to it. If nothing passed, the list says so. After that, new ideas are sent as they come.
+  The list also carries the market, from data the desk already has: SPY and QQQ pre-market against
+  the prior close, the market mood, the watch list's biggest pre-market moves (1% or more), today's
+  earnings on the watch list and in the ideas, and the swing trades still open.
 - **Moonshots** (Mo, `src/agents/moonshot.ts`, in each morning scan). Mo reads which stocks Reddit is
   talking about (ApeWisdom's free API: mentions across r/wallstreetbets, r/stocks and others, and how
   fast they are rising) and which are heavily sold short (FINRA's free twice-monthly short-interest

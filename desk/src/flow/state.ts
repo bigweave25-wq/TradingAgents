@@ -1,7 +1,9 @@
 import { bucketOf } from "../core/buckets.ts";
+import { nextTradingDay } from "../core/calendar.ts";
 import { newYorkNow, weekStart } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { DeskConfig } from "../core/types.ts";
+import { estimatedEarnings, loadCatalysts } from "../data/catalysts.ts";
 import { earningsBlackout } from "../data/earnings.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import type { DeskState } from "../risk/riskDesk.ts";
@@ -65,9 +67,18 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
     stoppedToday,
     coolingOff: guard.coolingOff,
     pause: guard.pause,
-    earnings: earningsBlackout(ledger, session, now),
+    earnings: withEstimates(earningsBlackout(ledger, session, now), session, today),
     probation: onProbation(ledger),
     killSwitch: ledger.getState("kill_switch") === "on",
     halted: ledger.getState("halted") === "on",
   };
+}
+
+/** The calendar's blackout, plus SEC-estimated report dates for stocks the calendar doesn't cover. */
+function withEstimates(known: Map<string, string>, session: string, today: string): Map<string, string> {
+  if (!session) return known;
+  const tradeDay = nextTradingDay(session);
+  for (const [symbol, why] of estimatedEarnings(loadCatalysts(today), session, tradeDay, known))
+    known.set(symbol, why);
+  return known;
 }
