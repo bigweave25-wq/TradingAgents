@@ -3,6 +3,8 @@
 // computes from market data: no taps, pass notes, chat IDs or keys. Paper only; nothing is ordered.
 import { lastMoonshots, type MoonshotScan } from "../agents/moonshot.ts";
 import { BUCKET_LABEL, bucketOf } from "../core/buckets.ts";
+import { nextTradingDay } from "../core/calendar.ts";
+import { dayLabel } from "../core/clock.ts";
 import type { GradedRow, Ledger, ProposalRow, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome, OutcomeStatus } from "../core/types.ts";
 import { type BucketRecord, bucketRecord, gateScore } from "../exec/engine.ts";
@@ -119,6 +121,44 @@ export interface DashboardInput {
   tickets?: TicketRow[];
   /** Mo's latest moonshot list. */
   moonshots?: MoonshotScan | null;
+  /** The latest run of each kind, so a quiet day shows as quiet and a stopped schedule shows as stopped. */
+  runs?: readonly DeskRun[];
+}
+
+export interface DeskRun {
+  kind: string;
+  startedAt: string;
+  finishedAt: string | null;
+  note: string;
+}
+
+const RUN_LABEL: Record<string, string> = {
+  scan: "Morning scan",
+  intraday: "Pre-market and intraday scan",
+  review: "Evening grading",
+};
+
+/** When each part of the desk last ran, and what it found, including "nothing". */
+export function activitySection(runs: readonly DeskRun[], now: Date): string {
+  const ago = (iso: string) => {
+    const minutes = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60_000));
+    return minutes < 60
+      ? `${minutes} min ago`
+      : minutes < 48 * 60
+        ? `${Math.round(minutes / 60)} h ago`
+        : `${Math.round(minutes / 1440)} days ago`;
+  };
+  const rows = Object.entries(RUN_LABEL).map(([kind, label]) => {
+    const run = runs.find((r) => r.kind === kind);
+    return `<tr><td>${label}</td><td>${run ? `${esc(run.startedAt.slice(0, 16).replace("T", " "))} UTC (${ago(run.startedAt)})` : "Not run yet"}</td><td>${run ? esc(run.finishedAt ? run.note || "ran" : "started, not finished") : ""}</td></tr>`;
+  });
+  return `<h2>Desk activity</h2>
+<div class="wrap"><table>
+<thead><tr><th>Part</th><th>Last run</th><th>What it found</th></tr></thead>
+<tbody>
+${rows.join("\n")}
+</tbody></table></div>
+<p class="sub">On a weekday the scan runs every 15 minutes from 2:30 AM MT to the close. If these times stop moving, GitHub's schedule is off: in the Actions tab, open Desk alerts and tap Enable workflow.</p>`;
 }
 
 const RESULT_LABEL: Record<OutcomeStatus, string> = {
@@ -143,7 +183,7 @@ function ticketsSection(tickets: TicketRow[], config: DeskConfig, spy: Bar[] | n
       const [t1, t2] = t.targets;
       const filled = res && res.fill !== null;
       return `<tr>
-<td>${esc(t.timeLimit.after)}</td><td class="sym">${esc(t.symbol)}</td>
+<td>${esc(dayLabel(nextTradingDay(t.timeLimit.after)))}</td><td class="sym">${esc(t.symbol)}</td>
 <td><span class="status ${cls}">${label}</span></td>
 <td class="num">${filled ? r(res.r) : ""}</td>
 <td class="num ${filled ? toneOf(res.pnl) : ""}">${filled ? money(res.pnl) : ""}</td>
@@ -168,7 +208,7 @@ function ticketsSection(tickets: TicketRow[], config: DeskConfig, spy: Bar[] | n
 ${
   rows.length
     ? `<div class="wrap" style="margin-top:12px"><table>
-<thead><tr><th>Session after</th><th>Symbol</th><th>Result</th><th>R</th><th>P&amp;L</th><th>Ticket</th><th>Entry at open</th><th>Stop</th><th>Targets</th><th>Fill</th><th>Exit</th></tr></thead>
+<thead><tr><th>Trade day</th><th>Symbol</th><th>Result</th><th>R</th><th>P&amp;L</th><th>Ticket</th><th>Entry at open</th><th>Stop</th><th>Targets</th><th>Fill</th><th>Exit</th></tr></thead>
 <tbody>
 ${rows.join("\n")}
 </tbody></table></div>`
@@ -184,6 +224,7 @@ export function dashboardHtml({
   generatedAt,
   tickets = [],
   moonshots = null,
+  runs = [],
 }: DashboardInput): string {
   const byId = new Map(graded.map((g) => [g.proposal.id, g]));
   const points = scoreSeries(graded, config, spy);
@@ -220,7 +261,7 @@ export function dashboardHtml({
       const cls = status.toLowerCase().replace(/ /g, "-");
       const rCell = g && g.worst.fill !== null ? r(g.worst.r) : "";
       return `<tr class="${p.status}">
-<td>${esc(p.basedOn)}</td><td class="sym">${esc(p.symbol)}</td>
+<td>${esc(dayLabel(nextTradingDay(p.basedOn)))}</td><td class="sym">${esc(p.symbol)}</td>
 <td><span class="status ${cls}">${status}</span></td>
 <td class="num ${rCell ? tone(g?.worst.r) : ""}">${rCell}</td>
 <td>${p.side === "long" ? "Long" : "Short"}</td>
@@ -299,6 +340,8 @@ ${chartSvg(points)}
 <div class="legend"><span><i style="background:var(--pos)"></i>Paper account</span><span><i style="background:var(--spy)"></i>SPY</span></div>
 </div>
 
+${activitySection(runs, generatedAt)}
+
 ${ticketsSection(tickets, config, spy)}
 
 ${bucketsSection(tickets, moonshots)}
@@ -307,7 +350,7 @@ ${bucketsSection(tickets, moonshots)}
 ${
   rows.length
     ? `<div class="wrap"><table>
-<thead><tr><th>Planned on</th><th>Symbol</th><th>Status</th><th>R</th><th>Side</th><th>Entry</th><th>Stop</th><th>Targets</th><th>Type</th><th>Desk member</th></tr></thead>
+<thead><tr><th>Trade day</th><th>Symbol</th><th>Status</th><th>R</th><th>Side</th><th>Entry</th><th>Stop</th><th>Targets</th><th>Type</th><th>Desk member</th></tr></thead>
 <tbody>
 ${rows.join("\n")}
 </tbody></table></div>`
@@ -315,7 +358,7 @@ ${rows.join("\n")}
 }
 
 <footer>
-<p>Alerts count toward the paper account; ideas the Risk Desk turned down and shadow ideas from challenger recipes are graded too but never traded. Each idea is graded from the daily bar of the session after the day it was planned on. A daily bar can't show whether the high or the low came first, so the grade is the worst case: the stop counts whenever the day reached it. Expired means the stock opened past the entry range or never reached it. Out at time stop means it was still open at the out-by time; the day's close stands in for that price.</p>
+<p>Alerts count toward the paper account; ideas the Risk Desk turned down and shadow ideas from challenger recipes are graded too but never traded. Each idea is planned from one day's close for the next trading day, its trade day, and graded from that day's bar, the same evening or the next morning. A daily bar can't show whether the high or the low came first, so the grade is the worst case: the stop counts whenever the day reached it. Expired means the stock opened past the entry range or never reached it. Out at time stop means it was still open at the out-by time; the day's close stands in for that price.</p>
 <p>Each alert files a broker-neutral paper ticket. The paper engine fills it at the open if the stock opens inside the entry range, or when price first reaches it; sells half at the first target and the rest at the second; and is out at the stop or the time stop. Like the grades, it takes the stop first whenever the day reached it. The money gate counts filled paper tickets only. No ticket is ever sent to a broker.</p>
 <p>Not investment advice. Generated by the desk in this repository.</p>
 </footer>
@@ -339,6 +382,7 @@ export function buildDashboard(
     generatedAt: now,
     tickets: ledger.tickets(),
     moonshots: lastMoonshots(ledger),
+    runs: ledger.lastRuns(),
   });
 }
 

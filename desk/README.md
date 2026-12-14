@@ -222,8 +222,8 @@ meantime still stops that scan's alerts. Telegram keeps waiting taps for about a
 `.github/workflows/desk.yml` runs the desk without a server. Weekdays at 12:08 and 13:08 UTC (6:08 AM
 MT is one or the other, by season) it runs `scan`. Every 15 minutes from 08:00 to 20:45 UTC (except
 12:00, 12:15, 13:00 and 13:15, around the morning scan) it runs `intraday`, which logs your taps and,
-from 2:30 AM MT and while the market is open, scans again (below); hourly at 21:17 and 22:17 UTC it
-runs `telegram check` to log your taps. A merge to main that changes the desk runs `status` once, which rebuilds the
+from 2:30 AM MT and while the market is open, scans again (below); at 21:17 and 22:17 UTC, after the
+close, it runs `review`, which grades the day's ideas, settles their paper tickets and logs your taps. A merge to main that changes the desk runs `status` once, which rebuilds the
 dashboard at once. GitHub starts a fork with scheduled runs switched off; every run on main (a merge,
 a run by hand, the morning scan) switches this workflow's schedule back on through the API, and if
 the Actions tab still shows scheduled runs as disabled, its Enable button does the same. It also checks taps at 02:47 UTC every night and 14:47 UTC at weekends, so no tap

@@ -282,7 +282,9 @@ export async function morningScan(opts: {
   }
   ledger.finishRun(
     runId,
-    `${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.shadow} shadow`,
+    result.alerts.length + result.vetoed.length + result.shadow === 0
+      ? "ran: no ideas today"
+      : `${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.shadow} shadow`,
   );
 
   result.alertFile = writeAlertFile(opts.alertsDir, session, ledger.alertsFor(session), result);

@@ -161,6 +161,23 @@ export class Ledger {
       .run(now(), note ?? null, id);
   }
 
+  /** The latest run of each kind (scan, intraday, review...), newest first. */
+  lastRuns(): { kind: string; startedAt: string; finishedAt: string | null; note: string }[] {
+    return this.db
+      .prepare(
+        `SELECT r.kind, r.started_at, r.finished_at, r.note FROM runs r
+         WHERE r.started_at = (SELECT MAX(started_at) FROM runs x WHERE x.kind = r.kind)
+         ORDER BY r.started_at DESC`,
+      )
+      .all()
+      .map((row) => ({
+        kind: String(row.kind),
+        startedAt: String(row.started_at),
+        finishedAt: row.finished_at === null ? null : String(row.finished_at),
+        note: String(row.note ?? ""),
+      }));
+  }
+
   hasProposal(recipeId: string, symbol: string, basedOn: string): boolean {
     return (
       this.db
