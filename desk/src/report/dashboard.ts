@@ -1,9 +1,11 @@
 // The public dashboard: every idea the desk has logged, its levels and status, and the paper
 // account's running score against SPY. The repository is public, so the page shows only what the desk
 // computes from market data: no taps, pass notes, chat IDs or keys. Paper only; nothing is ordered.
+import { lastMoonshots, type MoonshotScan } from "../agents/moonshot.ts";
+import { BUCKET_LABEL, bucketOf } from "../core/buckets.ts";
 import type { GradedRow, Ledger, ProposalRow, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome, OutcomeStatus } from "../core/types.ts";
-import { gateScore } from "../exec/engine.ts";
+import { type BucketRecord, bucketRecord, gateScore } from "../exec/engine.ts";
 
 export type IdeaStatus = "Open" | "Hit target" | "Hit stop" | "Expired" | "Out at time stop";
 
@@ -115,6 +117,8 @@ export interface DashboardInput {
   generatedAt: Date;
   /** Paper tickets; their fills and P&L score the money gate. */
   tickets?: TicketRow[];
+  /** Mo's latest moonshot list. */
+  moonshots?: MoonshotScan | null;
 }
 
 const RESULT_LABEL: Record<OutcomeStatus, string> = {
@@ -179,6 +183,7 @@ export function dashboardHtml({
   spy,
   generatedAt,
   tickets = [],
+  moonshots = null,
 }: DashboardInput): string {
   const byId = new Map(graded.map((g) => [g.proposal.id, g]));
   const points = scoreSeries(graded, config, spy);
@@ -220,7 +225,7 @@ export function dashboardHtml({
 <td class="num ${rCell ? tone(g?.worst.r) : ""}">${rCell}</td>
 <td>${p.side === "long" ? "Long" : "Short"}</td>
 ${levelCells(p)}
-<td>${kind[p.status]}</td><td>${esc(p.agent.charAt(0).toUpperCase() + p.agent.slice(1))}</td>
+<td>${kind[p.status]}${bucketOf(p.id) === "core" ? "" : ` · ${bucketOf(p.id) === "moonshot" ? "moonshot" : "intraday"}`}</td><td>${esc(p.agent.charAt(0).toUpperCase() + p.agent.slice(1))}</td>
 </tr>`;
     });
 
@@ -296,6 +301,8 @@ ${chartSvg(points)}
 
 ${ticketsSection(tickets, config, spy)}
 
+${bucketsSection(tickets, moonshots)}
+
 <h2>Every logged idea</h2>
 ${
   rows.length
@@ -331,5 +338,39 @@ export function buildDashboard(
     spy,
     generatedAt: now,
     tickets: ledger.tickets(),
+    moonshots: lastMoonshots(ledger),
   });
+}
+
+/** The records kept outside the money gate, and Mo's latest short list. */
+export function bucketsSection(tickets: readonly TicketRow[], moon: MoonshotScan | null): string {
+  const cell = (b: BucketRecord) =>
+    `<div class="tile"><div class="label">${esc(BUCKET_LABEL[b.bucket])}</div><div class="value">${
+      b.trades ? `${b.avgR === null ? "–" : r(b.avgR)} <span class="label">avg over ${b.trades}</span>` : "–"
+    }</div><div class="label">${b.trades ? `$${b.pnl.toFixed(2)} paper P&amp;L` : "no filled paper trades yet"}${
+      b.working ? `, ${b.working} working` : ""
+    }</div></div>`;
+  const list = moon?.candidates.length
+    ? `<div class="wrap"><table>
+<thead><tr><th>Symbol</th><th>Score</th><th>Why it's on the list</th></tr></thead>
+<tbody>
+${moon.candidates
+  .map(
+    (c) =>
+      `<tr><td class="sym">${esc(c.symbol)}</td><td class="num">${c.score.toFixed(2)}</td><td>${esc(c.reasons.join("; "))}</td></tr>`,
+  )
+  .join("\n")}
+</tbody></table></div>
+<p class="sub">From Reddit mention counts (ApeWisdom) and FINRA's short-interest file${
+        moon.shortDate ? ` of ${esc(moon.shortDate)}` : ""
+      }, ${esc(moon.at.slice(0, 16).replace("T", " "))} UTC. A name becomes an idea only on a breakout with a volume surge.</p>`
+    : `<p class="empty">No moonshot list yet. The morning scan builds one.</p>`;
+  return `<h2>Outside the money gate</h2>
+<p class="sub">Intraday ideas and moonshots get paper tickets and grades like every alert, but stay out of the money gate: intraday ideas until they show a record, moonshots always.</p>
+<div class="tiles">
+${cell(bucketRecord(tickets, "intraday"))}
+${cell(bucketRecord(tickets, "moonshot"))}
+</div>
+<h2>Moonshot list (high risk)</h2>
+${list}`;
 }

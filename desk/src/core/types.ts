@@ -42,6 +42,8 @@ export interface Genes {
    * rule). An open-anchored plan's levels are drawn from yesterday's close and move with the open.
    */
   anchor?: "range" | "open";
+  /** squeeze-breakout only: the last day's volume over the 20 days before it (default 1.5). */
+  volumeSurge?: number;
 }
 
 export type RecipeStatus = "champion" | "challenger" | "retired";
@@ -163,6 +165,42 @@ export interface DeskConfig {
   regime?: { symbol: string; days: number };
   /** Ivan's case against, an AI second opinion on each alert. Runs only when ANTHROPIC_API_KEY is set. */
   caseAgainst?: { model: string };
+  /** The scan during market hours. Needs Alpaca's free data keys. Optional; off when absent. */
+  intraday?: IntradaySettings;
+  /** The moonshot scout and its small, separate paper bucket. Optional; off when absent. */
+  moonshot?: MoonshotSettings;
+}
+
+export interface IntradaySettings {
+  /** Minutes after the open before the first intraday idea, so today's bar has some shape. */
+  startAfterOpenMinutes: number;
+  /** No new intraday idea this many minutes before the out-by time: too little day left. */
+  stopBeforeOutByMinutes: number;
+  /**
+   * When pre-market scans start, "HH:MM" in the desk's time zone. Pre-market ideas are for the regular
+   * session and are labeled as such: pre-market prices are thin. Absent: no pre-market scans.
+   */
+  preMarketStart?: string;
+  /**
+   * The morning list's time, "HH:MM" in the desk's time zone. Alerts made before it (overnight,
+   * pre-market, an early morning scan) are held and sent together then, so nothing pings in the night.
+   */
+  digestAt?: string;
+}
+
+export interface MoonshotSettings {
+  /** Risk per moonshot, % of the account: smaller than a normal alert's. */
+  riskPerTradePct: number;
+  /** Moonshot alerts a day, on top of the normal budget. */
+  maxPerDay: number;
+  minPrice: number;
+  minAvgVolume: number;
+  /** Candidates checked for a setup each morning, best-scored first. */
+  maxCandidates: number;
+  /** Reddit mentions in the last 24 hours to count as buzz. */
+  minMentions: number;
+  /** FINRA days to cover that counts as heavy short interest. */
+  minDaysToCover: number;
 }
 
 /**

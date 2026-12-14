@@ -2,18 +2,21 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { lastMoonshots, moonshotRecipe, scoutMoonshots } from "./agents/moonshot.ts";
 import { lastScout, scout, scoutText } from "./agents/scout.ts";
-import { dayLabel } from "./core/clock.ts";
+import { dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { Ledger, type TicketRow } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
-import type { Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
-import { alpacaKeys, alpacaMinutes } from "./data/alpaca.ts";
+import type { Alert, Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
+import { alpacaKeys, alpacaMinutes, alpacaPreMarket, alpacaSnapshots } from "./data/alpaca.ts";
 import { DataError } from "./data/provider.ts";
 import { tauric } from "./data/tauric.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
+import { morningDelivery } from "./flow/digest.ts";
+import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { review } from "./flow/review.ts";
@@ -37,7 +40,9 @@ import { deskStop } from "./risk/riskDesk.ts";
 const USAGE = `Usage: npm run desk -- <command> [options]
 
 Each morning:
-  scan        grade finished ideas, then scan the watch list and send today's alerts
+  scan        grade finished ideas, then scan the watch list and Mo's moonshot list, and send the alerts
+During the session:
+  intraday    scan again on today's prices so far and send only new ideas (needs Alpaca's free data keys)
 Paper journal:
   review      grade logged ideas whose session has finished
   journal     every alert and idea with its outcome, and the scoreboard
@@ -110,6 +115,9 @@ async function main(): Promise<number> {
     switch (command) {
       case "scan":
         await scan(ledger, config, recipes);
+        return 0;
+      case "intraday":
+        await intraday(ledger, config, recipes);
         return 0;
       case "review":
         await runReview(ledger, config);
@@ -251,6 +259,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   console.log(
     `Scanning ${config.watchlist.length} symbols with ${recipes.filter((r) => r.status !== "retired").length} recipes...`,
   );
+  const moonshot = await moonshotList(ledger, config);
   const result = await morningScan({
     ledger,
     config,
@@ -259,6 +268,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     alertsDir: join(DESK_ROOT, "data", "alerts"),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined },
     adapter: paperAdapter(config),
+    ...(moonshot ? { moonshot } : {}),
   });
   printGraded(
     result.review.graded.map((g) => ({
@@ -295,6 +305,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
       console.log(`  ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
   }
   const notes = [
+    result.moonshotIdeas ? `${result.moonshotIdeas} moonshot setups found` : "",
     result.shadow ? `${result.shadow} challenger ideas logged in shadow` : "",
     result.repeats ? `${result.repeats} ideas already logged by an earlier scan` : "",
   ].filter(Boolean);
@@ -309,18 +320,143 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     }
   }
   if (result.alertFile) console.log(`Alerts saved to ${result.alertFile}`);
-  if (result.alerts.length === 0) return;
+  await deliver(desk, ledger, config, result.alerts);
+}
+
+/**
+ * Sends a run's alerts, or holds them for the morning list: before its time nothing goes to the phone;
+ * the first run after it sends the list, the held alerts and its own; later runs send alerts as they come.
+ */
+async function deliver(
+  desk: ButtonDesk | null,
+  ledger: Ledger,
+  config: DeskConfig,
+  fresh: readonly Alert[],
+  now: Date = new Date(),
+): Promise<void> {
+  const plan = morningDelivery(ledger, config, fresh, now);
+  if (plan.hold) {
+    if (fresh.length)
+      console.log(
+        `Holding ${fresh.length} alert${fresh.length === 1 ? "" : "s"} for the ${config.intraday?.digestAt} morning list.`,
+      );
+    return;
+  }
+  if (plan.header && plan.key) {
+    if (!desk) {
+      console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
+      return;
+    }
+    try {
+      await desk.bot.send(desk.chatId, plan.header);
+      ledger.setState(plan.key, now.toISOString());
+      console.log(`Sent the morning list (${plan.alerts.length} ideas).`);
+    } catch (error) {
+      console.error(`  telegram: morning list not sent: ${(error as Error).message}`);
+      return;
+    }
+  }
+  await sendToPhone(desk, ledger, config, plan.alerts);
+}
+
+/** Sends alerts with their chart cards, or says why phone alerts are off. */
+async function sendToPhone(
+  desk: ButtonDesk | null,
+  ledger: Ledger,
+  config: DeskConfig,
+  alerts: readonly Alert[],
+): Promise<void> {
+  if (alerts.length === 0) return;
   if (!desk) {
     console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
     return;
   }
-  const { sent, errors } = await sendAlerts(desk, result.alerts, async (alert) => {
+  const { sent, errors } = await sendAlerts(desk, [...alerts], async (alert) => {
     const proposal = ledger.proposal(alert.proposalId);
     if (!proposal) throw new Error("idea not in the ledger");
     return cardPng(alertCard(proposal, await tauric.dailyBars(proposal.symbol), config));
   });
   for (const e of errors) console.error(`  telegram: ${e}`);
-  console.log(`Sent ${sent} of ${result.alerts.length} alerts to Telegram.`);
+  console.log(`Sent ${sent} of ${alerts.length} alerts to Telegram.`);
+}
+
+/** Mo's short list for today, or undefined when moonshots are off. Either source may fail alone. */
+async function moonshotList(
+  ledger: Ledger,
+  config: DeskConfig,
+): Promise<{ recipe: Recipe; symbols: string[]; notes: [string, string][] } | undefined> {
+  if (!config.moonshot) return undefined;
+  const list = await scoutMoonshots(config.moonshot, {
+    today: new Date().toISOString().slice(0, 10),
+    exclude: new Set(config.watchlist),
+    ledger,
+  });
+  for (const e of list.errors) console.error(`  moonshots: ${e}`);
+  console.log(
+    `Mo (moonshots): ${list.candidates.length} names on the list${list.shortDate ? `, short interest as of ${list.shortDate}` : ""}.`,
+  );
+  return {
+    recipe: moonshotRecipe(config.moonshot),
+    symbols: list.candidates.map((c) => c.symbol),
+    notes: list.candidates.map((c) => [c.symbol, c.reasons.join(", ")]),
+  };
+}
+
+/** The scan during the session: today's prices so far, new ideas only. Taps are logged first. */
+async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Promise<void> {
+  const desk = buttonDesk(ledger);
+  if (desk) {
+    try {
+      const lines = await handleUpdates(desk);
+      if (process.env.GITHUB_ACTIONS) console.log(`Phone: handled ${lines.length} taps and replies.`);
+      else for (const line of lines) console.log(`Phone: ${line}`);
+    } catch (error) {
+      console.error(`  telegram: ${(error as Error).message}`);
+    }
+  }
+  const keys = alpacaKeys();
+  if (!keys) {
+    console.log(
+      "Intraday scan skipped: it needs ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY for live prices.",
+    );
+    return;
+  }
+  const moonList = lastMoonshots(ledger);
+  const result = await intradayScan({
+    ledger,
+    config,
+    recipes,
+    provider: tauric,
+    live: (symbols, phase) =>
+      phase === "pre-market"
+        ? alpacaPreMarket(keys, symbols, newYorkNow().date)
+        : alpacaSnapshots(keys, symbols),
+    ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined },
+    adapter: paperAdapter(config),
+    ...(config.moonshot && moonList
+      ? {
+          moonshot: {
+            recipe: moonshotRecipe(config.moonshot),
+            symbols: moonList.candidates.map((c) => c.symbol),
+          },
+        }
+      : {}),
+  });
+  for (const e of result.dataErrors) console.error(`  data: ${e}`);
+  if (result.skipped) {
+    console.log(`Intraday scan skipped: ${result.skipped}.`);
+    // Still the first run after the morning list's time, maybe: send what was held.
+    await deliver(desk, ledger, config, []);
+    return;
+  }
+  if (result.watchOnly) console.log(`WATCH-ONLY: ${result.watchOnly}. Ideas are logged, none is sent.`);
+  for (const alert of result.alerts) console.log(`\n${alert.text}`);
+  for (const v of result.vetoed)
+    console.log(`  turned down: ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
+  console.log(
+    `Intraday: ${result.ideas} setups on today's prices, ${result.repeats} already logged, ${result.alerts.length} new alerts.`,
+  );
+  await deliver(desk, ledger, config, result.alerts);
 }
 
 /** One league round on the last three years of the watch list, with its changes sent to your phone. */

@@ -179,7 +179,9 @@ The desk cannot place an order:
   phone alerts need on `api.telegram.org` (`getMe`, `getUpdates`, `sendMessage`, `sendPhoto`,
   `answerCallbackQuery`, `editMessageReplyMarkup`; only `sendPhoto` may `POST`, to upload the chart
   card); and `aiFetch`, handed to the Anthropic SDK, allows only a `POST` to
-  `api.anthropic.com/v1/messages` for the case against. No broker trading host is on any list.
+  `api.anthropic.com/v1/messages` for the case against. The research scout reads only GitHub's and
+  arXiv's search endpoints (`scoutFetch`), and the moonshot scout only ApeWisdom's mention lists and
+  FINRA's short-interest files (`moonshotFetch`), with `GET`. No broker trading host is on any list.
 - Order tickets go only to the paper adapter; see above.
 - `test/guard.test.ts` fails the build if any desk code calls `fetch` directly or mentions an order
   endpoint, Alpaca's trading API or Webull, or if any execution adapter other than paper exists.
@@ -217,11 +219,13 @@ meantime still stops that scan's alerts. Telegram keeps waiting taps for about a
 
 ### Running it on GitHub Actions
 
-`.github/workflows/desk.yml` runs the desk without a server. Weekdays at 13:08 UTC (6:08 AM MT in
-winter, 7:08 in summer) it runs `scan`, and hourly from 14:17 to 22:17 UTC it runs `telegram check`
-to log your taps. It also checks taps at 02:47 UTC every night and 14:47 UTC at weekends, so no tap
+`.github/workflows/desk.yml` runs the desk without a server. Weekdays at 12:08 and 13:08 UTC (6:08 AM
+MT is one or the other, by season) it runs `scan`. Every 15 minutes from 08:00 to 20:45 UTC (except
+12:00, 12:15, 13:00 and 13:15, around the morning scan) it runs `intraday`, which logs your taps and,
+from 2:30 AM MT and while the market is open, scans again (below); hourly at 21:17 and 22:17 UTC it
+runs `telegram check` to log your taps. It also checks taps at 02:47 UTC every night and 14:47 UTC at weekends, so no tap
 waits longer than Telegram's one-day limit. The Actions tab's "Run workflow" button runs `telegram test`, `telegram check`,
-`scan`, `status` or `telegram chat-id --send` by hand; the last has the bot send you your chat ID in
+`scan`, `intraday`, `status` or `telegram chat-id --send` by hand; the last has the bot send you your chat ID in
 Telegram, so you can set up from a phone and the ID stays out of the public run log. It needs three repository secrets (Settings > Secrets and variables >
 Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Four more are optional, and
 the desk runs without each: `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` (minute-bar paper fills),
@@ -269,6 +273,46 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 - **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, and has a forward record no worse than the champion's. Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
 - **The research scout** (`npm run desk -- scout`, and on Saturdays). It searches GitHub and arXiv for active trading repositories and new papers, then lists the new ones on the league page and in Telegram for you to look at. It never adds code or recipes by itself. The guard lets it read only those two search endpoints.
 - **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
+
+## The intraday scan and moonshots
+
+- **Intraday** (`npm run desk -- intraday`, every 15 minutes in Actions). From 15 minutes after the open
+  to 30 minutes before the out-by time (7:45 AM to 1:15 PM MT), on trading days only, it adds today's bar
+  so far (Alpaca's free snapshot, IEX prices) to each stock's daily bars and runs the champion rules
+  again. A rule that fires now plans an entry past today's high (or low) so far, for the rest of today.
+  Each stock and rule gets one idea a day at most, ideas the morning already made are skipped, and the
+  Risk Desk's daily budget of 3 alerts is shared with the morning, so the phone hears only about new
+  ideas. It needs `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`; without them it only logs taps. An
+  intraday idea's paper ticket counts only minutes from its alert on. Intraday ideas keep their own
+  record, outside the money gate, until they show one: the backtests never tested mid-session entries.
+- **Pre-market** (the same command, from 2:30 AM MT to the open). Before the bell it rolls Alpaca's
+  5-minute pre-market bars into today's bar so far and runs the same rules. The bars come from the
+  consolidated SIP feed, 16 minutes delayed (the free plan allows SIP data older than 15 minutes, and
+  it covers pre-market from 2:00 AM MT); if the plan refuses that, it falls back to the free IEX feed,
+  whose pre-market starts later. Its alerts say PRE-MARKET IDEA, are for the regular session only, and
+  are skipped if the stock opens past the range. Pre-market prices are thin: few trades, wide spreads,
+  and a gap can fade at the bell. A moonshot needs a volume surge, which pre-market volume rarely
+  shows, so moonshots mostly come after the open. After 1:15 PM MT the runs only log taps: every trade
+  is out by 1:45, so a new idea that late has no room to work.
+- **Morning list** (`intraday.digestAt`, 6:00 AM MT). Nothing pings overnight. Alerts made before 6:00
+  (pre-market runs, and in winter the 5:08 AM scan) are held, with their paper tickets
+  already made, and the first run after 6:00 (normally the 6:08 morning scan) sends one MORNING LIST
+  message naming every idea that passed all checks, then each idea's own alert with its order ticket
+  and buttons, the morning scan's ideas included. Each idea keeps its own message so a tap stays tied
+  to it. If nothing passed, the list says so. After that, new ideas are sent as they come.
+- **Moonshots** (Mo, `src/agents/moonshot.ts`, in each morning scan). Mo reads which stocks Reddit is
+  talking about (ApeWisdom's free API: mentions across r/wallstreetbets, r/stocks and others, and how
+  fast they are rising) and which are heavily sold short (FINRA's free twice-monthly short-interest
+  file: days to cover), and ranks a short list of up to 12 names. A name becomes an idea only on a trend
+  breakout with volume at least 1.5 times its 20-day average. Moonshots are long only, risk 0.25% of the
+  account (half a normal alert), have their own budget of 1 alert a day, and never count toward the
+  money gate. Their alerts say HIGH RISK at the top. The intraday scan checks Mo's list too.
+- **Settings.** `intraday` and `moonshot` in `config/desk.json`; remove either to switch it off, or
+  remove `intraday.preMarketStart` to stop the pre-market scans, or `intraday.digestAt` to send
+  every alert as it comes.
+- **Free limits.** About 50 runs a weekday, a minute or two each; the ones outside the desk's times
+  stop in seconds. Actions minutes are free for
+  a public repository. GitHub can start scheduled runs late, or skip one when it is busy.
 
 ## Tests
 

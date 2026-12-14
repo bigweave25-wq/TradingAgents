@@ -1,0 +1,379 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { bucketOf, INTRADAY_SUFFIX } from "../src/core/buckets.ts";
+import { nextTradingDay, zonedInstant } from "../src/core/calendar.ts";
+import { Ledger } from "../src/core/db.ts";
+import type { Bar, DeskConfig, Proposal } from "../src/core/types.ts";
+import {
+  alpacaPreMarket,
+  alpacaSnapshots,
+  type LiveQuote,
+  type MinuteBarsProvider,
+} from "../src/data/alpaca.ts";
+import { bucketRecord, gateScore } from "../src/exec/engine.ts";
+import { PaperAdapter } from "../src/exec/paper.ts";
+import { buildTicket } from "../src/exec/ticket.ts";
+import { morningDelivery } from "../src/flow/digest.ts";
+import { intradayScan } from "../src/flow/intraday.ts";
+import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
+
+const LONG = recipe("long");
+const DESK: DeskConfig = {
+  ...CONFIG,
+  watchlist: ["PULL"],
+  intraday: { startAfterOpenMinutes: 15, stopBeforeOutByMinutes: 60 },
+};
+
+// A stock that climbed, then pulled back 3 points: too far from its high for yesterday's plan.
+const BARS = series(80, (i) => (i < 76 ? 50 + 0.5 * i : 84.5));
+const SESSION = (BARS.at(-1) as Bar).date;
+const TODAY = nextTradingDay(SESSION);
+const at = (hhmm: string) => zonedInstant(TODAY, hhmm, "America/New_York");
+
+/** Today so far: it is back up near its high, with the last trade at `last`. */
+function quote(now: Date, last = 88.8): Map<string, LiveQuote> {
+  return new Map([
+    [
+      "PULL",
+      {
+        symbol: "PULL",
+        today: { date: TODAY, open: 85, high: 89, low: 84.8, close: last, volume: 2e6 },
+        last,
+        at: new Date(now.getTime() - 60_000).toISOString(),
+      },
+    ],
+  ]);
+}
+
+const run = (ledger: Ledger, now: Date, config = DESK) =>
+  intradayScan({
+    ledger,
+    config,
+    recipes: [LONG],
+    provider: fakeProvider(new Map([["PULL", BARS]])),
+    live: async () => quote(now),
+    now,
+  });
+
+test("the intraday scan alerts on a new idea once, then counts it as a repeat", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const first = await run(ledger, at("11:00"));
+    assert.equal(first.skipped, null);
+    assert.equal(first.alerts.length, 1);
+    const alert = first.alerts[0];
+    assert.ok(alert);
+    assert.ok(alert.proposalId.endsWith(INTRADAY_SUFFIX));
+    assert.equal(bucketOf(alert.proposalId), "intraday");
+    assert.match(alert.text, /^INTRADAY IDEA \(paper\) from Rico/);
+    assert.match(alert.text, /Spotted during the session at 9:00 AM MT/);
+    assert.match(alert.text, /For today only/);
+    const p = ledger.proposal(alert.proposalId);
+    assert.ok(p);
+    assert.equal(p.basedOn, SESSION);
+    // The entry is past today's high so far: a breakout from here, never a chase.
+    assert.ok(p.entryLow > 89);
+
+    const again = await run(ledger, at("11:15"));
+    assert.equal(again.alerts.length, 0);
+    assert.equal(again.repeats, 1);
+
+    // Its paper ticket is kept out of the money gate, in its own record.
+    const tickets = ledger.tickets();
+    assert.equal(tickets.length, 1);
+    assert.equal(gateScore(tickets, DESK).working, 0);
+    assert.equal(bucketRecord(tickets, "intraday").working, 1);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("the intraday scan only runs in its window, on trading days, and when switched on", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    assert.match(
+      (await run(ledger, at("09:40"))).skipped ?? "",
+      /outside the intraday window \(07:45 to 12:45 MT\)/,
+    );
+    assert.match((await run(ledger, at("15:00"))).skipped ?? "", /outside the intraday window/);
+    const saturday = new Date("2024-04-27T15:00:00Z");
+    assert.equal((await run(ledger, saturday)).skipped, "the market is closed today");
+    const { intraday: _off, ...noIntraday } = DESK;
+    assert.match((await run(ledger, at("11:00"), noIntraday)).skipped ?? "", /off/);
+    assert.equal(ledger.proposals().length, 0);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("a stale quote makes no idea", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const now = at("11:00");
+    const stale = await intradayScan({
+      ledger,
+      config: DESK,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async () => {
+        const q = quote(now);
+        const pull = q.get("PULL") as LiveQuote;
+        q.set("PULL", { ...pull, at: new Date(now.getTime() - 45 * 60_000).toISOString() });
+        return q;
+      },
+      now,
+    });
+    assert.equal(stale.alerts.length, 0);
+    assert.match(stale.dataErrors.join(" "), /too old/);
+    assert.equal(ledger.proposals().length, 0);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("an intraday ticket ignores the minutes before its alert", async () => {
+  const proposal: Proposal = {
+    id: `2024-04-19:PULL:${LONG.id}${INTRADAY_SUFFIX}`,
+    runId: "r",
+    recipeId: `${LONG.id}${INTRADAY_SUFFIX}`,
+    agent: "rico",
+    symbol: "PULL",
+    side: "long",
+    basedOn: "2024-04-19",
+    entryLow: 90,
+    entryHigh: 90.2,
+    stop: 89,
+    target1: 92.4,
+    target2: 93.4,
+    atr: 1,
+    lastClose: 88.8,
+    avgVolume: 2e6,
+    score: 1,
+    why: "",
+  };
+  const createdAt = "2024-04-22T15:00:00.000Z"; // 11:00 New York
+  const ticket = { ...buildTicket(proposal, 10, CONFIG, createdAt), createdAt };
+  const minute = (t: string, o: number, h: number, l: number, c: number) => ({
+    t,
+    open: o,
+    high: h,
+    low: l,
+    close: c,
+  });
+  const minutes: MinuteBarsProvider = {
+    name: "fake",
+    async minuteBars() {
+      return [
+        // Before the alert: through the entry and the target. Too early to count.
+        minute("2024-04-22T14:00:00Z", 89, 93, 89, 92),
+        // After it: never back up to the entry.
+        minute("2024-04-22T15:01:00Z", 88.5, 88.9, 88.2, 88.4),
+        minute("2024-04-22T16:00:00Z", 88.4, 88.6, 88, 88.1),
+      ];
+    },
+  };
+  const adapter = new PaperAdapter(CONFIG.costs, minutes, CONFIG.timezone);
+  const day: Bar = { date: "2024-04-22", open: 89, high: 93, low: 88, close: 88.1, volume: 3e6 };
+  const result = await adapter.settle(ticket, [day]);
+  assert.ok(result);
+  assert.equal(result.basis, "minute");
+  assert.equal(result.status, "no_fill");
+});
+
+test("Alpaca snapshots become today's bar so far, from the free IEX feed", async () => {
+  const asked: string[] = [];
+  const get = async (url: string) => {
+    asked.push(url);
+    return new Response(
+      JSON.stringify({
+        PULL: {
+          latestTrade: { t: "2024-04-22T15:00:00Z", p: 89.4 },
+          dailyBar: { t: "2024-04-22T04:00:00Z", o: 85, h: 89, l: 84.8, c: 88.8, v: 2e6 },
+        },
+        NONE: null,
+      }),
+    );
+  };
+  const quotes = await alpacaSnapshots({ keyId: "k", secret: "s" }, ["PULL", "NONE"], get);
+  assert.match(asked[0] ?? "", /\/v2\/stocks\/snapshots\?symbols=PULL%2CNONE&feed=iex$/);
+  assert.deepEqual(quotes.get("PULL")?.today, {
+    date: "2024-04-22",
+    open: 85,
+    high: 89.4,
+    low: 84.8,
+    close: 89.4,
+    volume: 2e6,
+  });
+  assert.equal(quotes.has("NONE"), false);
+});
+
+test("pre-market runs label their ideas, plan them for the session, and the session counts them as repeats", async () => {
+  const ledger = new Ledger(":memory:");
+  const PRE: DeskConfig = {
+    ...DESK,
+    intraday: { preMarketStart: "06:00", startAfterOpenMinutes: 15, stopBeforeOutByMinutes: 30 },
+  };
+  const phases: string[] = [];
+  const scan = (now: Date) =>
+    intradayScan({
+      ledger,
+      config: PRE,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async (_symbols, phase) => {
+        phases.push(phase);
+        return quote(now);
+      },
+      now,
+    });
+  try {
+    // 7:59 AM New York is 5:59 AM MT: too early.
+    assert.match((await scan(at("07:59"))).skipped ?? "", /pre-market from 06:00, then 07:45 to 13:15 MT/);
+    const pre = await scan(at("08:15"));
+    assert.equal(pre.skipped, null);
+    assert.equal(pre.alerts.length, 1);
+    const alert = pre.alerts[0];
+    assert.ok(alert);
+    assert.match(alert.text, /^PRE-MARKET IDEA \(paper\) from Rico/);
+    assert.match(alert.text, /Spotted before the open at 6:15 AM MT, on thin pre-market prices/);
+    assert.match(alert.text, /For today's regular session only/);
+    assert.equal(bucketOf(alert.proposalId), "intraday");
+    // Between the bell and 15 minutes after it: no scan.
+    assert.match((await scan(at("09:35"))).skipped ?? "", /outside the intraday window/);
+    const later = await scan(at("10:00"));
+    assert.equal(later.alerts.length, 0);
+    assert.equal(later.repeats, 1);
+    assert.deepEqual(phases, ["pre-market", "session"]);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("Alpaca pre-market bars roll into one bar for today so far", async () => {
+  const asked: string[] = [];
+  const bar = (t: string, o: number, h: number, l: number, c: number, v: number) => ({ t, o, h, l, c, v });
+  const pages = [
+    {
+      bars: { PULL: [bar("2024-04-22T12:00:00Z", 85, 86, 84.9, 85.8, 1000)] },
+      next_page_token: "p2",
+    },
+    {
+      bars: { PULL: [bar("2024-04-22T12:10:00Z", 85.8, 87.2, 85.5, 87, 2500)], NONE: null },
+      next_page_token: null,
+    },
+  ];
+  const get = async (url: string) => {
+    asked.push(url);
+    return new Response(JSON.stringify(pages[asked.length - 1]));
+  };
+  const quotes = await alpacaPreMarket(
+    { keyId: "k", secret: "s" },
+    ["PULL", "NONE"],
+    "2024-04-22",
+    get,
+    new Date("2024-04-22T12:30:00Z"),
+  );
+  assert.match(
+    asked[0] ?? "",
+    /\/v2\/stocks\/bars\?symbols=PULL%2CNONE&timeframe=5Min&start=2024-04-22T08%3A00/,
+  );
+  // Delayed SIP first: the free plan allows it once it is 16 minutes old.
+  assert.match(asked[0] ?? "", /end=2024-04-22T12%3A14%3A00.*feed=sip/);
+  assert.match(asked[1] ?? "", /page_token=p2/);
+  assert.deepEqual(quotes.get("PULL")?.today, {
+    date: "2024-04-22",
+    open: 85,
+    high: 87.2,
+    low: 84.9,
+    close: 87,
+    volume: 3500,
+  });
+  assert.equal(quotes.get("PULL")?.at, "2024-04-22T12:10:00Z");
+  assert.equal(quotes.has("NONE"), false);
+});
+
+test("pre-market bars fall back to IEX when the plan refuses delayed SIP", async () => {
+  const asked: string[] = [];
+  const get = async (url: string) => {
+    asked.push(url);
+    if (url.includes("feed=sip")) return new Response("{}", { status: 403 });
+    return new Response(
+      JSON.stringify({
+        bars: { PULL: [{ t: "2024-04-22T12:20:00Z", o: 86, h: 86.5, l: 85.9, c: 86.2, v: 900 }] },
+      }),
+    );
+  };
+  const quotes = await alpacaPreMarket(
+    { keyId: "k", secret: "s" },
+    ["PULL"],
+    "2024-04-22",
+    get,
+    new Date("2024-04-22T12:30:00Z"),
+  );
+  assert.equal(asked.length, 2);
+  assert.match(asked[1] ?? "", /feed=iex/);
+  assert.doesNotMatch(asked[1] ?? "", /end=/);
+  assert.equal(quotes.get("PULL")?.last, 86.2);
+});
+
+test("ideas before the morning list's time are held, then sent once, with the list first", async () => {
+  const ledger = new Ledger(":memory:");
+  const QUIET: DeskConfig = {
+    ...DESK,
+    intraday: {
+      preMarketStart: "02:30",
+      digestAt: "06:30",
+      startAfterOpenMinutes: 15,
+      stopBeforeOutByMinutes: 30,
+    },
+  };
+  try {
+    const now = at("08:15"); // 6:15 AM MT
+    const pre = await intradayScan({
+      ledger,
+      config: QUIET,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async () => quote(now),
+      now,
+    });
+    assert.equal(pre.alerts.length, 1);
+    const held = morningDelivery(ledger, QUIET, pre.alerts, now);
+    assert.equal(held.hold, true);
+    assert.equal(held.alerts.length, 0);
+
+    // 6:38 AM MT: the morning scan's run, with nothing new of its own.
+    const due = morningDelivery(ledger, QUIET, [], at("08:38"));
+    assert.equal(due.hold, false);
+    assert.equal(due.alerts.length, 1);
+    assert.match(due.header ?? "", /^MORNING LIST \(paper\), 6:38 AM MT/);
+    assert.match(due.header ?? "", /1 idea passed every check/);
+    assert.match(due.header ?? "", /1\. BUY PULL \$\d+\.\d\d to \$\d+\.\d\d \(pre-market idea\)/);
+    assert.ok(due.key);
+    ledger.setState(due.key, "sent");
+
+    // Later runs send only their own alerts, as they come.
+    const later = morningDelivery(ledger, QUIET, [], at("10:00"));
+    assert.equal(later.header, null);
+    assert.equal(later.alerts.length, 0);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("an empty morning list says nothing passed", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const config: DeskConfig = {
+      ...DESK,
+      intraday: { startAfterOpenMinutes: 15, stopBeforeOutByMinutes: 60, digestAt: "06:00" },
+    };
+    const due = morningDelivery(ledger, config, [], at("08:10"));
+    assert.match(due.header ?? "", /Nothing passed every check/);
+    // No morning list on a closed day, and none without the setting.
+    assert.equal(morningDelivery(ledger, config, [], new Date("2024-04-27T14:10:00Z")).header, null);
+    assert.equal(morningDelivery(ledger, DESK, [], at("08:10")).header, null);
+  } finally {
+    ledger.close();
+  }
+});

@@ -1,0 +1,246 @@
+import type { CaseAgainst, IvanOptions } from "../agents/ivan.ts";
+import { RICO } from "../agents/rico.ts";
+import { INTRADAY_SUFFIX } from "../core/buckets.ts";
+import { isTradingDay, outByFor, wallClock, zonedInstant } from "../core/calendar.ts";
+import { completedBars, newYorkNow } from "../core/clock.ts";
+import type { Ledger } from "../core/db.ts";
+import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
+import type { LiveQuote } from "../data/alpaca.ts";
+import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { runSetup } from "../engine/setups.ts";
+import type { ExecutionAdapter } from "../exec/adapter.ts";
+import { PaperAdapter } from "../exec/paper.ts";
+import type { OrderTicket } from "../exec/ticket.ts";
+import { type Regime, regimeOn, regimeVeto } from "../risk/regime.ts";
+import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
+import { issueAlert, memoProvider } from "./morning.ts";
+import { isBenched } from "./selfReview.ts";
+import { deskState } from "./state.ts";
+
+/** A quote older than this is not used: the free feed can go quiet on a thin name. */
+const STALE_MINUTES = 30;
+/** Before the open, trades are sparse, so a quote may be older. */
+const STALE_PRE_MARKET_MINUTES = 60;
+
+/** Before the open (thin prices, a plan for the regular session) or during the session. */
+export type IntradayPhase = "pre-market" | "session";
+
+export interface IntradayResult {
+  /** Why nothing was scanned (closed, outside the window, switched off), or null when it ran. */
+  skipped: string | null;
+  alerts: Alert[];
+  tickets: OrderTicket[];
+  cases: (CaseAgainst | null)[];
+  vetoed: { proposal: Proposal; reasons: string[] }[];
+  /** Setups that fired on today's bar so far, new or not. */
+  ideas: number;
+  /** Ideas already logged today, by the morning scan or an earlier intraday run. */
+  repeats: number;
+  dataErrors: string[];
+  watchOnly: string | null;
+  regime: Regime | null;
+}
+
+/**
+ * The scan during market hours, every 15 minutes or so. It runs the champion rules (and the moonshot
+ * rule on Mo's short list) on each stock's daily bars with today's bar so far added at the end. A setup
+ * that fires now plans an entry past today's high (or low) so far, for the rest of today only. Each
+ * stock and rule gets at most one idea a day, and the Risk Desk's daily budget is shared with the
+ * morning, so the phone hears only about new ideas, and not too many of them.
+ */
+export async function intradayScan(opts: {
+  ledger: Ledger;
+  config: DeskConfig;
+  recipes: readonly Recipe[];
+  provider: DailyBarsProvider;
+  /** Today's bars so far, for many symbols at once (Alpaca's snapshots, or pre-market bars before the open). */
+  live: (symbols: readonly string[], phase: IntradayPhase) => Promise<Map<string, LiveQuote>>;
+  now?: Date;
+  adapter?: ExecutionAdapter;
+  ai?: Pick<IvanOptions, "apiKey" | "create">;
+  /** The moonshot recipe and Mo's latest short list. */
+  moonshot?: { recipe: Recipe; symbols: readonly string[] };
+}): Promise<IntradayResult> {
+  const { ledger, config } = opts;
+  const now = opts.now ?? new Date();
+  const result: IntradayResult = {
+    skipped: null,
+    alerts: [],
+    tickets: [],
+    cases: [],
+    vetoed: [],
+    ideas: 0,
+    repeats: 0,
+    dataErrors: [],
+    watchOnly: null,
+    regime: null,
+  };
+  const settings = config.intraday;
+  if (!settings) return { ...result, skipped: "the intraday scan is off (no intraday settings)" };
+  const today = newYorkNow(now).date;
+  if (!isTradingDay(today)) return { ...result, skipped: "the market is closed today" };
+  const tz = config.timezone;
+  const open = zonedInstant(today, "09:30", "America/New_York");
+  const start = new Date(open.getTime() + settings.startAfterOpenMinutes * 60_000);
+  const outBy = zonedInstant(today, outByFor(today, config.outBy, tz), tz);
+  const end = new Date(outBy.getTime() - settings.stopBeforeOutByMinutes * 60_000);
+  const preStart = settings.preMarketStart ? zonedInstant(today, settings.preMarketStart, tz) : null;
+  let phase: IntradayPhase;
+  if (preStart && now >= preStart && now < open) phase = "pre-market";
+  else if (now >= start && now <= end) phase = "session";
+  else
+    return {
+      ...result,
+      skipped: `outside the intraday window (${preStart ? `pre-market from ${wallClock(preStart, tz)}, then ` : ""}${wallClock(start, tz)} to ${wallClock(end, tz)} ${config.timezoneLabel})`,
+    };
+  const preMarket = phase === "pre-market";
+  const staleMinutes = preMarket ? STALE_PRE_MARKET_MINUTES : STALE_MINUTES;
+
+  const adapter = opts.adapter ?? PaperAdapter.fromConfig(config);
+  const provider = memoProvider(opts.provider);
+  const champions = opts.recipes.filter(
+    (r) =>
+      r.agent === RICO.name &&
+      r.status === "champion" &&
+      r.genes.anchor !== "open" &&
+      !isBenched(ledger, r.id),
+  );
+  const moonSymbols = opts.moonshot && config.moonshot ? opts.moonshot.symbols : [];
+  const symbols = [...new Set([...config.watchlist, ...moonSymbols])];
+
+  const daily = new Map<string, Bar[]>();
+  for (const symbol of symbols) {
+    try {
+      daily.set(symbol, completedBars(await provider.dailyBars(symbol), now));
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      result.dataErrors.push(`${symbol}: ${error.message}`);
+    }
+  }
+  const session =
+    [...daily.values()]
+      .map((b) => b.at(-1)?.date ?? "")
+      .sort()
+      .at(-1) || null;
+  if (!session) return { ...result, skipped: "no market data" };
+
+  let quotes: Map<string, LiveQuote>;
+  try {
+    quotes = await opts.live(symbols, phase);
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error;
+    return { ...result, skipped: `no live prices: ${error.message}` };
+  }
+
+  if (config.regime) {
+    const spy = daily.get(config.regime.symbol);
+    result.regime = spy ? regimeOn(config.regime.symbol, spy, config.regime.days, session) : null;
+  }
+  const state = deskState(ledger, config, session, now);
+  const runId = ledger.startRun("intraday", `${phase} after ${session}`);
+  const spottedAt = wallClock(now, tz);
+
+  const plans: { recipe: Recipe; symbols: readonly string[]; moonshot: boolean }[] = [
+    ...champions.map((recipe) => ({ recipe, symbols: config.watchlist, moonshot: false })),
+    ...(opts.moonshot && config.moonshot
+      ? [{ recipe: opts.moonshot.recipe, symbols: moonSymbols, moonshot: true }]
+      : []),
+  ];
+  const candidates: { proposal: Proposal; moonshot: boolean; recipe: Recipe; bars: Bar[] }[] = [];
+  for (const plan of plans) {
+    for (const symbol of plan.symbols) {
+      const series = daily.get(symbol);
+      const quote = quotes.get(symbol);
+      if (!series || series.at(-1)?.date !== session || !quote) continue;
+      if (quote.today.date !== today) continue;
+      if (now.getTime() - new Date(quote.at).getTime() > staleMinutes * 60_000) {
+        result.dataErrors.push(
+          `${symbol}: last trade at ${wallClock(new Date(quote.at), tz)}, too old to use`,
+        );
+        continue;
+      }
+      const withToday = [...series, quote.today];
+      const idea = runSetup(symbol, withToday, plan.recipe);
+      if (!idea) continue;
+      result.ideas++;
+      const id = `${plan.recipe.id}${INTRADAY_SUFFIX}`;
+      // The morning already planned this stock with this rule, or an earlier run spotted it: not new.
+      if (ledger.hasProposal(id, symbol, session) || ledger.hasProposal(plan.recipe.id, symbol, session)) {
+        result.repeats++;
+        continue;
+      }
+      // The entry has to be still ahead of the price, or it's a chase.
+      const ahead = idea.side === "long" ? idea.entryLow > quote.last : idea.entryHigh < quote.last;
+      if (!ahead) continue;
+      candidates.push({
+        proposal: {
+          ...idea,
+          recipeId: id,
+          basedOn: session,
+          lastClose: quote.last,
+          why: preMarket
+            ? `spotted before the open on thin pre-market prices: ${idea.why}`
+            : `spotted during the session on today's bar so far: ${idea.why}`,
+          id: `${session}:${symbol}:${id}`,
+          runId,
+        },
+        moonshot: plan.moonshot,
+        recipe: plan.recipe,
+        bars: withToday,
+      });
+    }
+  }
+  // Strongest first, as in the morning: the shared daily budget goes to the best ideas.
+  candidates.sort(
+    (a, b) => b.proposal.score - a.proposal.score || a.proposal.symbol.localeCompare(b.proposal.symbol),
+  );
+
+  for (const c of candidates) {
+    const { proposal } = c;
+    if (ledger.hasProposal(proposal.recipeId, proposal.symbol, session)) continue;
+    const ruling = c.moonshot ? ruleMoonshot(proposal, state, config) : rule(proposal, state, config);
+    result.watchOnly ??= ruling.watchOnly;
+    const mood = result.regime ? regimeVeto(proposal.side, result.regime) : null;
+    if (!ruling.approved || mood) {
+      ledger.addProposal(proposal, ruling.shares, "vetoed");
+      const reasons = [...ruling.vetoes, ...(mood ? [mood] : [])];
+      ledger.addVerdict({
+        proposalId: proposal.id,
+        by: "risk-desk",
+        kind: "veto",
+        reason: reasons.join("; "),
+      });
+      result.vetoed.push({ proposal, reasons });
+      continue;
+    }
+    await issueAlert(
+      {
+        ledger,
+        config,
+        adapter,
+        now,
+        state,
+        regime: result.regime,
+        result,
+        ...(opts.ai ? { ai: opts.ai } : {}),
+      },
+      proposal,
+      ruling,
+      c.bars,
+      {
+        recipeName: `${c.recipe.name}, ${preMarket ? "pre-market" : "intraday"}`,
+        agents: c.moonshot ? "Mo" : "Rico",
+        bucket: c.moonshot ? "moonshot" : "intraday",
+        spottedAt,
+        ...(preMarket ? { preMarket: true } : {}),
+      },
+    );
+    if (c.moonshot) state.moonshotsToday = (state.moonshotsToday ?? 0) + 1;
+    else state.alertsToday++;
+  }
+  ledger.finishRun(
+    runId,
+    `${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.repeats} repeats`,
+  );
+  return result;
+}

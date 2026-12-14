@@ -69,3 +69,137 @@ export function alpacaMinutes(keys: AlpacaKeys, get: typeof dataFetch = dataFetc
     },
   };
 }
+
+/** Where a stock stands during the session: today's bar so far and the last trade. */
+export interface LiveQuote {
+  symbol: string;
+  /** Today's bar so far, dated with the session's New York date. */
+  today: { date: string; open: number; high: number; low: number; close: number; volume: number };
+  last: number;
+  /** When the last trade printed, as an ISO instant. */
+  at: string;
+}
+
+/**
+ * Today's bars so far for many symbols in one call (Alpaca's snapshots). The free plan's live data is
+ * the IEX feed: one exchange's trades, so the day's high and low can sit inside the whole market's.
+ */
+/**
+ * Today's pre-market bar so far, for many symbols at once: Alpaca's 5-minute bars from 4:00 AM New York
+ * time, rolled into one bar. It asks for the consolidated SIP feed up to 16 minutes ago (the free plan
+ * allows SIP data older than 15 minutes, and it covers pre-market from 4:00 AM) and falls back to the
+ * free IEX feed, whose pre-market starts later. Pre-market trading is thin, so this is a rough picture.
+ */
+export async function alpacaPreMarket(
+  keys: AlpacaKeys,
+  symbols: readonly string[],
+  date: string,
+  get: typeof dataFetch = dataFetch,
+  now: Date = new Date(),
+): Promise<Map<string, LiveQuote>> {
+  const out = new Map<string, LiveQuote>();
+  if (symbols.length === 0) return out;
+  const headers = { "APCA-API-KEY-ID": keys.keyId, "APCA-API-SECRET-KEY": keys.secret };
+  const startAt = zonedInstant(date, "04:00", "America/New_York");
+  const start = startAt.toISOString();
+  const delayedEnd = new Date(now.getTime() - 16 * 60_000);
+  type Raw = { t: string; o: number; h: number; l: number; c: number; v: number };
+  const bars = new Map<string, Raw[]>();
+  let feed: "sip" | "iex" = delayedEnd > startAt ? "sip" : "iex";
+  for (let i = 0; i < symbols.length; i += 100) {
+    const chunk = symbols.slice(i, i + 100);
+    let token: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const q = new URLSearchParams({
+        symbols: chunk.join(","),
+        timeframe: "5Min",
+        start,
+        ...(feed === "sip" ? { end: delayedEnd.toISOString() } : {}),
+        feed,
+        limit: "10000",
+        sort: "asc",
+      });
+      if (token) q.set("page_token", token);
+      const res = await get(`${BASE}/bars?${q}`, headers);
+      if (res.status === 403 && feed === "sip") {
+        // The plan doesn't include delayed SIP: start this chunk again on IEX.
+        feed = "iex";
+        token = undefined;
+        page = -1;
+        continue;
+      }
+      if (!res.ok) throw new DataError(`Alpaca answered ${res.status} for pre-market bars`);
+      const body = (await res.json()) as {
+        bars?: Record<string, Raw[] | null> | null;
+        next_page_token?: string | null;
+      };
+      for (const [symbol, list] of Object.entries(body.bars ?? {}))
+        bars.set(symbol, [...(bars.get(symbol) ?? []), ...(list ?? [])]);
+      token = body.next_page_token ?? undefined;
+      if (!token) break;
+    }
+  }
+  for (const [symbol, list] of bars) {
+    const first = list[0];
+    const last = list.at(-1);
+    if (!first || !last) continue;
+    out.set(symbol, {
+      symbol,
+      today: {
+        date,
+        open: first.o,
+        high: Math.max(...list.map((b) => b.h)),
+        low: Math.min(...list.map((b) => b.l)),
+        close: last.c,
+        volume: list.reduce((sum, b) => sum + b.v, 0),
+      },
+      last: last.c,
+      at: last.t,
+    });
+  }
+  return out;
+}
+
+export async function alpacaSnapshots(
+  keys: AlpacaKeys,
+  symbols: readonly string[],
+  get: typeof dataFetch = dataFetch,
+): Promise<Map<string, LiveQuote>> {
+  const out = new Map<string, LiveQuote>();
+  if (symbols.length === 0) return out;
+  const headers = { "APCA-API-KEY-ID": keys.keyId, "APCA-API-SECRET-KEY": keys.secret };
+  for (let i = 0; i < symbols.length; i += 100) {
+    const chunk = symbols.slice(i, i + 100);
+    const q = new URLSearchParams({ symbols: chunk.join(","), feed: "iex" });
+    const res = await get(`${BASE}/snapshots?${q}`, headers);
+    if (!res.ok) throw new DataError(`Alpaca answered ${res.status} for snapshots`);
+    const body = (await res.json()) as Record<
+      string,
+      {
+        latestTrade?: { t: string; p: number } | null;
+        dailyBar?: { t: string; o: number; h: number; l: number; c: number; v: number } | null;
+      } | null
+    >;
+    for (const symbol of chunk) {
+      const s = body[symbol];
+      const bar = s?.dailyBar;
+      const trade = s?.latestTrade;
+      if (!bar || !trade) continue;
+      const date = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(bar.t));
+      out.set(symbol, {
+        symbol,
+        today: {
+          date,
+          open: bar.o,
+          high: Math.max(bar.h, trade.p),
+          low: Math.min(bar.l, trade.p),
+          close: trade.p,
+          volume: bar.v,
+        },
+        last: trade.p,
+        at: trade.t,
+      });
+    }
+  }
+  return out;
+}

@@ -227,6 +227,18 @@ export class Ledger {
       .run(a.id, a.proposalId, a.shares, a.riskDollars, a.outBy, a.text, a.createdAt);
   }
 
+  /** Alerts made in [from, to) that no Telegram message carries yet: the ones held for the morning list. */
+  unsentAlerts(from: string, to: string): Alert[] {
+    return this.db
+      .prepare(
+        `SELECT a.* FROM alerts a WHERE a.created_at >= ? AND a.created_at < ?
+           AND NOT EXISTS (SELECT 1 FROM alert_messages m WHERE m.alert_id = a.id AND m.kind = 'alert')
+         ORDER BY a.created_at`,
+      )
+      .all(from, to)
+      .map(toAlert);
+  }
+
   alertsFor(basedOn: string): Alert[] {
     return this.db
       .prepare(

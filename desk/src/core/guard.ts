@@ -118,3 +118,37 @@ export function scoutFetch(url: string, headers: Record<string, string> = {}): P
   checkScoutRequest(url, "GET");
   return fetch(url, { method: "GET", headers });
 }
+
+/**
+ * The moonshot scout's reads: Reddit mention counts from ApeWisdom's free API and FINRA's free
+ * short-interest files. GET only, and only under these path prefixes.
+ */
+export const MOONSHOT_ENDPOINTS: ReadonlyMap<string, string> = new Map([
+  ["apewisdom.io", "/api/v1.0/filter/"],
+  ["cdn.finra.org", "/equity/otcmarket/biweekly/"],
+]);
+
+/** Throws unless the request is a GET under one of the moonshot scout's two path prefixes. */
+export function checkMoonshotRequest(url: string, method = "GET"): URL {
+  const parsed = new URL(url);
+  if (method.toUpperCase() !== "GET")
+    throw new GuardError(`paper-only guard: ${method} ${parsed.host} refused`);
+  const prefix = MOONSHOT_ENDPOINTS.get(parsed.host);
+  if (
+    parsed.protocol !== "https:" ||
+    !prefix ||
+    !parsed.pathname.startsWith(prefix) ||
+    parsed.pathname.includes("..")
+  ) {
+    throw new GuardError(
+      `paper-only guard: ${parsed.host}${parsed.pathname} is not a source the moonshot scout may read`,
+    );
+  }
+  return parsed;
+}
+
+/** `fetch` for the moonshot scout: GET, its two sources only. */
+export function moonshotFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
+  checkMoonshotRequest(url, "GET");
+  return fetch(url, { method: "GET", headers });
+}

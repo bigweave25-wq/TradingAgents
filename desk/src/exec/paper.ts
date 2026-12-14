@@ -1,3 +1,4 @@
+import { spottedIntraday } from "../core/buckets.ts";
 import { zonedInstant } from "../core/calendar.ts";
 import type { Bar, DeskConfig, Outcome } from "../core/types.ts";
 import type { MinuteBarsProvider } from "../data/alpaca.ts";
@@ -51,7 +52,10 @@ export class PaperAdapter implements ExecutionAdapter {
     let outcome: Outcome | null = null;
     if (this.minutes) {
       try {
-        const bars = await this.minutes.minuteBars(t.symbol, session.date);
+        const all = await this.minutes.minuteBars(t.symbol, session.date);
+        // An idea spotted during the session only starts at its alert: earlier minutes can't fill it.
+        const from = new Date(t.createdAt).getTime();
+        const bars = spottedIntraday(t.proposalId) ? all.filter((m) => new Date(m.t).getTime() >= from) : all;
         const outBy = zonedInstant(session.date, t.timeLimit.outBy, this.timezone);
         outcome = gradeMinutes(t.proposalId, plan, bars, outBy, this.costs);
         if (!outcome) this.lastFallback = `${t.symbol}: no minute bars for ${session.date}`;

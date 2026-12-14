@@ -100,5 +100,23 @@
     "change": "added",
     "what": "desk.json feed for Life City (paper results only)",
     "why": "You asked to keep it in. Paper results only; your real trades are never in it."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Intraday scan every 15 minutes in market hours",
+    "why": "You asked for the scanner to stay active all day. It sends only new ideas, shares the daily alert budget, and keeps its own record outside the money gate until it has one."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Mo, the moonshot scout (Reddit buzz and short interest)",
+    "why": "You asked for moonshots. Free sources only (ApeWisdom, FINRA). Small size, long only, one a day, HIGH RISK on every alert, never in the money gate."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Pre-market scans from 2:30 AM MT, a 6:00 AM morning list, and intraday runs through the close",
+    "why": "You asked for pre-market from when it opens, and for one list in the morning instead of pings overnight. Pre-market ideas are labeled as such (thin prices) and are for the regular session only. New session ideas run to 1:15 PM MT, 30 minutes before the out-by time; later runs only log taps."
   }
 ]
