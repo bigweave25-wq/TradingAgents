@@ -54,3 +54,17 @@ test("the desk's code has no order code and no network calls outside the guard",
     }
   }
 });
+
+test("every execution adapter in the desk is a paper adapter", () => {
+  const adapters = sourceFiles(SRC).filter((f) =>
+    /implements ExecutionAdapter/.test(readFileSync(f, "utf8")),
+  );
+  assert.deepEqual(
+    adapters.map((f) => relative(SRC, f)),
+    [join("exec", "paper.ts")],
+    "the paper adapter is the only one",
+  );
+  for (const file of sourceFiles(SRC)) {
+    assert.doesNotMatch(readFileSync(file, "utf8"), /paper\s*[=:]\s*false/, relative(SRC, file));
+  }
+});

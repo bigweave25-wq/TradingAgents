@@ -1,8 +1,9 @@
 // The public dashboard: every idea the desk has logged, its levels and status, and the paper
 // account's running score against SPY. The repository is public, so the page shows only what the desk
 // computes from market data: no taps, pass notes, chat IDs or keys. Paper only; nothing is ordered.
-import type { GradedRow, Ledger, ProposalRow } from "../core/db.ts";
-import type { Bar, DeskConfig, Outcome } from "../core/types.ts";
+import type { GradedRow, Ledger, ProposalRow, TicketRow } from "../core/db.ts";
+import type { Bar, DeskConfig, Outcome, OutcomeStatus } from "../core/types.ts";
+import { gateScore } from "../exec/engine.ts";
 
 export type IdeaStatus = "Open" | "Hit target" | "Hit stop" | "Expired" | "Out at time stop";
 
@@ -65,6 +66,8 @@ const esc = (s: string) =>
 const pct = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}%`;
 const r = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}R`;
 const px = (x: number) => x.toFixed(2);
+const money = (x: number) =>
+  `${x < 0 ? "-" : ""}$${Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function chartSvg(points: ScorePoint[]): string {
   if (points.length < 2) return `<p class="empty">The chart starts once the first alert is graded.</p>`;
@@ -110,9 +113,73 @@ export interface DashboardInput {
   config: DeskConfig;
   spy: Bar[] | null;
   generatedAt: Date;
+  /** Paper tickets; their fills and P&L score the money gate. */
+  tickets?: TicketRow[];
 }
 
-export function dashboardHtml({ ideas, graded, config, spy, generatedAt }: DashboardInput): string {
+const RESULT_LABEL: Record<OutcomeStatus, string> = {
+  no_fill: "Not filled",
+  expired: "Expired",
+  stop: "Hit stop",
+  target1: "Hit target",
+  target2: "Hit target",
+  close: "Out at time stop",
+};
+
+/** The money gate's progress and every paper ticket. */
+function ticketsSection(tickets: TicketRow[], config: DeskConfig): string {
+  const g = gateScore(tickets, config);
+  const share = Math.min(1, g.trades / g.needed);
+  const toneOf = (v: number | null) => (v === null ? "" : v >= 0 ? "pos" : "neg");
+  const rows = [...tickets]
+    .sort((a, b) => b.ticket.timeLimit.after.localeCompare(a.ticket.timeLimit.after))
+    .map(({ ticket: t, state, result: res }) => {
+      const label = res ? RESULT_LABEL[res.status] : state === "cancelled" ? "Cancelled" : "Working";
+      const cls = label.toLowerCase().replace(/ /g, "-");
+      const [t1, t2] = t.targets;
+      const filled = res && res.fill !== null;
+      return `<tr>
+<td>${esc(t.timeLimit.after)}</td><td class="sym">${esc(t.symbol)}</td>
+<td><span class="status ${cls}">${label}</span></td>
+<td class="num">${filled ? r(res.r) : ""}</td>
+<td class="num ${filled ? toneOf(res.pnl) : ""}">${filled ? money(res.pnl) : ""}</td>
+<td>${t.action === "buy" ? "Buy" : "Sell short"} ${t.quantity}</td>
+<td class="num">${px(t.entry.low)}–${px(t.entry.high)}</td><td class="num">${px(t.stop)}</td>
+<td class="num">${t1?.quantity ?? 0} @ ${px(t1?.price ?? 0)} / ${t2?.quantity ?? 0} @ ${px(t2?.price ?? 0)}</td>
+<td class="num">${filled && res.fill !== null ? px(res.fill) : ""}</td><td class="num">${filled && res.exit !== null ? px(res.exit) : ""}</td>
+</tr>`;
+    });
+  return `<h2>Paper tickets and the money gate</h2>
+<div class="card gate">
+<div class="gate-head"><strong>${g.trades} of ${g.needed}</strong> filled paper trades${g.passed ? ' <span class="status hit-target">Gate passed</span>' : ""}</div>
+<div class="bar"><span style="width:${(share * 100).toFixed(1)}%"></span></div>
+<div class="tiles">
+<div class="tile"><div class="label">Average R</div><div class="value ${toneOf(g.avgR)}">${g.avgR === null ? "–" : r(g.avgR)}</div></div>
+<div class="tile"><div class="label">Paper P&amp;L</div><div class="value ${g.trades ? toneOf(g.pnl) : ""}">${g.trades ? money(g.pnl) : "–"}</div></div>
+<div class="tile"><div class="label">Win rate</div><div class="value">${g.winRate === null ? "–" : `${Math.round(g.winRate * 100)}%`}</div></div>
+<div class="tile"><div class="label">Max drawdown</div><div class="value">${g.maxDrawdownPct}%</div></div>
+</div>
+<p class="sub">${g.passed ? "Every condition is met. Real money stays a decision for a person, placed by hand." : `Still needs: ${esc(g.missing.join("; "))}.`} ${g.working} working, ${g.unfilled} never filled, ${g.cancelled} cancelled.</p>
+</div>
+${
+  rows.length
+    ? `<div class="wrap" style="margin-top:12px"><table>
+<thead><tr><th>Session after</th><th>Symbol</th><th>Result</th><th>R</th><th>P&amp;L</th><th>Ticket</th><th>Entry at open</th><th>Stop</th><th>Targets</th><th>Fill</th><th>Exit</th></tr></thead>
+<tbody>
+${rows.join("\n")}
+</tbody></table></div>`
+    : `<p class="empty">No paper tickets yet. Each alert files one.</p>`
+}`;
+}
+
+export function dashboardHtml({
+  ideas,
+  graded,
+  config,
+  spy,
+  generatedAt,
+  tickets = [],
+}: DashboardInput): string {
   const byId = new Map(graded.map((g) => [g.proposal.id, g]));
   const points = scoreSeries(graded, config, spy);
   const last = points.at(-1);
@@ -188,6 +255,12 @@ tr.vetoed td, tr.shadow td { color:var(--muted); }
 .status.open { background:rgba(96,165,250,.18); color:var(--entry); }
 .status.expired, .status.out-at-time-stop { color:var(--muted); }
 .empty { color:var(--muted); }
+.gate-head { font-size:16px; }
+.bar { height:10px; background:var(--line); border-radius:999px; overflow:hidden; margin:10px 0 4px; }
+.bar span { display:block; height:100%; background:var(--entry); }
+.gate .tiles { margin-top:12px; }
+.status.working { background:rgba(96,165,250,.18); color:var(--entry); }
+.status.not-filled, .status.cancelled { color:var(--muted); }
 footer { color:var(--muted); font-size:13px; margin-top:28px; }
 @media (max-width:600px) { th, td { padding:8px 7px; } .tick { font-size:26px; } .desk { stroke-width:4; } .spy { stroke-width:3; } }
 </style>
@@ -211,6 +284,8 @@ ${chartSvg(points)}
 <div class="legend"><span><i style="background:var(--pos)"></i>Paper account</span><span><i style="background:var(--spy)"></i>SPY</span></div>
 </div>
 
+${ticketsSection(tickets, config)}
+
 <h2>Every logged idea</h2>
 ${
   rows.length
@@ -224,6 +299,7 @@ ${rows.join("\n")}
 
 <footer>
 <p>Alerts count toward the paper account; ideas the Risk Desk turned down and shadow ideas from challenger recipes are graded too but never traded. Each idea is graded from the daily bar of the session after the day it was planned on. A daily bar can't show whether the high or the low came first, so the grade is the worst case: the stop counts whenever the day reached it. Expired means the stock opened past the entry range or never reached it. Out at time stop means it was still open at the out-by time; the day's close stands in for that price.</p>
+<p>Each alert files a broker-neutral paper ticket. The paper engine fills it at the open if the stock opens inside the entry range, or when price first reaches it; sells half at the first target and the rest at the second; and is out at the stop or the time stop. Like the grades, it takes the stop first whenever the day reached it. The money gate counts filled paper tickets only. No ticket is ever sent to a broker.</p>
 <p>Not investment advice. Generated by the desk in this repository.</p>
 </footer>
 </main>
@@ -238,5 +314,12 @@ export function buildDashboard(
   spy: Bar[] | null,
   now = new Date(),
 ): string {
-  return dashboardHtml({ ideas: ledger.proposals(), graded: ledger.graded(), config, spy, generatedAt: now });
+  return dashboardHtml({
+    ideas: ledger.proposals(),
+    graded: ledger.graded(),
+    config,
+    spy,
+    generatedAt: now,
+    tickets: ledger.tickets(),
+  });
 }

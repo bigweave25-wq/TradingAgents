@@ -1,6 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { TicketResult } from "../exec/adapter.ts";
+import type { OrderTicket } from "../exec/ticket.ts";
 import type { Alert, GradeOrder, Outcome, Proposal, Verdict } from "./types.ts";
 
 /**
@@ -48,7 +50,25 @@ CREATE TABLE IF NOT EXISTS alert_messages (
   chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, alert_id TEXT NOT NULL, kind TEXT NOT NULL,
   created_at TEXT NOT NULL, PRIMARY KEY (chat_id, message_id)
 );
+-- order tickets, broker-neutral, and what the paper engine made of each
+CREATE TABLE IF NOT EXISTS tickets (
+  id TEXT PRIMARY KEY, alert_id TEXT NOT NULL UNIQUE, proposal_id TEXT NOT NULL, symbol TEXT NOT NULL,
+  after TEXT NOT NULL, body TEXT NOT NULL, adapter TEXT NOT NULL,
+  status TEXT NOT NULL, -- working | settled | cancelled
+  trade_date TEXT, result TEXT, fill REAL, exit REAL, r REAL, pnl REAL, note TEXT,
+  created_at TEXT NOT NULL, settled_at TEXT
+);
 `;
+
+export type TicketState = "working" | "settled" | "cancelled";
+
+export interface TicketRow {
+  ticket: OrderTicket;
+  adapter: string;
+  state: TicketState;
+  result: TicketResult | null;
+  note: string | null;
+}
 
 /** Your answer to an alert: you paper traded it, passed on it, or hit the kill switch from it. */
 export type UserActionKind = "paper_trade" | "pass" | "kill";
@@ -345,6 +365,60 @@ export class Ledger {
       : null;
   }
 
+  addTicket(t: OrderTicket, adapter: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO tickets (id, alert_id, proposal_id, symbol, after, body, adapter, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'working', ?)`,
+      )
+      .run(
+        t.id,
+        t.alertId,
+        t.proposalId,
+        t.symbol,
+        t.timeLimit.after,
+        JSON.stringify(t),
+        adapter,
+        t.createdAt,
+      );
+  }
+
+  /** Every ticket, oldest session first. */
+  tickets(state?: TicketState): TicketRow[] {
+    return this.db
+      .prepare("SELECT * FROM tickets WHERE (? IS NULL OR status = ?) ORDER BY after, symbol, id")
+      .all(state ?? null, state ?? null)
+      .map(toTicketRow);
+  }
+
+  ticket(id: string): TicketRow | null {
+    const row = this.db.prepare("SELECT * FROM tickets WHERE id = ?").get(id);
+    return row ? toTicketRow(row) : null;
+  }
+
+  settleTicket(r: TicketResult): void {
+    this.db
+      .prepare(
+        `UPDATE tickets SET status = 'settled', trade_date = ?, result = ?, fill = ?, exit = ?, r = ?, pnl = ?,
+           settled_at = ? WHERE id = ? AND status = 'working'`,
+      )
+      .run(r.tradeDate, r.status, r.fill, r.exit, r.r, r.pnl, now(), r.ticketId);
+  }
+
+  cancelTicket(id: string, note: string): void {
+    this.db
+      .prepare(
+        "UPDATE tickets SET status = 'cancelled', note = ?, settled_at = ? WHERE id = ? AND status = 'working'",
+      )
+      .run(note, now(), id);
+  }
+
+  /** When a state key was last set, as an ISO time. */
+  stateSince(key: string): string | null {
+    const row = this.db.prepare("SELECT updated_at FROM state WHERE key = ?").get(key);
+    return row ? String(row.updated_at) : null;
+  }
+
   getState(key: string): string | null {
     const row = this.db.prepare("SELECT value FROM state WHERE key = ?").get(key);
     return row ? String(row.value) : null;
@@ -407,5 +481,28 @@ function toOutcome(row: Row, prefix: "w" | "b", order: GradeOrder): Outcome {
     exit: num(row[`${prefix}_exit`]),
     r: Number(row[`${prefix}_r`]),
     pnl: Number(row[`${prefix}_pnl`]),
+  };
+}
+
+function toTicketRow(row: Row): TicketRow {
+  const num = (v: unknown) => (v == null ? null : Number(v));
+  const state = row.status as TicketState;
+  return {
+    ticket: JSON.parse(String(row.body)) as OrderTicket,
+    adapter: String(row.adapter),
+    state,
+    result:
+      state === "settled"
+        ? {
+            ticketId: String(row.id),
+            tradeDate: String(row.trade_date),
+            status: row.result as TicketResult["status"],
+            fill: num(row.fill),
+            exit: num(row.exit),
+            r: Number(row.r),
+            pnl: Number(row.pnl),
+          }
+        : null,
+    note: row.note == null ? null : String(row.note),
   };
 }

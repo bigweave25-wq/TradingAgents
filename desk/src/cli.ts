@@ -10,6 +10,9 @@ import { Ledger } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { DeskConfig, Outcome, Recipe } from "./core/types.ts";
 import { tauric } from "./data/tauric.ts";
+import type { TicketResult } from "./exec/adapter.ts";
+import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
+import { PaperAdapter } from "./exec/paper.ts";
 import { morningScan } from "./flow/morning.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { review } from "./flow/review.ts";
@@ -30,6 +33,7 @@ Paper journal:
   review      grade logged ideas whose session has finished
   journal     every alert and idea with its outcome, and the scoreboard
   status      the paper account, today's limits and the kill switch
+  tickets     every paper ticket, its fill and P&L, and the money gate's score
 Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
   backtest    replay recipes over past prices and record each run in the trial ledger
@@ -93,6 +97,9 @@ async function main(): Promise<number> {
         return 0;
       case "journal":
         journal(ledger, config, Number(values.days ?? 10));
+        return 0;
+      case "tickets":
+        listTickets(ledger, config);
         return 0;
       case "status":
         status(ledger, config);
@@ -182,6 +189,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
       o: g.worst,
     })),
   );
+  printSettled(result.execution);
   if (result.review.halted)
     console.log(
       `\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high. Run "resume" after a review.`,
@@ -342,7 +350,10 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
 async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
   const result = await review(ledger, config, tauric);
   for (const e of result.skipped) console.error(`  data: ${e}`);
-  if (result.graded.length === 0) console.log("Nothing new to grade.");
+  const execution = await settleTickets(ledger, PaperAdapter.fromConfig(config), tauric);
+  for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
+  if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
+  printSettled(execution);
   printGraded(
     result.graded.map((g) => ({
       symbol: g.proposal.symbol,
@@ -447,6 +458,78 @@ function status(ledger: Ledger, config: DeskConfig): void {
       `${r.maxAlertsPerDay} alerts a day, ${r.drawdownHaltPct}% drawdown halt`,
   );
   console.log(stop ? `Desk is WATCH-ONLY: ${stop}` : "Desk is live (paper alerts only).");
+  console.log(gateLine(gateScore(ledger.tickets(), config)));
+}
+
+const RESULT_WORDS: Record<TicketResult["status"], string> = {
+  no_fill: "not filled",
+  expired: "expired",
+  stop: "hit stop",
+  target1: "target 1, rest out",
+  target2: "both targets",
+  close: "out at time stop",
+};
+
+function printSettled(execution: SettleResult): void {
+  for (const r of execution.settled) {
+    const symbol = r.ticketId.split(":")[2] ?? r.ticketId;
+    const money = r.fill === null ? "" : `, ${fmtR(r.r)}, ${fmtMoney(r.pnl)}`;
+    console.log(`  paper ticket ${r.tradeDate} ${symbol.padEnd(6)} ${RESULT_WORDS[r.status]}${money}`);
+  }
+  if (execution.cancelled.length)
+    console.log(`  ${execution.cancelled.length} paper tickets cancelled by the kill switch`);
+}
+
+function gateLine(g: GateScore): string {
+  const head = `Money gate: ${g.trades} of ${g.needed} filled paper trades, average ${fmtR(g.avgR)}, P&L ${fmtMoney(g.pnl)}, drawdown ${g.maxDrawdownPct}%`;
+  return g.passed
+    ? `${head}. PASSED: ready to talk about small real money, placed by hand.`
+    : `${head}. Still needs: ${g.missing.join("; ")}.`;
+}
+
+function listTickets(ledger: Ledger, config: DeskConfig): void {
+  const rows = ledger.tickets();
+  if (rows.length === 0) console.log("No paper tickets yet. Each alert files one.");
+  else
+    table(
+      [
+        "Session after",
+        "Symbol",
+        "Side",
+        "Qty",
+        "Entry",
+        "Stop",
+        "Targets",
+        "State",
+        "Fill",
+        "Exit",
+        "R",
+        "P&L",
+      ],
+      rows.map(({ ticket: t, state, result: r, note }) => [
+        t.timeLimit.after,
+        t.symbol,
+        t.action === "buy" ? "buy" : "short",
+        String(t.quantity),
+        `${t.entry.low.toFixed(2)}-${t.entry.high.toFixed(2)}`,
+        t.stop.toFixed(2),
+        t.targets.map((x) => x.price.toFixed(2)).join(" / "),
+        r
+          ? RESULT_WORDS[r.status]
+          : state === "cancelled"
+            ? `cancelled${note ? ` (${note})` : ""}`
+            : "working",
+        r?.fill == null ? "-" : r.fill.toFixed(2),
+        r?.exit == null ? "-" : r.exit.toFixed(2),
+        r ? fmtR(r.r) : "-",
+        r ? fmtMoney(r.pnl) : "-",
+      ]),
+      2,
+    );
+  console.log(`\n${gateLine(gateScore(rows, config))}`);
+  console.log(
+    "Tickets are paper only: the paper engine fills them at the open against real prices. No broker gets them.",
+  );
 }
 
 function listRecipes(ledger: Ledger, recipes: Recipe[]): void {

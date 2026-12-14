@@ -17,6 +17,7 @@
     "minRewardToCost": 2,
     "maxLossesPerDay": 2
   },
+  "execution": { "sizing": "risk", "gateTrades": 50 },
   "costs": { "slippageBps": 5, "commissionPerShare": 0 },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"]
 }

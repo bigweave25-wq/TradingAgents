@@ -5,6 +5,10 @@ import { completedBars, dayLabel } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import type { ExecutionAdapter } from "../exec/adapter.ts";
+import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts";
+import { PaperAdapter } from "../exec/paper.ts";
+import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { rule } from "../risk/riskDesk.ts";
 import { formatAlert } from "./alert.ts";
 import { recipeRecord } from "./record.ts";
@@ -13,8 +17,12 @@ import { deskState } from "./state.ts";
 
 export interface ScanResult {
   review: ReviewResult;
+  /** Paper tickets played out this run. */
+  execution: SettleResult;
   session: string | null;
   alerts: Alert[];
+  /** The paper ticket filed for each alert, in the same order. */
+  tickets: OrderTicket[];
   /** Champion ideas the Risk Desk turned down, with why. */
   vetoed: { proposal: Proposal; reasons: string[] }[];
   /** Challengers' ideas, logged in shadow. */
@@ -37,13 +45,18 @@ export async function morningScan(opts: {
   provider: DailyBarsProvider;
   alertsDir: string;
   now?: Date;
+  /** Where tickets go. Paper only; defaults to the paper adapter. */
+  adapter?: ExecutionAdapter;
 }): Promise<ScanResult> {
-  const { ledger, config, recipes, provider } = opts;
+  const { ledger, config, recipes } = opts;
   const now = opts.now ?? new Date();
+  const adapter = opts.adapter ?? PaperAdapter.fromConfig(config);
+  const provider = memoProvider(opts.provider);
   const reviewed = await review(ledger, config, provider, now);
+  const execution = await settleTickets(ledger, adapter, provider, now);
 
   const bars = new Map<string, Bar[]>();
-  const dataErrors = [...reviewed.skipped];
+  const dataErrors = [...new Set([...reviewed.skipped, ...execution.skipped])];
   for (const symbol of config.watchlist) {
     try {
       bars.set(symbol, completedBars(await provider.dailyBars(symbol), now));
@@ -68,8 +81,10 @@ export async function morningScan(opts: {
 
   const result: ScanResult = {
     review: reviewed,
+    execution,
     session,
     alerts: [],
+    tickets: [],
     vetoed: [],
     shadow: 0,
     repeats: 0,
@@ -120,6 +135,7 @@ export async function morningScan(opts: {
     }
 
     const recipe = byId.get(proposal.recipeId);
+    const ticket = buildTicket(proposal, ruling.shares, config, now.toISOString());
     const text = formatAlert(
       proposal,
       ruling,
@@ -127,12 +143,13 @@ export async function morningScan(opts: {
       state.equity,
       recipeRecord(ledger, proposal.recipeId),
       "Rico",
+      ticket,
     );
     const alert: Alert = {
       id: `alert:${proposal.id}`,
       proposalId: proposal.id,
-      shares: ruling.shares,
-      riskDollars: ruling.riskDollars,
+      shares: ticket.quantity,
+      riskDollars: ticket.riskDollars,
       outBy: config.outBy,
       text,
       createdAt: now.toISOString(),
@@ -145,7 +162,9 @@ export async function morningScan(opts: {
       reason: `${ruling.shares} shares, $${ruling.riskDollars.toFixed(2)} at risk (${recipe?.name ?? proposal.recipeId})`,
     });
     ledger.addAlert(alert);
+    await fileTicket(ledger, adapter, ticket);
     result.alerts.push(alert);
+    result.tickets.push(ticket);
     state.alertsToday++;
     (state.symbolsToday as Set<string>).add(proposal.symbol);
   }
@@ -156,6 +175,23 @@ export async function morningScan(opts: {
 
   result.alertFile = writeAlertFile(opts.alertsDir, session, ledger.alertsFor(session), result);
   return result;
+}
+
+/** One fetch per symbol and date range per run, shared by grading, the paper engine and the scan. */
+function memoProvider(inner: DailyBarsProvider): DailyBarsProvider {
+  const seen = new Map<string, Promise<Bar[]>>();
+  return {
+    name: inner.name,
+    dailyBars(symbol, start, end) {
+      const key = `${symbol}|${start ?? ""}|${end ?? ""}`;
+      let bars = seen.get(key);
+      if (!bars) {
+        bars = inner.dailyBars(symbol, start, end);
+        seen.set(key, bars);
+      }
+      return bars;
+    },
+  };
 }
 
 /** Today's alerts as a Markdown file: the morning's record, and what a phone message will carry. */

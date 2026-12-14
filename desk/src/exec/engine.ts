@@ -1,0 +1,138 @@
+import { completedBars, newYorkNow } from "../core/clock.ts";
+import type { Ledger, TicketRow } from "../core/db.ts";
+import type { Bar, DeskConfig } from "../core/types.ts";
+import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { type ExecutionAdapter, requirePaper, type TicketResult } from "./adapter.ts";
+import { executionSettings, type OrderTicket } from "./ticket.ts";
+
+/** Saves a new ticket to the ledger and hands it to the (paper) adapter. */
+export async function fileTicket(
+  ledger: Ledger,
+  adapter: ExecutionAdapter,
+  ticket: OrderTicket,
+): Promise<void> {
+  requirePaper(adapter);
+  ledger.addTicket(ticket, adapter.name);
+  await adapter.accept(ticket);
+}
+
+export interface SettleResult {
+  settled: TicketResult[];
+  cancelled: string[];
+  skipped: string[];
+}
+
+/**
+ * Plays every working ticket forward against real finished daily bars and records the result. A ticket
+ * whose session starts after the kill switch went on is cancelled instead: the kill switch means no new
+ * trades. A ticket for the same day the switch went on is still played out, since it may have been
+ * entered before the tap, and the pessimistic answer is to count it.
+ */
+export async function settleTickets(
+  ledger: Ledger,
+  adapter: ExecutionAdapter,
+  provider: DailyBarsProvider,
+  now = new Date(),
+): Promise<SettleResult> {
+  requirePaper(adapter);
+  const result: SettleResult = { settled: [], cancelled: [], skipped: [] };
+  const working = ledger.tickets("working");
+  if (working.length === 0) return result;
+
+  const killedOn =
+    ledger.getState("kill_switch") === "on"
+      ? newYorkNow(new Date(ledger.stateSince("kill_switch") ?? now.toISOString())).date
+      : null;
+
+  const bars = new Map<string, Bar[]>();
+  for (const symbol of new Set(working.map((w) => w.ticket.symbol))) {
+    try {
+      bars.set(symbol, completedBars(await provider.dailyBars(symbol), now));
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      result.skipped.push(`${symbol}: ${error.message}`);
+    }
+  }
+
+  for (const { ticket } of working) {
+    const series = bars.get(ticket.symbol);
+    if (!series) continue;
+    const session = series.find((b) => b.date > ticket.timeLimit.after);
+    if (killedOn && (!session || session.date > killedOn)) {
+      await adapter.cancel(ticket);
+      ledger.cancelTicket(ticket.id, "kill switch");
+      result.cancelled.push(ticket.id);
+      continue;
+    }
+    const settled = await adapter.settle(ticket, series);
+    if (!settled) continue;
+    ledger.settleTicket(settled);
+    result.settled.push(settled);
+  }
+  return result;
+}
+
+/** The money gate's scorecard, read from settled paper tickets. */
+export interface GateScore {
+  /** Filled paper trades the gate needs. */
+  needed: number;
+  /** Tickets that filled and were played out. */
+  trades: number;
+  /** Tickets that never filled (no fill or expired): logged, but not trades. */
+  unfilled: number;
+  cancelled: number;
+  working: number;
+  avgR: number | null;
+  totalR: number;
+  pnl: number;
+  winRate: number | null;
+  /** Deepest fall from a high, as % of the account, over the paper tickets in order. */
+  maxDrawdownPct: number;
+  /** Drawdown limit, from the Risk Desk's halt. */
+  maxDrawdownAllowedPct: number;
+  passed: boolean;
+  /** What is still missing, in words. Empty once passed. */
+  missing: string[];
+}
+
+export function gateScore(rows: readonly TicketRow[], config: DeskConfig): GateScore {
+  const needed = executionSettings(config).gateTrades;
+  const settled = rows
+    .filter((r) => r.state === "settled" && r.result)
+    .sort((a, b) => (a.result?.tradeDate ?? "").localeCompare(b.result?.tradeDate ?? ""));
+  const filled = settled.filter((r) => r.result?.fill != null).map((r) => r.result as TicketResult);
+  const totalR = filled.reduce((s, r) => s + r.r, 0);
+  const pnl = filled.reduce((s, r) => s + r.pnl, 0);
+
+  let equity = config.account.size;
+  let peak = equity;
+  let maxDd = 0;
+  for (const r of filled) {
+    equity += r.pnl;
+    peak = Math.max(peak, equity);
+    maxDd = Math.max(maxDd, (peak - equity) / peak);
+  }
+
+  const trades = filled.length;
+  const avgR = trades ? totalR / trades : null;
+  const allowed = config.risk.drawdownHaltPct;
+  const missing: string[] = [];
+  if (trades < needed) missing.push(`${needed - trades} more filled paper trades`);
+  if (avgR === null || avgR <= 0) missing.push("a positive average R after costs");
+  if (maxDd * 100 >= allowed) missing.push(`drawdown under ${allowed}%`);
+  return {
+    needed,
+    trades,
+    unfilled: settled.length - trades,
+    cancelled: rows.filter((r) => r.state === "cancelled").length,
+    working: rows.filter((r) => r.state === "working").length,
+    avgR,
+    totalR: Math.round(totalR * 1000) / 1000,
+    pnl: Math.round(pnl * 100) / 100,
+    winRate: trades ? filled.filter((r) => r.pnl > 0).length / trades : null,
+    maxDrawdownPct: Math.round(maxDd * 10_000) / 100,
+    maxDrawdownAllowedPct: allowed,
+    passed: missing.length === 0,
+    missing,
+  };
+}

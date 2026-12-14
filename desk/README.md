@@ -90,6 +90,30 @@ daily bars:
 - R is measured against the planned risk, from the far end of the entry range to the stop.
   Slippage is 0.05% a side.
 
+## Order tickets and the paper engine
+
+The groundwork for automation later, paper only:
+
+- **Tickets** (`src/exec/ticket.ts`). Each alert files a broker-neutral order ticket in the ledger
+  (`tickets` table): symbol, buy or sell short, quantity, entry at the open inside the range, stop,
+  half at each target, and the time limit (the session after the plan, flat by the out-by time). The
+  alert carries it as its `PAPER TICKET:` line, and `npm run desk -- tickets` lists them all.
+- **Position size** is set in `config/desk.json` under `execution`: `"sizing": "risk"` (the Risk
+  Desk's size, the default), `"shares"` with `"shares": 50`, or `"dollars"` with `"dollars": 2500`.
+  A fixed size can be smaller than the Risk Desk's, never larger.
+- **The paper engine** (`src/exec/paper.ts`, `src/exec/engine.ts`) plays each working ticket against
+  the real daily bar of its session with the grader's rules and costs, worst case first, and records
+  the fill, exit, R and P&L. It runs at every `scan` and `review`. A ticket whose session starts after
+  the kill switch went on is cancelled.
+- **The money gate** is scored from those tickets: `execution.gateTrades` filled paper trades (50),
+  a positive average R after costs, and a drawdown under the Risk Desk's halt (8%). `status`, `tickets`
+  and the dashboard show where it stands. Passing it changes nothing by itself; real money stays a
+  person's decision, placed by hand.
+- **Adapters** (`src/exec/adapter.ts`). `ExecutionAdapter` is the one place a venue would plug in:
+  `accept`, `settle` and `cancel` a ticket. The paper adapter is the only one. The desk refuses any
+  adapter that is not paper (`requirePaper`), and `test/guard.test.ts` fails the build if another
+  adapter appears. No broker code, endpoints or keys are in this repository.
+
 ## Recipes: built to grow into the firm
 
 Each strategy is a JSON file in `recipes/`: an agent, a status and its **genes**. A recipe's id is its
@@ -118,10 +142,11 @@ The desk cannot place an order:
 - Every network request goes through `dataFetch` in `src/core/guard.ts`, which allows only `GET`
   requests to market data hosts (`api.tauric.ai`, `data.alpaca.markets`), or `alertFetch`, which
   allows only the bot calls phone alerts need on `api.telegram.org` (`getMe`, `getUpdates`,
-  `sendMessage`, `answerCallbackQuery`, `editMessageReplyMarkup`). No broker
-  trading host is on either list.
+  `sendMessage`, `sendPhoto`, `answerCallbackQuery`, `editMessageReplyMarkup`; only `sendPhoto` may
+  `POST`, to upload the chart card). No broker trading host is on either list.
+- Order tickets go only to the paper adapter; see above.
 - `test/guard.test.ts` fails the build if any desk code calls `fetch` directly or mentions an order
-  endpoint, Alpaca's trading API or Webull.
+  endpoint, Alpaca's trading API or Webull, or if any execution adapter other than paper exists.
 
 ## Phone alerts (Telegram)
 
@@ -196,6 +221,7 @@ npm run test:desk
 | 0       | Foundation: ledger, recipes, trial ledger, Risk Desk, paper-only guard    | done  |
 | 1       | Rico v0: morning scan, blueprint-format alerts, paper journal             | done  |
 | 2       | Phone alerts: Telegram bot with Paper trade it, Pass and Kill switch      | done  |
+| 2b      | Chart cards, public dashboard, paper tickets and engine, money gate score | done  |
 | 3       | Theo: walk-forward tests, random-entry baseline, sealed vault             |       |
 | 4       | Alpaca minute bars, then Rico v1: opening range, VWAP reclaim, trend days |       |
 | 5 to 11 | Dex, Hank, Sam, Ivan, Marcus, Coach, Zoe                                  |       |
