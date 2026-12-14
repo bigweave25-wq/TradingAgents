@@ -107,6 +107,7 @@ day, labeled HIGH-CONVICTION EXTRA, only if all of these hold:
 - target 1 is at least 3 times the risk;
 - the market mood agrees, and every other Risk Desk rule passes;
 - Ivan's case against finds nothing (verdict ok). With Ivan off, there is no extra.
+  Ivan is asked about at most 3 such ideas a session, since each is a paid call.
 
 The bar uses forward results only, never a backtest, so no recipe can meet it until it has a real
 record.
@@ -122,6 +123,9 @@ daily bars:
   stands in for the out-by time; a daily bar cannot see 1:45 PM).
 - A daily bar does not show whether the high or the low came first, so each idea is graded twice: the
   **worst case** (stop first) counts, and the **best case** is shown beside it.
+- An idea spotted during the session (intraday) is graded only on the **minute bars after its alert**,
+  in their true order; the day's bar would count moves from before the idea existed. Without minute
+  bars it waits.
 - Paper tickets are played out on **minute bars** instead when the Alpaca keys are set (see below):
   `src/engine/gradeMinutes.ts` walks the session from the 9:30 ET open to the out-by time, so the
   order of stop and target is known except inside a single minute, where the stop still goes first.

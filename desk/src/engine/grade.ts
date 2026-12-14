@@ -98,7 +98,8 @@ export function gradeDay(
 
   const exit = (first + rest) / 2;
   const perShare = dir * (exit - fill) - 2 * costs.commissionPerShare;
-  const half = Math.floor(plan.shares / 2);
+  // Whole shares split down; a fractional crypto quantity splits exactly.
+  const half = Number.isInteger(plan.shares) ? Math.floor(plan.shares / 2) : plan.shares / 2;
   const pnl =
     half * (dir * (first - fill)) +
     (plan.shares - half) * (dir * (rest - fill)) -

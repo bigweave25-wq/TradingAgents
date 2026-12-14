@@ -94,7 +94,8 @@ export function gradeMinutes(
   const a = firstExit ?? closeOut;
   const b = restExit ?? closeOut;
   const exit = (a + b) / 2;
-  const half = Math.floor(plan.shares / 2);
+  // Whole shares split down; a fractional crypto quantity splits exactly.
+  const half = Number.isInteger(plan.shares) ? Math.floor(plan.shares / 2) : plan.shares / 2;
   const pnl =
     half * (dir * (a - fill)) +
     (plan.shares - half) * (dir * (b - fill)) -

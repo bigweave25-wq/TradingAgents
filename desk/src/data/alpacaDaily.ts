@@ -32,10 +32,14 @@ export interface BatchDailyBars extends DailyBarsProvider {
  * left out: plans and grades use finished days only. A stock's unfinished session is dropped by
  * `completedBars`, as for every provider.
  */
+/** Symbols per prefetch batch: one failed batch costs at most this many single-symbol calls later. */
+const PREFETCH_BATCH = 200;
+
 export function alpacaDaily(
   keys: AlpacaKeys | null,
   get: typeof dataFetch = dataFetch,
   clock: () => Date = () => new Date(),
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
 ): BatchDailyBars {
   const headers: Record<string, string> = keys
     ? { "APCA-API-KEY-ID": keys.keyId, "APCA-API-SECRET-KEY": keys.secret }
@@ -45,13 +49,21 @@ export function alpacaDaily(
 
   async function call(url: string): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
-      const res = await get(url, headers);
+      let res: Response;
+      try {
+        res = await get(url, headers);
+      } catch (error) {
+        // A dropped connection is retried like a busy minute, then reported as missing data.
+        if (attempt < 4) {
+          await sleep(2000 * 2 ** attempt);
+          continue;
+        }
+        throw new DataError(`Alpaca unreachable: ${(error as Error).message}`);
+      }
       // The free plan allows 200 calls a minute; a busy minute answers 429 for a moment.
       if ((res.status === 429 || res.status >= 500) && attempt < 4) {
         const wait = Number(res.headers.get("Retry-After"));
-        await new Promise((r) =>
-          setTimeout(r, Number.isFinite(wait) && wait > 0 ? wait * 1000 : 2000 * 2 ** attempt),
-        );
+        await sleep(Number.isFinite(wait) && wait > 0 ? wait * 1000 : 2000 * 2 ** attempt);
         continue;
       }
       return res;
@@ -134,8 +146,19 @@ export function alpacaDaily(
         return !hit || hit.start > start;
       });
       if (need.length === 0) return;
-      const loaded = await load(need, start);
-      for (const s of need) cache.set(s, { start, bars: loaded.get(s) ?? [] });
+      // Cache each batch as it lands, so one failed batch doesn't send every symbol back one by one.
+      let failed: unknown = null;
+      for (let i = 0; i < need.length; i += PREFETCH_BATCH) {
+        const batch = need.slice(i, i + PREFETCH_BATCH);
+        try {
+          const loaded = await load(batch, start);
+          for (const s of batch) cache.set(s, { start, bars: loaded.get(s) ?? [] });
+        } catch (error) {
+          if (!(error instanceof DataError)) throw error;
+          failed = error;
+        }
+      }
+      if (failed && !need.some((s) => cache.has(s))) throw failed;
     },
     async dailyBars(symbol, start, end) {
       const from = start ?? yearAgo();
