@@ -100,3 +100,20 @@ test("an open-anchored plan fills at any open and moves its levels with it", () 
   // Opens at 100 and trades to 97.9: out at the 98 stop for -1R.
   assert.equal(g(OPEN_LONG, bar("d", 100, 101, 97.9, 99)).r, -1);
 });
+
+test("a target only fills when price trades through it, not when it just touches", () => {
+  const plan = {
+    side: "long" as const,
+    entryLow: 100,
+    entryHigh: 101,
+    stop: 98,
+    target1: 104,
+    target2: 106,
+    shares: 10,
+  };
+  const costs = { slippageBps: 0, commissionPerShare: 0 };
+  const bar = (high: number) => ({ date: "2024-07-02", open: 100.5, high, low: 99.5, close: 103, volume: 1 });
+  assert.equal(gradeDay("p", plan, bar(104), costs).status, "close");
+  assert.equal(gradeDay("p", plan, bar(104.01), costs).status, "target1");
+  assert.equal(gradeDay("p", plan, bar(106.01), costs).status, "target2");
+});

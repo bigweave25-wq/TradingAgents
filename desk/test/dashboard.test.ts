@@ -179,3 +179,19 @@ test("a ledger made before the anchor column gains it on open", () => {
   assert.ok(check.prepare("SELECT 1 FROM pragma_table_info('proposals') WHERE name = 'anchor'").get());
   check.close();
 });
+
+test("the lessons page lists every lesson with its sources and links back", async () => {
+  const { lessonsHtml, loadLessons } = await import("../src/report/lessons.ts");
+  const lessons = loadLessons();
+  assert.ok(lessons.length >= 10);
+  for (const l of lessons) {
+    assert.ok(l.sources.length > 0, `${l.title} has a source`);
+    for (const s of l.sources) assert.match(s.url, /^https:\/\//);
+  }
+  const html = lessonsHtml(lessons);
+  assert.match(html, /<title>Desk lessons learned<\/title>/);
+  assert.match(html, /href="index\.html"/);
+  assert.equal((html.match(/<section class="card">/g) ?? []).length, lessons.length);
+  const ledger = new Ledger(":memory:");
+  assert.match(buildDashboard(ledger, CONFIG, null), /href="lessons\.html"/);
+});

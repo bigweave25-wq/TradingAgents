@@ -72,8 +72,10 @@ export function gradeDay(
   const stopExit = level.stop * (1 - dir * slip);
   const closeExit = bar.close * (1 - dir * slip);
   const hitStop = reachedAgainst(level.stop);
-  const hitT1 = reached(level.target1);
-  const hitT2 = reached(level.target2);
+  // Targets are resting limit orders: touching one is not a fill, price has to trade through it.
+  const through = (level: number) => (plan.side === "long" ? bar.high > level : bar.low < level);
+  const hitT1 = through(level.target1);
+  const hitT2 = through(level.target2);
   const closedPastStop = past(bar.close, level.stop) <= 0;
 
   let status: OutcomeStatus;

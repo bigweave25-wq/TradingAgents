@@ -183,3 +183,23 @@ test("the paper adapter settles on minute bars when it has them and falls back t
   assert.equal(d?.status, "stop", "the daily bar takes the stop first");
   assert.match(failing.lastFallback ?? "", /401/);
 });
+
+test("a minute that opens past the stop exits at that open, not at the stop", () => {
+  const plan = {
+    side: "long" as const,
+    entryLow: 100,
+    entryHigh: 101,
+    stop: 98,
+    target1: 104,
+    target2: 106,
+    shares: 10,
+  };
+  const t = (i: number) => new Date(Date.parse("2024-07-02T13:30:00Z") + i * 60_000).toISOString();
+  const minutes = [
+    { t: t(0), open: 100.5, high: 100.8, low: 100.2, close: 100.6 },
+    { t: t(1), open: 96, high: 96.5, low: 95.5, close: 96.2 },
+  ];
+  const o = gradeMinutes("p", plan, minutes, new Date(t(30)), { slippageBps: 0, commissionPerShare: 0 });
+  assert.equal(o?.status, "stop");
+  assert.equal(o?.exit, 96);
+});

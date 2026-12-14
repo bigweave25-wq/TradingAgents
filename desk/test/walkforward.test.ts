@@ -79,3 +79,23 @@ test("replay skips longs while the regime symbol is under its average, as the li
   assert.ok(replay(long, data, config, "2023-01-01", "2023-12-29").length > 0, "no regime bars: rule off");
   assert.equal(replay(long, data, config, "2023-01-01", "2023-12-29", falling).length, 0);
 });
+
+test("no look-ahead: cutting off every day after a date changes nothing up to that date", () => {
+  const long = recipe("long");
+  const data = market();
+  const cut = "2023-06-30";
+  const truncated = new Map([...data].map(([s, bars]) => [s, bars.filter((b) => b.date <= cut)]));
+  const regime = [...data.values()][0] ?? [];
+  const config = { ...CONFIG, regime: { symbol: "SPY", days: 50 } };
+  const full = replay(long, data, config, "2023-01-01", cut, regime);
+  const cutOff = replay(
+    long,
+    truncated,
+    config,
+    "2023-01-01",
+    cut,
+    regime.filter((b) => b.date <= cut),
+  );
+  assert.ok(full.length > 5);
+  assert.deepEqual(cutOff, full, "the same ideas, levels, sizes and grades without the future bars");
+});

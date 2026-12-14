@@ -6,7 +6,7 @@ import { gradeDay } from "../engine/grade.ts";
 import { atr } from "../engine/indicators.ts";
 import { levels } from "../engine/setups.ts";
 import { loadSeries, type ReplayTrade, replay, shiftDays } from "./backtest.ts";
-import { summarize } from "./stats.ts";
+import { seeded, summarize } from "./stats.ts";
 
 /**
  * Walk-forward testing: pick the best recipe on a training window, then grade it only on the months
@@ -82,18 +82,6 @@ export function walkForward(
     });
   }
   return folds;
-}
-
-/** A small seeded random number generator, so a baseline run can be repeated exactly. */
-export function seeded(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
 }
 
 export interface Baseline {
@@ -240,3 +228,5 @@ export async function walkForwardReport(opts: WalkForwardCommand): Promise<void>
     "\nRead with care: daily bars, stop first on unclear days, today's watch list (survivorship). Recorded in the trial ledger.",
   );
 }
+
+export { seeded };

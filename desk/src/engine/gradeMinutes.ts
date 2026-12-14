@@ -49,6 +49,8 @@ export function gradeMinutes(
   const past = (price: number, level: number) => dir * (price - level);
   const reached = (m: MinuteBar, level: number) => (plan.side === "long" ? m.high >= level : m.low <= level);
   const against = (m: MinuteBar, level: number) => (plan.side === "long" ? m.low <= level : m.high >= level);
+  // A target is a resting limit order: touching it is not enough, price has to trade through it.
+  const through = (m: MinuteBar, level: number) => (plan.side === "long" ? m.high > level : m.low < level);
 
   if (risk <= 0) return none("no_fill");
   if (past(first.open, far) > 0) return none("expired");
@@ -66,7 +68,9 @@ export function gradeMinutes(
       else continue;
     }
     if (against(m, stop)) {
-      const out = stop * (1 - dir * slip);
+      // A stop is a trigger, not a price: a minute that opens past it fills at that open.
+      const trigger = dir * (m.open - stop) < 0 ? m.open : stop;
+      const out = trigger * (1 - dir * slip);
       if (firstExit === null) {
         firstExit = out;
         status = "stop";
@@ -74,11 +78,11 @@ export function gradeMinutes(
       restExit = out;
       break;
     }
-    if (firstExit === null && reached(m, target1)) {
+    if (firstExit === null && through(m, target1)) {
       firstExit = target1;
       status = "target1";
     }
-    if (firstExit !== null && reached(m, target2)) {
+    if (firstExit !== null && through(m, target2)) {
       restExit = target2;
       status = "target2";
       break;

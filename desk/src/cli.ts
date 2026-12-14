@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
-// lab. It never trades: you place every order yourself.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -18,6 +16,7 @@ import { PaperAdapter } from "./exec/paper.ts";
 import { morningScan } from "./flow/morning.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { review } from "./flow/review.ts";
+import { selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
 import { backtest, shiftDays } from "./lab/backtest.ts";
 import { summarize } from "./lab/stats.ts";
@@ -26,6 +25,9 @@ import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } 
 import { alertCard, cardPng } from "./notify/card.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
 import { buildDashboard } from "./report/dashboard.ts";
+// The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
+// lab. It never trades: you place every order yourself.
+import { lessonsHtml } from "./report/lessons.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
@@ -182,6 +184,7 @@ async function main(): Promise<number> {
         }
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "index.html"), buildDashboard(ledger, config, spy));
+        writeFileSync(join(dir, "lessons.html"), lessonsHtml());
         console.log(`Dashboard written to ${join(dir, "index.html")}`);
         return 0;
       }
@@ -267,6 +270,15 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     result.repeats ? `${result.repeats} ideas already logged by an earlier scan` : "",
   ].filter(Boolean);
   if (notes.length) console.log(`\n${notes.join("; ")}.`);
+  const reviewLines = result.selfReview.map(selfReviewLine);
+  for (const line of reviewLines) console.log(line);
+  if (reviewLines.length && desk) {
+    try {
+      await desk.bot.send(desk.chatId, reviewLines.join("\n"));
+    } catch (error) {
+      console.error(`  telegram: ${(error as Error).message}`);
+    }
+  }
   if (result.alertFile) console.log(`Alerts saved to ${result.alertFile}`);
   if (result.alerts.length === 0) return;
   if (!desk) {

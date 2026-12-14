@@ -1,0 +1,162 @@
+[
+  {
+    "title": "Picking the best of many tries looks like skill",
+    "problem": "In a study of 888 algorithms, backtest Sharpe ratios barely predicted live results, and the more backtests a strategy had been through, the bigger the gap. Choosing the best of many recipes on the same data finds luck.",
+    "here": "Walk-forward testing chooses a recipe on one window and judges it only on the next, unseen one, and compares it with random entries on the same days. Challengers are graded forward, in shadow, before any promotion.",
+    "status": "built",
+    "sources": [
+      {
+        "title": "Quantopian: backtest vs out-of-sample results for 888 algorithms",
+        "url": "https://quantopian-archive.netlify.app/forum/threads/q-paper-all-that-glitters-is-not-gold-comparing-backtest-and-out-of-sample-performance-on-a-large-cohort-of-trading-algorithms"
+      },
+      {
+        "title": "Bailey & López de Prado: the probability of backtest overfitting",
+        "url": "https://escholarship.org/content/qt4w1110bb/qt4w1110bb.pdf"
+      }
+    ]
+  },
+  {
+    "title": "A small sample can be luck",
+    "problem": "Fifty trades is a small sample: a few big winners can carry an average that would not repeat.",
+    "here": "The money gate now also needs a cautious floor for average R (the 5th percentile of 2,000 resamples) above zero, not just a positive average. A recipe needs 20 graded ideas before it gets a letter grade.",
+    "status": "built",
+    "sources": [
+      {
+        "title": "Quantopian: backtest vs out-of-sample results for 888 algorithms",
+        "url": "https://quantopian-archive.netlify.app/forum/threads/q-paper-all-that-glitters-is-not-gold-comparing-backtest-and-out-of-sample-performance-on-a-large-cohort-of-trading-algorithms"
+      }
+    ]
+  },
+  {
+    "title": "Look-ahead bias",
+    "problem": "A backtest that uses the day's close, or any later bar, to plan a trade for that same day shows profits that cannot happen live.",
+    "here": "Plans use only finished sessions and are graded on the next one. A test now replays a year, cuts off every bar after a date, and checks that nothing up to that date changes.",
+    "status": "built",
+    "sources": [
+      {
+        "title": "Freqtrade: look-ahead analysis",
+        "url": "https://codeclimate.com/github/freqtrade/freqtrade/docs/lookahead-analysis.md/source",
+        "seenInSearchOnly": true
+      }
+    ]
+  },
+  {
+    "title": "The AI may already know what happened",
+    "problem": "A language model tested on dates before its training cutoff can recall the outcome, and the TradingAgents maintainers say code cannot fully prevent that. Published LLM-agent gains largely vanish over longer, wider tests.",
+    "here": "The desk's ideas come from fixed rules, not from a model's opinion, so grades cannot leak the future. Ivan's AI case against is advisory only and never changes a grade or an alert. The morning briefing's ideas are not counted toward the gate.",
+    "status": "in place",
+    "sources": [
+      {
+        "title": "TradingAgents issue 805: look-ahead through model knowledge",
+        "url": "https://github.com/TauricResearch/TradingAgents/issues/805"
+      },
+      {
+        "title": "FINSABER: LLM trading strategies over 20 years and 100+ symbols",
+        "url": "https://arxiv.org/abs/2505.07078"
+      },
+      {
+        "title": "The Alpha Illusion",
+        "url": "https://www.alphaxiv.org/abs/2605.16895v1"
+      }
+    ]
+  },
+  {
+    "title": "Costs and slippage eat thin edges",
+    "problem": "A stop is a trigger, not a price: a gap jumps right past it. A limit order touched once may not fill. In one stress test, doubling costs knocked out a third of the top strategies.",
+    "here": "Slippage is charged on every fill. A target now counts only when price trades through it, a stop that is gapped through fills at the gapped price, and the money gate needs a positive average even with costs doubled.",
+    "status": "built",
+    "sources": [
+      {
+        "title": "Slippage and transaction costs, the silent killer of backtests",
+        "url": "https://dev.to/pickuma/slippage-and-transaction-costs-the-silent-killer-of-backtests-h5e",
+        "seenInSearchOnly": true
+      },
+      {
+        "title": "Slippage in trading",
+        "url": "https://enlightenedstocktrading.com/slippage-in-trading/",
+        "seenInSearchOnly": true
+      }
+    ]
+  },
+  {
+    "title": "Markets change regime",
+    "problem": "A setup that works in a rising market can lose in a falling or sideways one, and LLM strategies fail differently by regime.",
+    "here": "With SPY under its 200-day average, long ideas are turned down (Hank). Backtests and walk-forward tests apply the same rule.",
+    "status": "built",
+    "sources": [
+      {
+        "title": "FINSABER: LLM trading strategies over 20 years and 100+ symbols",
+        "url": "https://arxiv.org/abs/2505.07078"
+      }
+    ]
+  },
+  {
+    "title": "Edges decay",
+    "problem": "Published stock-return patterns lose about a quarter of their return out of sample and over half after publication.",
+    "here": "The self-review benches a champion whose last 20 graded ideas lose money, keeps grading it in shadow, and reinstates it when it recovers. It flags a champion trading well below its own backtest, and suggests (never makes) promotions for challengers with a solid record.",
+    "status": "built",
+    "sources": [
+      {
+        "title": "McLean & Pontiff: does academic research destroy predictability?",
+        "url": "https://ivey.uwo.ca/media/3775549/pontiff.pdf",
+        "seenInSearchOnly": true
+      }
+    ]
+  },
+  {
+    "title": "Paper fills are not real fills",
+    "problem": "Traders moving from paper to live report orders that did not fill, or filled late at worse prices.",
+    "here": "Paper tickets play out on minute bars where available. Your own fills, replied in Telegram, sit beside the paper results in /scorecard, so the gap is measured, not guessed.",
+    "status": "built",
+    "sources": [
+      {
+        "title": "r/algotrading: paper to live, what changes",
+        "url": "https://www.reddit.com/r/algotrading/comments/1rj6q4w/paper_to_live_what_changes/",
+        "seenInSearchOnly": true
+      }
+    ]
+  },
+  {
+    "title": "People drift from the plan",
+    "problem": "Investors sell winners early and hold losers (the disposition effect). Most active day traders lose money over time.",
+    "here": "Every alert carries a copy-ready order with the stop and targets in it, so the plan goes in whole. /scorecard shows your results against the rules on the same alerts. The money gate must beat SPY before any real-money step.",
+    "status": "built",
+    "sources": [
+      {
+        "title": "Odean: are investors reluctant to realize their losses?",
+        "url": "https://faculty.haas.berkeley.edu/odean/papers%20current%20versions/areinvestorsreluctant.pdf",
+        "seenInSearchOnly": true
+      },
+      {
+        "title": "Barber, Lee, Liu & Odean: day trading skill",
+        "url": "https://faculty.haas.berkeley.edu/odean/papers/day%20traders/Day%20Trading%20Skill%20110523.pdf",
+        "seenInSearchOnly": true
+      }
+    ]
+  },
+  {
+    "title": "Survivorship bias",
+    "problem": "Backtesting only stocks that are still around today overstates returns.",
+    "here": "Not fixed: the watch list is today's large caps, so backtests flatter them. The forward record, which can't have this bias, is what counts for the money gate.",
+    "status": "not fixed",
+    "sources": [
+      {
+        "title": "QuantRocket: survivorship bias",
+        "url": "https://www.quantrocket.com/blog/survivorship-bias",
+        "seenInSearchOnly": true
+      }
+    ]
+  },
+  {
+    "title": "Broker keys that can read can also trade",
+    "problem": "Webull's API keys for individuals come with both market data and trading permission; there is no read-only key.",
+    "here": "So the desk does not hold a Webull key at all. Real fills are logged by hand in Telegram. The desk has no code that places, changes or cancels orders anywhere, and a test fails the build if any appears.",
+    "status": "in place",
+    "sources": [
+      {
+        "title": "Webull OpenAPI: individual application and API keys",
+        "url": "https://developer.webull.com/apis/docs/authentication/IndividualApplicationAPI/"
+      }
+    ]
+  }
+]

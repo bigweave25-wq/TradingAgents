@@ -16,6 +16,7 @@ import { rule } from "../risk/riskDesk.ts";
 import { formatAlert } from "./alert.ts";
 import { recipeRecord } from "./record.ts";
 import { type ReviewResult, review } from "./review.ts";
+import { isBenched, type SelfReviewNote, selfReview } from "./selfReview.ts";
 import { deskState } from "./state.ts";
 
 export interface ScanResult {
@@ -41,6 +42,8 @@ export interface ScanResult {
   regime: Regime | null;
   /** Ivan's case against each alert, in the same order as `alerts` (null where he didn't run). */
   cases: (CaseAgainst | null)[];
+  /** What the self-review changed or flagged this run (benched, reinstated, drifting, promotion). */
+  selfReview: SelfReviewNote[];
 }
 
 /**
@@ -85,6 +88,7 @@ export async function morningScan(opts: {
       closed: holidayName(today) ?? "weekend",
       regime: null,
       cases: [],
+      selfReview: [],
     };
   }
 
@@ -126,8 +130,10 @@ export async function morningScan(opts: {
     closed: null,
     regime: null,
     cases: [],
+    selfReview: [],
   };
   if (!session) return result;
+  result.selfReview = selfReview(ledger, recipes);
 
   if (config.regime) {
     const { symbol, days } = config.regime;
@@ -159,13 +165,16 @@ export async function morningScan(opts: {
     const ruling = rule(proposal, state, config);
     result.watchOnly ??= ruling.watchOnly;
 
-    if (idea.recipeStatus !== "champion") {
+    const benched = idea.recipeStatus === "champion" && isBenched(ledger, idea.recipeId);
+    if (idea.recipeStatus !== "champion" || benched) {
       ledger.addProposal(proposal, ruling.shares, "shadow");
       ledger.addVerdict({
         proposalId: proposal.id,
         by: "desk",
         kind: "comment",
-        reason: "challenger idea: graded in shadow, never alerted",
+        reason: benched
+          ? "champion benched by the self-review: graded in shadow, never alerted"
+          : "challenger idea: graded in shadow, never alerted",
       });
       result.shadow++;
       continue;

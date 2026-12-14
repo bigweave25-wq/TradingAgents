@@ -291,7 +291,13 @@ test("each alert files a paper ticket, shown on the alert, and the next scan sco
     data
       .get("UP1")
       ?.push(
-        bar(day, ticket.entry.low + 0.01, ticket.targets[1]?.price ?? 0, ticket.entry.low, ticket.entry.high),
+        bar(
+          day,
+          ticket.entry.low + 0.01,
+          (ticket.targets[1]?.price ?? 0) + 0.01,
+          ticket.entry.low,
+          ticket.entry.high,
+        ),
       );
     const second = await morningScan({
       ledger,
@@ -327,4 +333,21 @@ test("the dashboard shows the money gate and every ticket, and nothing private",
   assert.match(html, /\+\$25\.00|\$25\.00/);
   assert.match(html, /Working/);
   assert.doesNotMatch(html, /chat|token/i);
+});
+
+test("the gate wants an edge that is not luck and survives doubled costs", () => {
+  const flatSpy = series(120, () => 400);
+  // Mostly small losses and two big wins: positive on average, but a resample easily drops the wins.
+  const lucky = Array.from({ length: 50 }, (_, i) =>
+    settledRow(i + 1, i < 2 ? 20 : -0.5, i < 2 ? 1000 : -10),
+  );
+  const g = gateScore(lucky, CONFIG, flatSpy);
+  assert.ok((g.avgR ?? 0) > 0);
+  assert.ok((g.avgRFloor ?? 1) <= 0);
+  assert.ok(g.missing.some((m) => /cautious floor/.test(m)));
+  // A thin edge: risk is $2 a share (101 to 99), costs on $100 at 5 bps a side are $0.10, so 0.05R.
+  const thin = Array.from({ length: 50 }, (_, i) => settledRow(i + 1, 0.03, 30));
+  const t = gateScore(thin, { ...CONFIG, costs: { slippageBps: 5, commissionPerShare: 0 } }, flatSpy);
+  assert.ok(Math.abs((t.avgRDoubleCost ?? 0) - -0.02) < 1e-9);
+  assert.ok(t.missing.includes("a positive average R even with costs doubled"));
 });

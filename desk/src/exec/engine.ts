@@ -2,6 +2,7 @@ import { completedBars, newYorkNow } from "../core/clock.ts";
 import type { Ledger, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { bootstrapLowerMean } from "../lab/stats.ts";
 import { type ExecutionAdapter, requirePaper, type TicketResult } from "./adapter.ts";
 import { executionSettings, type OrderTicket } from "./ticket.ts";
 
@@ -83,6 +84,10 @@ export interface GateScore {
   cancelled: number;
   working: number;
   avgR: number | null;
+  /** A cautious floor for avgR: the 5th percentile of 2,000 resampled averages. */
+  avgRFloor: number | null;
+  /** Average R with every cost charged twice: slippage and commission are guesses, so test a worse one. */
+  avgRDoubleCost: number | null;
   totalR: number;
   pnl: number;
   winRate: number | null;
@@ -108,7 +113,8 @@ export function gateScore(
   const settled = rows
     .filter((r) => r.state === "settled" && r.result)
     .sort((a, b) => (a.result?.tradeDate ?? "").localeCompare(b.result?.tradeDate ?? ""));
-  const filled = settled.filter((r) => r.result?.fill != null).map((r) => r.result as TicketResult);
+  const filledRows = settled.filter((r) => r.result?.fill != null);
+  const filled = filledRows.map((r) => r.result as TicketResult);
   const totalR = filled.reduce((s, r) => s + r.r, 0);
   const pnl = filled.reduce((s, r) => s + r.pnl, 0);
 
@@ -127,6 +133,23 @@ export function gateScore(
   const missing: string[] = [];
   if (trades < needed) missing.push(`${needed - trades} more filled paper trades`);
   if (avgR === null || avgR <= 0) missing.push("a positive average R after costs");
+  // 50 trades is a small sample: the average could be luck, so its cautious floor has to clear zero too.
+  const rs = filled.map((r) => r.r);
+  const avgRFloor = bootstrapLowerMean(rs);
+  if (trades >= needed && (avgRFloor === null || avgRFloor <= 0))
+    missing.push("an average R whose cautious floor (5th percentile) is above zero, not just luck");
+  const slip = config.costs.slippageBps / 10_000;
+  const doubled = filledRows.map((row) => {
+    const res = row.result as TicketResult;
+    const t = row.ticket;
+    const far = t.side === "long" ? t.entry.high : t.entry.low;
+    const risk = Math.abs(far - t.stop);
+    const cost = ((res.fill ?? 0) + (res.exit ?? res.fill ?? 0)) * slip + 2 * config.costs.commissionPerShare;
+    return risk > 0 ? res.r - cost / risk : res.r;
+  });
+  const avgRDoubleCost = trades ? doubled.reduce((a, b) => a + b, 0) / trades : null;
+  if (avgRDoubleCost !== null && avgRDoubleCost <= 0 && avgR !== null && avgR > 0)
+    missing.push("a positive average R even with costs doubled");
   if (maxDd * 100 >= allowed) missing.push(`drawdown under ${allowed}%`);
 
   // The bar to clear is the index: holding SPY over the same days, with no work at all.
@@ -149,6 +172,8 @@ export function gateScore(
     cancelled: rows.filter((r) => r.state === "cancelled").length,
     working: rows.filter((r) => r.state === "working").length,
     avgR,
+    avgRFloor: avgRFloor === null ? null : Math.round(avgRFloor * 1000) / 1000,
+    avgRDoubleCost: avgRDoubleCost === null ? null : Math.round(avgRDoubleCost * 1000) / 1000,
     totalR: Math.round(totalR * 1000) / 1000,
     pnl: Math.round(pnl * 100) / 100,
     winRate: trades ? filled.filter((r) => r.pnl > 0).length / trades : null,

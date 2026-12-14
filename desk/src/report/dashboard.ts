@@ -278,6 +278,7 @@ footer { color:var(--muted); font-size:13px; margin-top:28px; }
 <main>
 <h1>Desk paper journal</h1>
 <p class="sub">Every idea the desk has logged. Paper only: no orders are placed. Updated ${esc(generatedAt.toISOString().slice(0, 16).replace("T", " "))} UTC.</p>
+<p class="sub"><a href="lessons.html" style="color:var(--entry)">Lessons learned from other trading bots, and what this desk does about each →</a></p>
 
 <div class="tiles">
 ${tile("Paper account", last ? pct(last.desk) : "–", tone(last?.desk))}
