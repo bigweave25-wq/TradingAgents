@@ -199,3 +199,18 @@ export function holdBlackout(
   }
   return out;
 }
+
+/** Stocks in `symbols` that report on `date`, each with when, from the stored calendar. */
+export function reportsOn(
+  ledger: Ledger,
+  date: string,
+  symbols: ReadonlySet<string>,
+  now = new Date(),
+): { symbol: string; time: ReportTime }[] {
+  const c = storedCalendar(ledger);
+  if (!c || isStale(c, newYorkNow(now).date)) return [];
+  return c.reports
+    .filter(([symbol, d]) => d === date && symbols.has(symbol))
+    .map(([symbol, , time]) => ({ symbol, time }))
+    .sort((a, b) => a.symbol.localeCompare(b.symbol));
+}

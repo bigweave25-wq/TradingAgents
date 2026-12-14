@@ -1,12 +1,15 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { addDays } from "../core/calendar.ts";
 import { DESK_ROOT } from "../core/config.ts";
+import type { Ledger } from "../core/db.ts";
+import { stockCatalysts } from "./sec.ts";
 
 /**
- * Catalysts from SEC filings, written by tools/edgar_catalysts.py (edgartools) once a day in the evening
- * run: open-market insider buys and sells from Form 4s, and an estimated next earnings date from past
- * 8-K item 2.02 filings. The desk only reads the file; without it, or when it's old, nothing changes.
+ * Catalysts from SEC filings, read once a day in the evening run by the desk's one SEC reader
+ * (data/sec.ts, free EDGAR data): open-market insider buys and sales from Form 4s, and an estimated next
+ * earnings date from past 8-K item 2.02 filings. Kept in data/catalysts.json for the next runs; without
+ * the file, or when it's old, nothing changes.
  */
 
 export interface SymbolCatalysts {
@@ -68,4 +71,42 @@ export function estimatedEarnings(
     out.set(symbol, `may report earnings around ${d} (estimated from ${s.nextEarnings?.basis})`);
   }
   return out;
+}
+
+/** Most stocks read per evening, so the SEC's fair-access limit is never near. */
+export const CATALYST_SYMBOLS = 60;
+
+/**
+ * Reads the catalysts for `symbols` (plain tickers only) and writes the file, once a day: a second
+ * evening run finds today's file and stops. Requests are spaced about 9 a second, under the SEC's 10.
+ */
+export async function refreshCatalysts(opts: {
+  ledger: Ledger;
+  symbols: readonly string[];
+  get: (url: string) => Promise<Response>;
+  today: string;
+  path?: string;
+  pause?: (ms: number) => Promise<void>;
+}): Promise<string> {
+  const path = opts.path ?? CATALYSTS_PATH;
+  if (loadCatalysts(opts.today, path)?.asOf === opts.today) return "already read today";
+  const pause = opts.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const get = async (url: string) => {
+    await pause(110);
+    return opts.get(url);
+  };
+  const symbols = [...new Set(opts.symbols)].filter((s) => /^[A-Z]{1,5}$/.test(s)).slice(0, CATALYST_SYMBOLS);
+  const found: Record<string, SymbolCatalysts> = {};
+  let skipped = 0;
+  for (const symbol of symbols) {
+    try {
+      const c = await stockCatalysts(symbol, opts.today, { ledger: opts.ledger, get, maxForms: 8 });
+      if (c) found[symbol] = c;
+    } catch {
+      skipped++;
+    }
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify({ asOf: opts.today, symbols: found })}\n`);
+  return `${Object.keys(found).length} stocks read${skipped ? `, ${skipped} skipped` : ""}`;
 }

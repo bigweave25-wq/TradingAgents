@@ -394,8 +394,8 @@ with numbers.
 
 **Cost.** At Claude Opus 5.5 prices ($4 a million input tokens, $20 output) the estimate is about $11 a
 month: Ivan about $3.84, each specialist about $1, and the Chief about $1. With three debates every
-trading day it could reach about $17. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $25: once
-the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so. Turn one
+trading day it could reach about $17. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $100 (spend
+stays near the estimate; the cap is a ceiling, not a target): once the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so. Turn one
 agent off with `"ai": { "seats": { "week": false } }`.
 
 **To turn them on:** add the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables >
@@ -433,26 +433,35 @@ Each alert says **UNPROVEN** until its hold length and side has 30 graded paper 
 keep their own record (the SWING RECORD in the weekly notes): graded over the whole hold, never counted
 in the day-trade account, its alert budget or the 50-trade money gate.
 
-## SEC catalysts (edgartools)
+## SEC catalysts
 
-Each evening run reads public SEC filings with [edgartools](https://github.com/dgunning/edgartools)
-(`tools/edgar_catalysts.py`, needs `SEC_CONTACT_EMAIL`) for the watch list and the stocks planned in
-the last five days, and writes `data/catalysts.json`:
+The desk has one SEC reader (`src/data/sec.ts`, free EDGAR data, needs `SEC_CONTACT_EMAIL`). Besides
+the filings line on each alert, once each evening it reads the watch list and the stocks planned in the
+last five days (at most 60) and keeps `data/catalysts.json`:
 
-- **Insiders:** open-market buys and sales by officers, directors and big holders in the last 30 days
-  (Form 4 codes P and S), shown as one line on the alert. Grants and option exercises are left out.
+- **Insiders:** open-market buys and sales by officers, directors and big holders in the last 30 days,
+  from the Form 4s' own transaction codes (P and S), shown as one line on the alert. Grants, option
+  exercises and tax withholding are left out.
 - **Estimated earnings:** the next report date from the company's past 8-K item 2.02 filings. When the
   Alpha Vantage calendar has nothing for a stock, the desk keeps it out within two days of that date.
 
 ## The weekly overseer
 
 `.github/workflows/overseer.yml` runs Claude ([claude-code-action](https://github.com/anthropics/claude-code-action))
-on Sundays. It reads the code and the public dashboard files, writes a memo under `overseer/` and may
-make one small change with a test. A second job, with no AI in it, refuses any change outside the
-desk's code and docs, runs the paper-only guard and every test, and only then opens a **draft** pull
-request for you to read and merge or close. Caps per run: $3 of API spend, 30 turns, 25 minutes (at most
-about $13 a month). It uses the same `ANTHROPIC_API_KEY`, and needs Settings > Actions > General >
-"Allow GitHub Actions to create and approve pull requests".
+on Sundays. It writes no memo (the Chief's weekly memo is the one memo); it only looks for at most two
+clear problems in the code and the public dashboard files and fixes each with a test. A second job, with
+no AI in it, refuses any change outside the desk's code and docs, runs the paper-only guard and every
+test, and only then opens a **draft** pull request for you to read and merge or close. A week with
+nothing to fix opens none. Caps per run: $3 of API spend, 30 turns, 25 minutes (at most about $13 a
+month). It uses the same `ANTHROPIC_API_KEY`, and needs Settings > Actions > General > "Allow GitHub
+Actions to create and approve pull requests".
+
+## Run-health monitor
+
+Each scheduled run pings the `HEALTHCHECKS_PING_URL` secret (a free Healthchecks.io check) when it ends:
+the plain URL after a good run, `/fail` after a failed one. Healthchecks then alerts you on its own when a
+run fails or when runs stop coming, even if GitHub never starts them. Set the check's period to 1 day and
+its grace to 2 hours.
 
 ## The intraday scan and moonshots
 
@@ -480,6 +489,9 @@ about $13 a month). It uses the same `ANTHROPIC_API_KEY`, and needs Settings > A
   message naming every idea that passed all checks, then each idea's own alert with its order ticket
   and buttons, the morning scan's ideas included. Each idea keeps its own message so a tap stays tied
   to it. If nothing passed, the list says so. After that, new ideas are sent as they come.
+  The list also carries the market, from data the desk already has: SPY and QQQ pre-market against
+  the prior close, the market mood, the watch list's biggest pre-market moves (1% or more), today's
+  earnings on the watch list and in the ideas, and the swing trades still open.
 - **Moonshots** (Mo, `src/agents/moonshot.ts`, in each morning scan). Mo reads which stocks Reddit is
   talking about (ApeWisdom's free API: mentions across r/wallstreetbets, r/stocks and others, and how
   fast they are rising) and which are heavily sold short (FINRA's free twice-monthly short-interest

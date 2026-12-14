@@ -223,3 +223,32 @@ test("the swing record keeps its own book and drops UNPROVEN at 30 graded trades
   assert.match(text, /never in the day-trade account/);
   assert.match(text, /3-session shorts: 1 graded, -1\.00R a trade; sent as alerts 0, none yet \(UNPROVEN\)/);
 });
+
+test("the morning list adds the market, mood, movers, earnings and open swings", async () => {
+  const { morningContextLines } = await import("../src/flow/digest.ts");
+  const lines = morningContextLines({
+    market: [
+      { symbol: "SPY", prevClose: 600, last: 603 },
+      { symbol: "QQQ", prevClose: 500, last: 498 },
+    ],
+    regime: { symbol: "SPY", date: "2026-12-11", close: 600, average: 580, days: 200, trend: "up" },
+    movers: [
+      { symbol: "NVDA", prevClose: 100, last: 103.2 },
+      { symbol: "AAPL", prevClose: 200, last: 200.5 },
+      { symbol: "TSLA", prevClose: 400, last: 388 },
+    ],
+    earnings: [
+      { symbol: "MSFT", time: "post-market" },
+      { symbol: "AMD", time: "" },
+    ],
+    swings: [{ symbol: "AMD", side: "long", lastSession: "2026-12-16", dayLabel: "Wed, Dec 16" }],
+  });
+  assert.deepEqual(lines, [
+    "MARKET (pre-market, may be delayed): SPY +0.5% at $603.00, QQQ -0.4% at $498.00.",
+    "MOOD: SPY is above its 200-day average ($600.00 vs $580.00): longs and shorts allowed.",
+    "MOVERS (watch list, pre-market): NVDA +3.2%, TSLA -3.0%.",
+    "EARNINGS TODAY: MSFT after the close, AMD.",
+    "SWINGS OPEN (paper): AMD long, out by the close of Wed, Dec 16.",
+  ]);
+  assert.deepEqual(morningContextLines({}), []);
+});

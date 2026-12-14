@@ -279,12 +279,30 @@
     "date": "2026-12-14",
     "change": "added",
     "what": "Weekly Claude overseer (anthropics/claude-code-action)",
-    "why": "Once a week Claude reads the code and the public paper results, writes a memo and may propose one small change, opened as a draft pull request only after the paper-only guard and every test pass. Capped at $3 a run."
+    "why": "Once a week Claude looks for at most two clear problems in the code and the public paper results and fixes each with a test, opened as a draft pull request only after the paper-only guard and every test pass. No memo: the Chief's weekly memo stays the only one. Capped at $3 a run."
   },
   {
     "date": "2026-12-14",
     "change": "added",
-    "what": "SEC catalysts with edgartools: insider buys and sells, estimated earnings dates",
-    "why": "Alerts show open-market insider trades from Form 4s over 30 days, and stocks the earnings calendar misses are kept out around a report date estimated from past 8-K item 2.02 filings."
+    "what": "SEC catalysts: insider buys and sells, estimated earnings dates",
+    "why": "The desk's one SEC reader now also reads Form 4 transaction codes and past 8-K item 2.02 dates: alerts show open-market insider trades over 30 days, and stocks the earnings calendar misses are kept out around an estimated report date. No new library or service."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Run-health monitor (Healthchecks.io ping after each scheduled run)",
+    "why": "A failed run, or runs that stop coming, raise Healthchecks' alarm even when the desk itself can't send one."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "AI monthly spend cap raised from $25 to $100",
+    "why": "The owner's choice: more room for the agents. Spend stays near the estimate (about $11 to $17 a month); the cap is a ceiling."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "The MORNING LIST carries the market",
+    "why": "SPY and QQQ pre-market moves, the market mood, the watch list's biggest movers, today's earnings and the open swing trades, so the desk's own list is the complete morning briefing."
   }
 ]

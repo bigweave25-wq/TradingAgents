@@ -15,9 +15,11 @@ name: Desk alerts
 # Optional; the desk runs without each and says what it skipped:
 #   ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY   a free Alpaca market-data key: minute bars for paper fills
 #   ANTHROPIC_API_KEY    turns on the eight AI agents (six strategy specialists who debate and vote,
-#                        Ivan, the Chief): about $11 a month at the estimate, capped at $25
+#                        Ivan, the Chief): about $11 a month at the estimate, capped at $100
 #   SEC_CONTACT_EMAIL    an email the SEC can reach: it asks for one in each request to its free filings data
 #   LEDGER_BACKUP_PASSPHRASE   any long random phrase: encrypts the daily ledger backup
+#   HEALTHCHECKS_PING_URL      a free Healthchecks.io check's ping URL: pinged after every scheduled run
+#                        (at /fail when the run failed). Set the check to period 1 day, grace 2 hours.
 #
 # Pages: Settings > Pages > Source: GitHub Actions. The dashboard shows only what the desk computes from
 # market data (ideas, levels, results); never taps, notes or secrets.
@@ -134,24 +136,8 @@ jobs:
         if: steps.ledger.outputs.cache-matched-key == '' && steps.backup.outputs.restored != 'yes'
         run: echo "::warning::No saved ledger or backup found, so this run starts a new one."
 
-      # Evening runs only: catalysts from SEC filings for the swing and next morning's alerts, read with
-      # edgartools (desk/tools/edgar_catalysts.py): insider buys and sells, and an estimated next
-      # earnings date as a backup to the calendar. Read-only; a failure never stops the desk.
-      - name: SEC catalysts (edgartools)
-        if: >-
-          github.event.schedule == '17 21-22 * * 1-5' ||
-          (github.event_name == 'workflow_dispatch' && inputs.command == 'review')
-        continue-on-error: true
-        timeout-minutes: 10
-        env:
-          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
-        run: |
-          if [ -z "$SEC_CONTACT_EMAIL" ]; then echo "No SEC_CONTACT_EMAIL, so no SEC catalysts."; exit 0; fi
-          python3 -m venv "$RUNNER_TEMP/edgar"
-          "$RUNNER_TEMP/edgar/bin/pip" install --quiet "edgartools==6.4.0"
-          "$RUNNER_TEMP/edgar/bin/python" desk/tools/edgar_catalysts.py
-
       - name: Run the desk
+        id: run
         env:
           COMMAND: >-
             ${{ github.event_name == 'workflow_dispatch' && inputs.command ||
@@ -182,6 +168,20 @@ jobs:
           # Word splitting is wanted: "telegram test" is two arguments.
           # shellcheck disable=SC2086
           npm run desk -- $COMMAND
+
+      # Run-health monitor: each scheduled run pings Healthchecks.io (free), on success or at /fail, so a run
+      # that fails or never starts raises Healthchecks' own alarm, even when the desk can't send one. The
+      # ping URL is a secret: it is passed by environment and never printed.
+      - name: Ping the run-health monitor
+        if: always() && github.event_name == 'schedule'
+        env:
+          PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
+          OUTCOME: ${{ steps.run.outcome }}
+        run: |
+          if [ -z "$PING_URL" ]; then echo "No HEALTHCHECKS_PING_URL, so no health ping."; exit 0; fi
+          url="${PING_URL%/}"
+          if [ "$OUTCOME" != "success" ]; then url="$url/fail"; fi
+          curl -fsS -m 10 --retry 3 -o /dev/null "$url" || echo "::warning::The Healthchecks ping did not go through."
 
       - name: Build the dashboard
         if: always() && github.ref == 'refs/heads/main'

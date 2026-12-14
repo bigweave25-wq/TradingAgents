@@ -77,6 +77,21 @@ export function openSwings(ledger: Ledger, recipes: readonly Recipe[], today: st
   });
 }
 
+/** Alerted swing trades still held during `today`'s session, with their last session, for the morning list. */
+export function swingsHeld(
+  ledger: Ledger,
+  recipes: readonly Recipe[],
+  today: string,
+): { proposal: Proposal; lastSession: string }[] {
+  const hold = new Map(recipes.map((r) => [r.id, r.genes.holdDays ?? 1]));
+  return swingAlerted(ledger).flatMap((id) => {
+    const p = ledger.proposal(id);
+    if (!p || p.basedOn >= today) return [];
+    const last = holdSessions(p.basedOn, hold.get(p.recipeId) ?? 1).at(-1) ?? p.basedOn;
+    return last >= today ? [{ proposal: p, lastSession: last }] : [];
+  });
+}
+
 const sideWord = (side: "long" | "short") => (side === "long" ? "longs" : "shorts");
 const keyOf = (holdDays: number, side: "long" | "short") => `${holdDays}:${side}`;
 
