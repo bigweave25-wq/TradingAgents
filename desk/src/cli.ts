@@ -11,6 +11,7 @@ import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
 import { alpacaKeys, alpacaMinutes, alpacaPreMarket, alpacaSnapshots } from "./data/alpaca.ts";
 import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./data/alpacaDaily.ts";
+import { refreshEarnings } from "./data/earnings.ts";
 import { type DailyBarsProvider, DataError } from "./data/provider.ts";
 import { tauric } from "./data/tauric.ts";
 import { scanSymbols } from "./data/universe.ts";
@@ -779,6 +780,9 @@ function data(): { batch: BatchDailyBars | null; provider: DailyBarsProvider } {
 
 /** The config to scan with: its watch list widened to every liquid US stock when that's on. */
 async function widen(ledger: Ledger, config: DeskConfig): Promise<DeskConfig> {
+  // The earnings calendar, once a day; the scan runs on without it.
+  const earnings = await refreshEarnings(ledger, { key: process.env.ALPHAVANTAGE_API_KEY || undefined });
+  console.log(`Earnings blackout: ${earnings.note}.`);
   const { batch } = data();
   const { symbols, note } = await scanSymbols(ledger, config, batch);
   console.log(`Universe: ${note}.`);

@@ -202,5 +202,11 @@
     "change": "changed",
     "what": "Moonshots work with the whole-market scan; the high-conviction extra is per session, with at most 3 tries of Ivan",
     "why": "The audit found Mo's names were skipped once every stock was scanned, a late hand-run scan could allow a second extra, and the search for the extra could make many paid AI calls."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Earnings blackout",
+    "why": "You asked for it. A report can gap a stock straight through its stop, so a stock reporting before the trade's open, or after the close the plan was made on, gets no new idea. It reads Alpha Vantage's free earnings calendar once a day with the new ALPHAVANTAGE_API_KEY secret; without it the desk keeps running and the dashboard says the check is off."
   }
 ]

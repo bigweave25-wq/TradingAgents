@@ -27,6 +27,8 @@ export interface DeskState {
   coolingOff?: ReadonlyMap<string, string>;
   /** Why new alerts are paused after a losing streak, or null. */
   pause?: string | null;
+  /** Stocks reporting earnings around the session, each with why (see data/earnings.ts). */
+  earnings?: ReadonlyMap<string, string>;
   killSwitch: boolean;
   /** Set when the account fell `drawdownHaltPct` from its high; only `desk resume` clears it. */
   halted: boolean;
@@ -99,6 +101,8 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig): RiskRul
   if (state.stoppedToday.has(p.symbol)) vetoes.push(`${p.symbol} was stopped out today: no re-entry`);
   const cooling = state.coolingOff?.get(p.symbol);
   if (cooling) vetoes.push(`${p.symbol} hit its stop recently: cooling off through ${cooling}`);
+  const report = state.earnings?.get(p.symbol);
+  if (report) vetoes.push(`${p.symbol} ${report}: no new trades around earnings`);
 
   // Size: lose `riskPerTradePct` of the account at the stop, never more than `maxPositionPct` of it in
   // one stock, and no margin. Sized on the far end of the entry range, the worst fill allowed.

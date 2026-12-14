@@ -73,6 +73,7 @@ Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `con
 | Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost        |
 | One entry per stock per day, no re-entry after a stop-out    | always                                                           |
 | Cooldown after a stop-out                                    | the stock sits out the next 3 sessions                           |
+| Earnings                                                     | no new idea in a stock reporting around the session (below)      |
 | Losing streak                                                | 4 losing alerts in a row: no new alerts the next session         |
 | Kill switch                                                  | `npm run desk -- kill`                                           |
 
@@ -92,6 +93,24 @@ The cooldown and the losing-streak pause (`protections` in `config/desk.json`, c
 `src/risk/protections.ts`) are borrowed from freqtrade's protections. They count stock alerts only,
 graded worst case; a no-fill is neither a win nor a loss. The backtest and walk-forward replay them.
 The high-conviction extra never gets past them.
+
+**The earnings blackout** (`src/data/earnings.ts`). A report can gap a stock straight through its
+stop, so a stock gets no new idea for a session when it reports before that session's open or after
+the close the plan was made on (or at an unknown time on either day). The calendar is Alpha Vantage's
+free one, read once a New York day with the `ALPHAVANTAGE_API_KEY` secret, well inside the free key's
+25 calls a day; the guard allows only that one read. Without the key, or if the calendar can't be
+read for 4 days, the desk keeps running without the check and the dashboard says so. Backtests don't
+replay it: there is no free history of past report dates.
+
+To turn it on (about 2 minutes, on your phone):
+
+1. Open alphavantage.co/support/#api-key, fill in the short form and tap **GET FREE API KEY**. Copy
+   the key it shows. Keep it to yourself: don't paste it in a chat, an issue or a file.
+2. On GitHub, open your copy of this repository, then **Settings**, **Secrets and variables**,
+   **Actions**, **New repository secret**.
+3. Name: `ALPHAVANTAGE_API_KEY`. Secret: paste the key. Tap **Add secret**.
+
+The next scan picks it up; the dashboard line changes from "off" to "on".
 
 **Ivan's calls, scored.** The dashboard groups graded alerts by Ivan's verdict and shows the average
 R for each, counts only. If "would skip it" does no worse than "nothing material", read his warnings
@@ -258,9 +277,10 @@ the Actions tab still shows scheduled runs as disabled, its Enable button does t
 waits longer than Telegram's one-day limit. The Actions tab's "Run workflow" button runs `telegram test`, `telegram check`,
 `scan`, `intraday`, `status` or `telegram chat-id --send` by hand; the last has the bot send you your chat ID in
 Telegram, so you can set up from a phone and the ID stays out of the public run log. It needs three repository secrets (Settings > Secrets and variables >
-Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Four more are optional, and
+Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Five more are optional, and
 the desk runs without each: `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` (minute-bar paper fills),
-`ANTHROPIC_API_KEY` (the case against) and `LEDGER_BACKUP_PASSPHRASE` (the ledger backup, below).
+`ANTHROPIC_API_KEY` (the case against), `ALPHAVANTAGE_API_KEY` (the earnings blackout) and
+`LEDGER_BACKUP_PASSPHRASE` (the ledger backup, below).
 
 No alerts are made on market holidays or weekends (`src/core/calendar.ts` knows the NYSE calendar,
 and early closes move the out-by time to 15 minutes before a 1 PM ET close); grading still runs. A
