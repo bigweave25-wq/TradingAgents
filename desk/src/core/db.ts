@@ -125,6 +125,7 @@ export class Ledger {
     const has = (table: string, column: string) =>
       this.db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !== undefined;
     if (!has("proposals", "anchor")) this.db.exec("ALTER TABLE proposals ADD COLUMN anchor TEXT");
+    if (!has("tickets", "basis")) this.db.exec("ALTER TABLE tickets ADD COLUMN basis TEXT");
   }
 
   close(): void {
@@ -409,9 +410,9 @@ export class Ledger {
     this.db
       .prepare(
         `UPDATE tickets SET status = 'settled', trade_date = ?, result = ?, fill = ?, exit = ?, r = ?, pnl = ?,
-           settled_at = ? WHERE id = ? AND status = 'working'`,
+           basis = ?, settled_at = ? WHERE id = ? AND status = 'working'`,
       )
-      .run(r.tradeDate, r.status, r.fill, r.exit, r.r, r.pnl, now(), r.ticketId);
+      .run(r.tradeDate, r.status, r.fill, r.exit, r.r, r.pnl, r.basis ?? "daily", now(), r.ticketId);
   }
 
   cancelTicket(id: string, note: string): void {
@@ -511,6 +512,7 @@ function toTicketRow(row: Row): TicketRow {
             exit: num(row.exit),
             r: Number(row.r),
             pnl: Number(row.pnl),
+            basis: row.basis === "minute" ? "minute" : "daily",
           }
         : null,
     note: row.note == null ? null : String(row.note),

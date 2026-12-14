@@ -75,7 +75,7 @@ export async function caseAgainst(
     });
     if (response.stop_reason === "refusal") return null;
     const text = response.content.find((b) => b.type === "text");
-    if (!text || text.type !== "text") return null;
+    if (text?.type !== "text") return null;
     const parsed = JSON.parse(text.text) as Partial<CaseAgainst>;
     if (!["ok", "caution", "veto"].includes(parsed.verdict ?? "") || typeof parsed.case !== "string")
       return null;

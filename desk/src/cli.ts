@@ -9,6 +9,7 @@ import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.t
 import { Ledger } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { DeskConfig, Outcome, Recipe } from "./core/types.ts";
+import { alpacaKeys, alpacaMinutes } from "./data/alpaca.ts";
 import { tauric } from "./data/tauric.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
@@ -181,6 +182,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     provider: tauric,
     alertsDir: join(DESK_ROOT, "data", "alerts"),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined },
+    adapter: paperAdapter(config),
   });
   printGraded(
     result.review.graded.map((g) => ({
@@ -234,6 +236,12 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   });
   for (const e of errors) console.error(`  telegram: ${e}`);
   console.log(`Sent ${sent} of ${result.alerts.length} alerts to Telegram.`);
+}
+
+/** The paper engine, on Alpaca minute bars when the free data keys are set, else on daily bars. */
+function paperAdapter(config: DeskConfig): PaperAdapter {
+  const keys = alpacaKeys();
+  return PaperAdapter.fromConfig(config, keys ? alpacaMinutes(keys) : null);
 }
 
 /** The bot and your chat, or null when phone alerts aren't set up. */
@@ -357,7 +365,7 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
 async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
   const result = await review(ledger, config, tauric);
   for (const e of result.skipped) console.error(`  data: ${e}`);
-  const execution = await settleTickets(ledger, PaperAdapter.fromConfig(config), tauric);
+  const execution = await settleTickets(ledger, paperAdapter(config), tauric);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
   if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
   printSettled(execution);

@@ -1,24 +1,34 @@
-import type { Bar, DeskConfig } from "../core/types.ts";
-import { type Costs, gradeDay } from "../engine/grade.ts";
+import { zonedInstant } from "../core/calendar.ts";
+import type { Bar, DeskConfig, Outcome } from "../core/types.ts";
+import type { MinuteBarsProvider } from "../data/alpaca.ts";
+import { type Costs, type GradePlan, gradeDay } from "../engine/grade.ts";
+import { gradeMinutes } from "../engine/gradeMinutes.ts";
 import type { ExecutionAdapter, TicketResult } from "./adapter.ts";
 import type { OrderTicket } from "./ticket.ts";
 
 /**
- * The paper adapter: fills simulated at the open against real daily prices, with the same rules,
- * slippage and pessimism as the grader (engine/grade.ts). If the bar reached both the stop and a
- * target, it assumes the stop came first. No network, no account, no keys.
+ * The paper adapter: fills simulated against real prices, with the same rules, slippage and pessimism
+ * as the grader (engine/grade.ts). Given minute bars (Alpaca's free data keys) it plays the day out
+ * minute by minute up to the out-by time; otherwise it uses the daily bar and assumes the stop came
+ * first whenever the day reached both. It never places an order anywhere.
  */
 export class PaperAdapter implements ExecutionAdapter {
   readonly name = "paper";
   readonly paper = true;
   readonly costs: Costs;
+  readonly minutes: MinuteBarsProvider | null;
+  readonly timezone: string;
+  /** Why minute bars weren't used for the last ticket that fell back to the daily bar. */
+  lastFallback: string | null = null;
 
-  constructor(costs: Costs) {
+  constructor(costs: Costs, minutes: MinuteBarsProvider | null = null, timezone = "America/New_York") {
     this.costs = costs;
+    this.minutes = minutes;
+    this.timezone = timezone;
   }
 
-  static fromConfig(config: DeskConfig): PaperAdapter {
-    return new PaperAdapter(config.costs);
+  static fromConfig(config: DeskConfig, minutes: MinuteBarsProvider | null = null): PaperAdapter {
+    return new PaperAdapter(config.costs, minutes, config.timezone);
   }
 
   async accept(_ticket: OrderTicket): Promise<void> {
@@ -29,22 +39,30 @@ export class PaperAdapter implements ExecutionAdapter {
     const session = bars.find((b) => b.date > t.timeLimit.after);
     if (!session) return null;
     const [t1, t2] = t.targets;
-    const outcome = gradeDay(
-      t.proposalId,
-      {
-        side: t.side,
-        entryLow: t.entry.low,
-        entryHigh: t.entry.high,
-        stop: t.stop,
-        target1: t1?.price ?? t.stop,
-        target2: t2?.price ?? t1?.price ?? t.stop,
-        shares: t.quantity,
-      },
-      session,
-      this.costs,
-      "worst",
-    );
+    const plan: GradePlan = {
+      side: t.side,
+      entryLow: t.entry.low,
+      entryHigh: t.entry.high,
+      stop: t.stop,
+      target1: t1?.price ?? t.stop,
+      target2: t2?.price ?? t1?.price ?? t.stop,
+      shares: t.quantity,
+    };
+    let outcome: Outcome | null = null;
+    if (this.minutes) {
+      try {
+        const bars = await this.minutes.minuteBars(t.symbol, session.date);
+        const outBy = zonedInstant(session.date, t.timeLimit.outBy, this.timezone);
+        outcome = gradeMinutes(t.proposalId, plan, bars, outBy, this.costs);
+        if (!outcome) this.lastFallback = `${t.symbol}: no minute bars for ${session.date}`;
+      } catch (error) {
+        this.lastFallback = `${t.symbol}: ${(error as Error).message}`;
+      }
+    }
+    const basis = outcome ? "minute" : "daily";
+    outcome ??= gradeDay(t.proposalId, plan, session, this.costs, "worst");
     return {
+      basis,
       ticketId: t.id,
       tradeDate: outcome.tradeDate,
       status: outcome.status,
