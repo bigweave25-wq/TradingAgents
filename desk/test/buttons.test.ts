@@ -6,6 +6,7 @@ import type { Alert } from "../src/core/types.ts";
 import {
   type ButtonDesk,
   handleUpdates,
+  parseFill,
   sendAlert,
   sendAlerts,
   TEST_ALERT_ID,
@@ -175,4 +176,36 @@ test("each update is handled once, even across runs", async () => {
   await handleUpdates(desk);
   assert.deepEqual(await handleUpdates(desk), []);
   assert.equal(Number(ledger.db.prepare("SELECT COUNT(*) AS n FROM user_actions").get()?.n), 1);
+});
+
+test("after Paper trade it, a reply with your fill is saved privately and can add the exit later", async () => {
+  const { desk, ledger, calls, queue } = setup();
+  ledger.addAlert(ALERT);
+  await sendAlerts(desk, [ALERT]);
+  queue.push(tap(100, "take"));
+  await handleUpdates(desk);
+  const ask = calls.filter((c) => c.method === "sendMessage").at(-1);
+  assert.match(ask?.params.get("text") ?? "", /reply to this message with your fill price/);
+  assert.deepEqual(ledger.alertMessage(ME, 101), { alertId: ALERT.id, kind: "fill" });
+
+  queue.push(reply(101, "not a price"));
+  assert.deepEqual(await handleUpdates(desk), []);
+  assert.equal(ledger.myFills().length, 0);
+
+  queue.push(reply(101, "$101.25"));
+  assert.deepEqual(await handleUpdates(desk), ["your fill on AAPL noted"]);
+  queue.push(reply(101, "101.25 -> 104.10"));
+  await handleUpdates(desk);
+  assert.deepEqual(
+    ledger.myFills().map((f) => [f.alertId, f.entry, f.exit]),
+    [[ALERT.id, 101.25, 104.1]],
+  );
+});
+
+test("fill replies are read in the usual shapes", () => {
+  assert.deepEqual(parseFill("101.25"), { entry: 101.25, exit: null });
+  assert.deepEqual(parseFill("$101.25, $104"), { entry: 101.25, exit: 104 });
+  assert.deepEqual(parseFill("101.25 to 104.10"), { entry: 101.25, exit: 104.1 });
+  assert.equal(parseFill("bought some"), null);
+  assert.equal(parseFill("0"), null);
 });

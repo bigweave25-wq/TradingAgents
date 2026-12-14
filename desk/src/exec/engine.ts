@@ -90,12 +90,20 @@ export interface GateScore {
   maxDrawdownPct: number;
   /** Drawdown limit, from the Risk Desk's halt. */
   maxDrawdownAllowedPct: number;
+  /** The paper account's return over the tickets' span, as % of the starting size. */
+  returnPct: number | null;
+  /** SPY's return over the same span: the close before the first ticket's session to the last trade's close. */
+  spyReturnPct: number | null;
   passed: boolean;
   /** What is still missing, in words. Empty once passed. */
   missing: string[];
 }
 
-export function gateScore(rows: readonly TicketRow[], config: DeskConfig): GateScore {
+export function gateScore(
+  rows: readonly TicketRow[],
+  config: DeskConfig,
+  spy: readonly Bar[] | null = null,
+): GateScore {
   const needed = executionSettings(config).gateTrades;
   const settled = rows
     .filter((r) => r.state === "settled" && r.result)
@@ -120,6 +128,20 @@ export function gateScore(rows: readonly TicketRow[], config: DeskConfig): GateS
   if (trades < needed) missing.push(`${needed - trades} more filled paper trades`);
   if (avgR === null || avgR <= 0) missing.push("a positive average R after costs");
   if (maxDd * 100 >= allowed) missing.push(`drawdown under ${allowed}%`);
+
+  // The bar to clear is the index: holding SPY over the same days, with no work at all.
+  const returnPct = trades ? (pnl / config.account.size) * 100 : null;
+  let spyReturnPct: number | null = null;
+  const firstAfter = settled[0]?.ticket.timeLimit.after;
+  const lastDate = settled.at(-1)?.result?.tradeDate;
+  if (spy && firstAfter && lastDate) {
+    const start = [...spy].reverse().find((b) => b.date <= firstAfter);
+    const end = [...spy].reverse().find((b) => b.date <= lastDate);
+    if (start && end && start.close > 0) spyReturnPct = (end.close / start.close - 1) * 100;
+  }
+  if (spyReturnPct === null) missing.push("a return above SPY's (no SPY prices to compare yet)");
+  else if (returnPct === null || returnPct <= spyReturnPct)
+    missing.push(`a return above SPY's ${spyReturnPct.toFixed(2)}% over the same days`);
   return {
     needed,
     trades,
@@ -132,6 +154,8 @@ export function gateScore(rows: readonly TicketRow[], config: DeskConfig): GateS
     winRate: trades ? filled.filter((r) => r.pnl > 0).length / trades : null,
     maxDrawdownPct: Math.round(maxDd * 10_000) / 100,
     maxDrawdownAllowedPct: allowed,
+    returnPct: returnPct === null ? null : Math.round(returnPct * 100) / 100,
+    spyReturnPct: spyReturnPct === null ? null : Math.round(spyReturnPct * 100) / 100,
     passed: missing.length === 0,
     missing,
   };

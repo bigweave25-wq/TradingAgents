@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { dayLabel } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
-import { Ledger } from "./core/db.ts";
+import { Ledger, type TicketRow } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
-import type { DeskConfig, Outcome, Recipe } from "./core/types.ts";
+import type { Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
 import { alpacaKeys, alpacaMinutes } from "./data/alpaca.ts";
+import { DataError } from "./data/provider.ts";
 import { tauric } from "./data/tauric.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
@@ -100,10 +101,10 @@ async function main(): Promise<number> {
         journal(ledger, config, Number(values.days ?? 10));
         return 0;
       case "tickets":
-        listTickets(ledger, config);
+        listTickets(ledger, config, await spyBars(config));
         return 0;
       case "status":
-        status(ledger, config);
+        status(ledger, config, await spyBars(config));
         return 0;
       case "recipes":
         listRecipes(ledger, recipes);
@@ -459,7 +460,17 @@ function yourTap(ledger: Ledger, proposalId: string): string {
   return tap.note ? `passed: ${tap.note}` : "passed";
 }
 
-function status(ledger: Ledger, config: DeskConfig): void {
+/** The benchmark's daily bars for the money gate, or null when they can't be fetched. */
+async function spyBars(config: DeskConfig): Promise<Bar[] | null> {
+  try {
+    return await tauric.dailyBars(config.regime?.symbol ?? "SPY");
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error;
+    return null;
+  }
+}
+
+function status(ledger: Ledger, config: DeskConfig, spy: Bar[] | null): void {
   const st = deskState(ledger, config, "");
   const stop = deskStop(st, config);
   const r = config.risk;
@@ -473,7 +484,7 @@ function status(ledger: Ledger, config: DeskConfig): void {
       `${r.maxAlertsPerDay} alerts a day, ${r.drawdownHaltPct}% drawdown halt`,
   );
   console.log(stop ? `Desk is WATCH-ONLY: ${stop}` : "Desk is live (paper alerts only).");
-  console.log(gateLine(gateScore(ledger.tickets(), config)));
+  console.log(gateLine(gateScore(ledger.tickets(), config, spy)));
 }
 
 const RESULT_WORDS: Record<TicketResult["status"], string> = {
@@ -496,13 +507,17 @@ function printSettled(execution: SettleResult): void {
 }
 
 function gateLine(g: GateScore): string {
-  const head = `Money gate: ${g.trades} of ${g.needed} filled paper trades, average ${fmtR(g.avgR)}, P&L ${fmtMoney(g.pnl)}, drawdown ${g.maxDrawdownPct}%`;
+  const vs =
+    g.returnPct === null
+      ? ""
+      : `, return ${g.returnPct}% vs SPY ${g.spyReturnPct === null ? "unknown" : `${g.spyReturnPct}%`}`;
+  const head = `Money gate: ${g.trades} of ${g.needed} filled paper trades, average ${fmtR(g.avgR)}, P&L ${fmtMoney(g.pnl)}, drawdown ${g.maxDrawdownPct}%${vs}`;
   return g.passed
     ? `${head}. PASSED: ready to talk about small real money, placed by hand.`
     : `${head}. Still needs: ${g.missing.join("; ")}.`;
 }
 
-function listTickets(ledger: Ledger, config: DeskConfig): void {
+function listTickets(ledger: Ledger, config: DeskConfig, spy: Bar[] | null): void {
   const rows = ledger.tickets();
   if (rows.length === 0) console.log("No paper tickets yet. Each alert files one.");
   else
@@ -541,9 +556,41 @@ function listTickets(ledger: Ledger, config: DeskConfig): void {
       ]),
       2,
     );
-  console.log(`\n${gateLine(gateScore(rows, config))}`);
+  console.log(`\n${gateLine(gateScore(rows, config, spy))}`);
   console.log(
-    "Tickets are paper only: the paper engine fills them at the open against real prices. No broker gets them.",
+    "Tickets are paper only: the paper engine fills them against real prices. No broker gets them.",
+  );
+  printMyFills(ledger, rows);
+}
+
+/** Your own fills beside the paper engine's, per share. Here only: never on the public dashboard. */
+function printMyFills(ledger: Ledger, rows: readonly TicketRow[]): void {
+  const fills = ledger.myFills();
+  if (fills.length === 0) return;
+  const byAlert = new Map(rows.map((r) => [r.ticket.alertId, r]));
+  const px = (x: number | null | undefined) => (x == null ? "-" : x.toFixed(2));
+  console.log("\nYour own fills (private), against the paper engine's:");
+  table(
+    ["Symbol", "Side", "Paper in", "You in", "Paper out", "You out", "You vs paper, a share"],
+    fills.map((f) => {
+      const row = byAlert.get(f.alertId);
+      const dir = row?.ticket.side === "short" ? -1 : 1;
+      const paper = row?.result;
+      const diff =
+        paper?.fill != null && paper.exit != null && f.exit !== null
+          ? dir * (f.exit - f.entry) - dir * (paper.exit - paper.fill)
+          : null;
+      return [
+        row?.ticket.symbol ?? f.alertId,
+        row?.ticket.side ?? "-",
+        px(paper?.fill),
+        px(f.entry),
+        px(paper?.exit),
+        px(f.exit),
+        diff === null ? "-" : `${diff >= 0 ? "+" : "-"}$${Math.abs(diff).toFixed(2)}`,
+      ];
+    }),
+    2,
   );
 }
 

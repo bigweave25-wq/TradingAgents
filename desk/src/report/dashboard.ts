@@ -127,8 +127,8 @@ const RESULT_LABEL: Record<OutcomeStatus, string> = {
 };
 
 /** The money gate's progress and every paper ticket. */
-function ticketsSection(tickets: TicketRow[], config: DeskConfig): string {
-  const g = gateScore(tickets, config);
+function ticketsSection(tickets: TicketRow[], config: DeskConfig, spy: Bar[] | null): string {
+  const g = gateScore(tickets, config, spy);
   const share = Math.min(1, g.trades / g.needed);
   const toneOf = (v: number | null) => (v === null ? "" : v >= 0 ? "pos" : "neg");
   const rows = [...tickets]
@@ -293,7 +293,7 @@ ${chartSvg(points)}
 <div class="legend"><span><i style="background:var(--pos)"></i>Paper account</span><span><i style="background:var(--spy)"></i>SPY</span></div>
 </div>
 
-${ticketsSection(tickets, config)}
+${ticketsSection(tickets, config, spy)}
 
 <h2>Every logged idea</h2>
 ${

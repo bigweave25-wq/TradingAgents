@@ -198,25 +198,37 @@ function settledRow(i: number, r: number, pnl: number, fill: number | null = 100
   };
 }
 
-test("the money gate needs 50 filled paper trades, positive R and a small drawdown", () => {
+test("the money gate needs 50 filled paper trades, positive R, a small drawdown and to beat SPY", () => {
   const empty = gateScore([], CONFIG);
   assert.equal(empty.needed, 50);
   assert.equal(empty.passed, false);
-  assert.deepEqual(empty.missing, ["50 more filled paper trades", "a positive average R after costs"]);
+  assert.deepEqual(empty.missing, [
+    "50 more filled paper trades",
+    "a positive average R after costs",
+    "a return above SPY's (no SPY prices to compare yet)",
+  ]);
+  const flatSpy = series(120, () => 400);
+  const risingSpy = series(120, (i) => 400 + i * 0.5);
 
   const rows = Array.from({ length: 50 }, (_, i) => settledRow(i + 1, i % 2 ? 0.5 : -0.2, i % 2 ? 25 : -10));
   rows.push(settledRow(60, 0, 0, null));
-  const passed = gateScore(rows, CONFIG);
+  const passed = gateScore(rows, CONFIG, flatSpy);
   assert.equal(passed.trades, 50);
   assert.equal(passed.unfilled, 1, "a ticket that never filled is not a trade");
   assert.ok(Math.abs((passed.avgR ?? 0) - 0.15) < 1e-9);
   assert.equal(passed.pnl, 375);
   assert.equal(passed.winRate, 0.5);
   assert.equal(passed.passed, true);
+  assert.equal(passed.returnPct, 3.75);
+  assert.equal(passed.spyReturnPct, 0);
+  const beaten = gateScore(rows, CONFIG, risingSpy);
+  assert.equal(beaten.passed, false, "3.75% is not enough while SPY rose more");
+  assert.match(beaten.missing.join(), /a return above SPY's \d+\.\d\d% over the same days/);
+  assert.ok(gateScore(rows, CONFIG).missing.some((m) => /no SPY prices/.test(m)));
 
-  const short = gateScore(rows.slice(0, 30), CONFIG);
+  const short = gateScore(rows.slice(0, 30), CONFIG, flatSpy);
   assert.deepEqual(short.missing, ["20 more filled paper trades"]);
-  const deep = gateScore([...rows, settledRow(99, -5, -900)], CONFIG);
+  const deep = gateScore([...rows, settledRow(99, -5, -900)], CONFIG, flatSpy);
   assert.ok(deep.missing.includes("drawdown under 8%"), JSON.stringify(deep));
   assert.equal(
     gateScore(rows, withConfig({ sizing: "risk", gateTrades: 100 })).missing[0],
