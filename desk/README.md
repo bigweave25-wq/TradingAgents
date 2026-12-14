@@ -256,6 +256,13 @@ from the environment. The desk's own code reads the same two names for minute ba
 (`src/data/alpaca.ts`, `data.alpaca.markets` only, SIP feed first, then the free IEX feed). A free
 Alpaca account's market-data key is enough; the desk never calls Alpaca's trading API.
 
+## Your own trades, the self-review and the lessons page
+
+- **Copy-ready order.** Every alert ends with an order ticket to copy into your own app by hand: symbol, side, quantity, a stop-limit entry (stop at the near end of the range, limit at the far end, so it fills the way the paper engine does), the stop, and both targets. The desk places, changes and cancels nothing, anywhere.
+- **Real vs paper.** After you tap Paper trade it, reply to the "Your fill" question with your entry and exit. Send `/scorecard` to the bot for your results beside the paper results on the same alerts. It stays in your chat: Actions logs show only how many taps and replies were handled. Broker API keys for individual accounts can trade as well as read, so the desk holds none and the log is by hand.
+- **Self-review.** After each grading the desk checks its own record. A champion whose last 20 graded ideas average below zero is benched (its ideas are graded in shadow, never alerted) until that average is back above zero. A champion more than two standard errors below its backtest is flagged. A challenger with 30+ graded ideas, a cautious floor above zero and a better record than the champion is suggested for promotion. Promotion is never automatic. Each change goes to Telegram once.
+- **Lessons learned.** `desk/lessons.json` lists what has gone wrong for other trading bots and backtests, with sources, and what the desk does about each. The dashboard publishes it as `lessons.html`.
+
 ## Tests
 
 ```bash
