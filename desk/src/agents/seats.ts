@@ -1,94 +1,95 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { MOONSHOT_NAME } from "../core/buckets.ts";
 import type { Ledger } from "../core/db.ts";
 import { aiFetch } from "../core/guard.ts";
 import type { AiSettings } from "../core/types.ts";
 
 /**
- * The desk's eight AI seats. House rule, as in Life City: code decides, AI only writes. Every seat drafts
- * text a person reads (a note on an alert, a paragraph in a memo); none can size, approve, veto, promote,
- * retire or trade. All eight are off without ANTHROPIC_API_KEY, and the desk runs the same without them.
- * With the key, every call is priced from its token counts and added to the month's spend in the ledger;
- * once the month reaches `monthlyBudgetUsd` the seats stay quiet until the next month.
+ * The desk's eight AI agents: six strategy specialists, Ivan and the Chief. House rule, as in Life City:
+ * code decides, AI only writes and votes. Each specialist owns a book of strategies by style and hold
+ * length (ownerOf below), with the league's cheap code-bot challengers bred underneath it. Before alerts
+ * go out the specialists debate them and vote; the votes are shown on the alert and scored against how
+ * the ideas did (flow/debate.ts), but they never size, approve, veto, promote, retire or trade.
+ *
+ * All eight are off without ANTHROPIC_API_KEY, and the desk runs the same without them. With the key,
+ * every call is priced from its token counts and added to the month's spend in the ledger; once the
+ * month reaches `monthlyBudgetUsd` they stay quiet until the next month.
  */
-export type SeatName = "ivan" | "hank" | "filings" | "recap" | "doctor" | "coach" | "scout" | "chief";
+export type SeatName =
+  | "chief"
+  | "ivan"
+  | "dayLong"
+  | "dayShort"
+  | "twoDay"
+  | "threeDay"
+  | "week"
+  | "moonshot";
 
 export interface Seat {
   title: string;
   job: string;
   /** When it speaks. */
   when: string;
-  /** For the cost estimate: calls a month, and tokens in and out per call (thinking included). */
+  /** For the cost estimate: calls a month, and average tokens in and out per call (thinking included). */
   callsPerMonth: number;
   inTokens: number;
   outTokens: number;
+  /** A specialist's strategies, in words. */
+  book?: string;
 }
 
+/** A specialist: about 30 debate votes a month (up to 3 debates a trading day) plus a weekly book note. */
+const specialist = (title: string, book: string): Seat => ({
+  title,
+  job: `owns ${book}; debates and votes on each batch of alerts, and writes a weekly note on its book and the challengers trying to beat it`,
+  when: "each debate, and Saturdays",
+  callsPerMonth: 34,
+  inTokens: 3_000,
+  outTokens: 850,
+  book,
+});
+
 export const SEATS: Record<SeatName, Seat> = {
+  chief: {
+    title: "The Chief",
+    job: "moderates: tallies each debate, writes the evening recap and the weekly memo (health, gate, votes, league, your taps)",
+    when: "after the close, and Saturdays",
+    callsPerMonth: 25,
+    inTokens: 3_400,
+    outTokens: 1_400,
+  },
   ivan: {
     title: "Ivan, the case against",
-    job: "the strongest reason not to take each alert, on the alert",
+    job: "the strongest reason not to take each alert, on the alert and in the debate",
     when: "each alert",
     callsPerMonth: 120,
     inTokens: 2_000,
     outTokens: 1_200,
   },
-  hank: {
-    title: "Hank's market note",
-    job: "two sentences on the market's mood, from SPY's numbers, at the top of the morning list",
-    when: "each morning list",
-    callsPerMonth: 21,
-    inTokens: 1_500,
-    outTokens: 1_000,
-  },
-  filings: {
-    title: "Filings reader",
-    job: "one sentence on a fresh SEC 8-K for an alerted stock, from the filing itself",
-    when: "an alert whose stock filed an 8-K in the last 3 days",
-    callsPerMonth: 30,
-    inTokens: 4_000,
-    outTokens: 1_000,
-  },
-  recap: {
-    title: "Daily recap",
-    job: "a short evening note on the day's graded ideas",
-    when: "after the close, when something was graded",
-    callsPerMonth: 21,
-    inTokens: 2_500,
-    outTokens: 1_200,
-  },
-  doctor: {
-    title: "Doctor",
-    job: "a paragraph explaining a benched recipe's diagnosis, from the code's one-change replays",
-    when: "Saturdays, for each benched recipe",
-    callsPerMonth: 4,
-    inTokens: 3_000,
-    outTokens: 1_500,
-  },
-  coach: {
-    title: "Coach",
-    job: "a private note on your Paper trade it and Pass taps against how the ideas did",
-    when: "Saturdays",
-    callsPerMonth: 4,
-    inTokens: 4_000,
-    outTokens: 1_500,
-  },
-  scout: {
-    title: "Scout writer",
-    job: "a plain summary of the week's new repositories and papers",
-    when: "Saturdays",
-    callsPerMonth: 4,
-    inTokens: 4_000,
-    outTokens: 1_500,
-  },
-  chief: {
-    title: "Chief's memo",
-    job: "a one-page weekly memo from the health report, the league and the changelog",
-    when: "Saturdays",
-    callsPerMonth: 4,
-    inTokens: 8_000,
-    outTokens: 2_500,
-  },
+  dayLong: specialist("Rico, day-trade longs", "the day-trade long breakouts"),
+  dayShort: specialist("Sasha, day-trade shorts", "the day-trade short breakdowns"),
+  twoDay: specialist("Duo, 2-day swings", "the 2-session holds"),
+  threeDay: specialist("Tre, 3-day swings", "the 3-session holds, long and short"),
+  week: specialist("Wes, week-long swings", "the holds of 4 sessions or more"),
+  moonshot: specialist("Mo, moonshots", "the high-risk moonshot list"),
 };
+
+/** The six specialists, in debate order. */
+export const SPECIALISTS = ["dayLong", "dayShort", "twoDay", "threeDay", "week", "moonshot"] as const;
+export type Specialist = (typeof SPECIALISTS)[number];
+
+/** Which specialist owns a recipe: moonshots, then by hold length, then day trades by side. */
+export function ownerOf(recipe: {
+  name: string;
+  genes: { side: "long" | "short"; holdDays?: number };
+}): Specialist {
+  if (recipe.name === MOONSHOT_NAME) return "moonshot";
+  const hold = recipe.genes.holdDays ?? 1;
+  if (hold >= 4) return "week";
+  if (hold === 3) return "threeDay";
+  if (hold === 2) return "twoDay";
+  return recipe.genes.side === "long" ? "dayLong" : "dayShort";
+}
 
 export const SEAT_NAMES = Object.keys(SEATS) as SeatName[];
 
@@ -103,7 +104,7 @@ export function aiSettings(config: { ai?: AiSettings; caseAgainst?: { model: str
   return { ...AI_DEFAULTS, ...(config.caseAgainst ? { model: config.caseAgainst.model } : {}), ...config.ai };
 }
 
-/** What all eight seats would cost in a month at these prices, by seat, in dollars. */
+/** What all eight agents would cost in a month at these prices, by seat, in dollars. */
 export function estimateMonthly(settings: AiSettings): { total: number; bySeat: Record<SeatName, number> } {
   const bySeat = {} as Record<SeatName, number>;
   let total = 0;

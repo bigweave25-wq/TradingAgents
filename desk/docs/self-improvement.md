@@ -29,8 +29,11 @@ without fresh data to check against tends to tell a convincing story about noise
    - Anything that comes back runs at half size for 10 ideas.
 5. **The Chief.** It checks that every run happened, keeps the record and reports the desk's health.
    Its weekly AI memo says what changed and what needs you.
-6. **The AI seats.** They explain, argue the case against, summarize filings and coach. They never
-   change a recipe or a rule. A person merges every change.
+6. **The AI specialists.** Six agents each own a book (day longs, day shorts, 2-day, 3-day,
+   week-long, moonshots). They debate each batch of alerts and vote, with Ivan arguing the case
+   against. Their votes are scored against how the ideas did, and the score goes back into their next
+   debate, which is self-critique with a real signal to check against. They never change a recipe or a
+   rule. The code promotes and benches, and a person merges every change.
 
 ## Does the School make sense?
 

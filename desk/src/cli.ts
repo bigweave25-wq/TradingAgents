@@ -5,15 +5,25 @@ import { parseArgs } from "node:util";
 import { chiefHealth, healthLine, newWarnings } from "./agents/chief.ts";
 import { lastMoonshots, moonshotRecipe, scoutMoonshots } from "./agents/moonshot.ts";
 import { lastScout, type ScoutLead, scout, scoutText } from "./agents/scout.ts";
-import { AiDesk, aiSettings, estimateMonthly, monthSpend, SEAT_NAMES, SEATS } from "./agents/seats.ts";
 import {
+  AiDesk,
+  aiSettings,
+  estimateMonthly,
+  monthSpend,
+  ownerOf,
+  SEAT_NAMES,
+  SEATS,
+  SPECIALISTS,
+  type Specialist,
+} from "./agents/seats.ts";
+import {
+  type Briefs,
+  bookNote,
   chiefMemo,
-  coachNote,
-  doctorNote,
-  filingsNote,
-  hankNote,
+  type DebateIdea,
+  debate,
   recapNote,
-  scoutNote,
+  voteLine,
 } from "./agents/team.ts";
 import { dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
@@ -24,13 +34,14 @@ import { alpacaKeys, alpacaMinutes, alpacaPreMarket, alpacaSnapshots } from "./d
 import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./data/alpacaDaily.ts";
 import { refreshEarnings } from "./data/earnings.ts";
 import { type DailyBarsProvider, DataError } from "./data/provider.ts";
-import { filingText, recentFilings, secGetter } from "./data/sec.ts";
+import { recentFilings, secGetter } from "./data/sec.ts";
 import { tauric } from "./data/tauric.ts";
 import { scanSymbols } from "./data/universe.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
+import { saveVotes, takeDebateSlot, voteRecord, voteRecordLine } from "./flow/debate.ts";
 import { morningDelivery } from "./flow/digest.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
@@ -211,12 +222,12 @@ async function main(): Promise<number> {
         await league(ledger, config, loadRecipes());
         return 0;
       case "scout":
-        await runScout(ledger, aiDesk(ledger, config));
+        await runScout(ledger);
         return 0;
       case "weekly": {
         const ai = aiDesk(ledger, config);
-        const changes = await league(ledger, config, loadRecipes(), ai);
-        const leads = await runScout(ledger, ai);
+        const changes = await league(ledger, config, loadRecipes());
+        const leads = await runScout(ledger);
         await weeklyNotes(ledger, config, leagueRecipes(loadRecipes(), ledger), ai, changes, leads);
         return 0;
       }
@@ -419,7 +430,7 @@ async function deliver(
       return;
     }
     try {
-      await desk.bot.send(desk.chatId, await withHank(plan.header, config, ai));
+      await desk.bot.send(desk.chatId, plan.header);
       console.log(`Sent the morning list (${plan.alerts.length} ideas).`);
     } catch (error) {
       // The alerts still go out below, each on its own: a failed list must not hold them back.
@@ -444,7 +455,7 @@ async function sendToPhone(
     console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
     return;
   }
-  const withNotes = await withFilings(ledger, config, alerts, ai);
+  const withNotes = await withDebate(ledger, await withFilings(ledger, config, alerts), ai);
   const { sent, errors } = await sendAlerts(desk, withNotes, async (alert) => {
     const proposal = ledger.proposal(alert.proposalId);
     if (!proposal) throw new Error("idea not in the ledger");
@@ -537,12 +548,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
 }
 
 /** One league round on the last three years of the watch list, with its changes sent to your phone. */
-async function league(
-  ledger: Ledger,
-  config: DeskConfig,
-  base: Recipe[],
-  ai: AiDesk = aiDesk(ledger, config),
-): Promise<LeagueChange[]> {
+async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promise<LeagueChange[]> {
   const today = new Date().toISOString().slice(0, 10);
   const from = shiftDays(today, -Math.round(3 * 365.25));
   const active = leagueRecipes(base, ledger).filter((r) => r.status !== "retired");
@@ -561,9 +567,7 @@ async function league(
     if (!d) continue;
     saveDiagnosis(ledger, d);
     console.log(`Doctor: ${d.summary}.`);
-    const note = await doctorNote(ai, d);
-    if (desk)
-      await desk.bot.send(desk.chatId, note ? `DOCTOR: ${d.summary}.\n${note}` : `DOCTOR: ${d.summary}.`);
+    if (desk) await desk.bot.send(desk.chatId, `DOCTOR: ${d.summary}.`);
   }
   // The School: the Doctor's best change for each benched champion, bred as a challenger to prove itself.
   const courses: Course[] = Object.values(diagnoses(ledger)).flatMap((d) =>
@@ -607,19 +611,21 @@ async function league(
 }
 
 /** The weekly research scout: new repositories and papers, listed for you, never added by itself. */
-async function runScout(ledger: Ledger, ai: AiDesk): Promise<ScoutLead[]> {
+async function runScout(ledger: Ledger): Promise<ScoutLead[]> {
   const token = process.env.GITHUB_TOKEN;
   const { leads, errors } = await scout(ledger, token ? { token } : {});
   for (const e of errors) console.error(`  scout: ${e}`);
   for (const l of leads) console.log(`  ${l.source}: ${l.title} (${l.note}) ${l.url}`);
   console.log(`Scout: ${leads.length} new leads.`);
-  const note = await scoutNote(ai, leads);
   const desk = buttonDesk(ledger);
-  if (desk) await desk.bot.send(desk.chatId, note ? `${scoutText(leads)}\n\n${note}` : scoutText(leads));
+  if (desk) await desk.bot.send(desk.chatId, scoutText(leads));
   return leads;
 }
 
-/** The week's AI notes: the Coach (your taps, phone only) and the Chief's memo. Quiet without a key. */
+/**
+ * The week's AI notes, quiet without a key: each specialist on its own book (records, challengers, any
+ * Doctor diagnosis, its voting record), then the Chief's memo over all of it and your taps (phone only).
+ */
 async function weeklyNotes(
   ledger: Ledger,
   config: DeskConfig,
@@ -628,10 +634,33 @@ async function weeklyNotes(
   changes: readonly LeagueChange[],
   leads: readonly ScoutLead[],
 ): Promise<void> {
-  if (!ai.hasKey) return;
   const desk = buttonDesk(ledger);
+  const record = voteRecord(ledger);
+  const recordLines = record.map(voteRecordLine);
+  console.log(`\nDESK VOTES (how each specialist's votes did):\n${recordLines.join("\n")}`);
+  if (!ai.hasKey) return;
+  const briefs = specialistBriefs(ledger, recipes);
+  const found = diagnoses(ledger);
+  const notes: string[] = [...recordLines];
+  for (const seat of SPECIALISTS) {
+    const mine = recipes.filter((r) => ownerOf(r) === seat).map((r) => r.id);
+    const facts = [
+      briefs[seat] ?? "",
+      ...Object.values(found)
+        .filter((d) => mine.includes(d.recipeId))
+        .map((d) => `Doctor: ${d.summary}.`),
+      ...changes
+        .filter((c) => mine.includes(c.recipeId))
+        .map((c) => `League: ${c.name} ${c.action}: ${c.reason}`),
+    ].join("\n");
+    const note = await bookNote(ai, seat, facts);
+    if (!note) continue;
+    notes.push(note);
+    console.log(`\n${note}`);
+    if (desk) await desk.bot.send(desk.chatId, note);
+  }
   const since = shiftDays(new Date().toISOString().slice(0, 10), -7);
-  const coach = await coachNote(ai, ledger, since);
+  notes.push(`${leads.length} scout leads this week`, ...tapRows(ledger, since));
   const health = chiefHealth({
     ledger,
     config,
@@ -640,12 +669,74 @@ async function weeklyNotes(
     spy: await spyBars(config),
     ai,
   });
-  const memo = await chiefMemo(ai, health, changes, [`${leads.length} scout leads this week`]);
-  for (const text of [coach, memo]) {
-    if (!text) continue;
-    console.log(`\n${text}`);
-    if (desk) await desk.bot.send(desk.chatId, text);
+  const memo = await chiefMemo(ai, health, changes, notes);
+  if (!memo) return;
+  console.log(`\n${memo}`);
+  if (desk) await desk.bot.send(desk.chatId, memo);
+}
+
+/** Your taps this week against how each idea did. Private: it goes into the Chief's memo, phone only. */
+function tapRows(ledger: Ledger, since: string): string[] {
+  return ledger
+    .graded({ alertedOnly: true })
+    .filter((g) => g.worst.tradeDate >= since)
+    .map((g) => {
+      const tap = ledger.userAction(`alert:${g.proposal.id}`);
+      const mine = !tap ? "no tap" : tap.action === "paper_trade" ? "paper traded" : "passed";
+      return `Tap: ${g.proposal.symbol} ${g.proposal.side}: you ${mine}; the idea ${g.worst.status}, ${g.worst.r.toFixed(2)}R`;
+    });
+}
+
+/** Each specialist's book in numbers, and its voting record: what it sees before a debate or a note. */
+function specialistBriefs(ledger: Ledger, recipes: readonly Recipe[]): Briefs {
+  const graded = ledger.graded();
+  const record = new Map(voteRecord(ledger, graded).map((v) => [v.seat, voteRecordLine(v)]));
+  const briefs: Briefs = {};
+  for (const seat of SPECIALISTS) {
+    const lines = recipes
+      .filter((r) => r.status !== "retired" && ownerOf(r) === seat)
+      .map((r) => {
+        const rs = graded
+          .filter((g) => g.proposal.recipeId === r.id && g.worst.fill !== null)
+          .map((g) => g.worst.r);
+        const avg = rs.length ? rs.reduce((x, y) => x + y, 0) / rs.length : null;
+        return `${r.name} (${r.status}${isBenched(ledger, r.id) ? ", benched" : ""}, hold ${r.genes.holdDays ?? 1}): ${avg === null ? "no graded trades" : `${avg >= 0 ? "+" : ""}${avg.toFixed(2)}R over ${rs.length}`}`;
+      });
+    briefs[seat] = [
+      `Your strategies:\n${lines.join("\n") || "(none active)"}`,
+      `Your votes: ${record.get(seat)}`,
+    ].join("\n");
   }
+  return briefs;
+}
+
+/**
+ * The desk debate on a batch of alerts, when the key is set and today's debates aren't used up: every
+ * specialist votes on every idea, and each alert gets the tally. The votes are kept and scored.
+ */
+async function withDebate(ledger: Ledger, alerts: Alert[], ai: AiDesk | null): Promise<Alert[]> {
+  if (!ai?.hasKey || ai.overBudget() || alerts.length === 0) return alerts;
+  if (!takeDebateSlot(ledger, ai.settings.debatesPerDay ?? 3)) return alerts;
+  const recipes = leagueRecipes(loadRecipes(), ledger);
+  const byId = new Map(recipes.map((r) => [r.id, r]));
+  const ideas: DebateIdea[] = alerts.flatMap((a) => {
+    const p = ledger.proposal(a.proposalId);
+    if (!p) return [];
+    const r = byId.get(p.recipeId);
+    const owner: Specialist = ownerOf({
+      name: r?.name ?? (p.recipeId.split("@")[0] as string),
+      genes: r?.genes ?? { side: p.side },
+    });
+    return [{ proposalId: p.id, symbol: p.symbol, side: p.side, owner, text: a.text }];
+  });
+  const votes = await debate(ai, ideas, specialistBriefs(ledger, recipes));
+  saveVotes(ledger, votes);
+  console.log(`Desk debate: ${votes.length} votes on ${ideas.length} ideas.`);
+  return alerts.map((a) => {
+    const idea = ideas.find((i) => i.proposalId === a.proposalId);
+    const line = idea ? voteLine(votes, idea) : null;
+    return line ? { ...a, text: `${a.text}\n${line}` } : a;
+  });
 }
 
 /** The AI seats, read from config; every one stays quiet until ANTHROPIC_API_KEY is set. */
@@ -686,7 +777,7 @@ function team(ledger: Ledger, config: DeskConfig): void {
   const estimate = estimateMonthly(ai.settings);
   const spend = monthSpend(ledger);
   table(
-    ["Seat", "Job", "When", "On", "Est. $/month"],
+    ["Agent", "Job", "When", "On", "Est. $/month"],
     SEAT_NAMES.map((s) => [
       SEATS[s].title,
       SEATS[s].job,
@@ -698,28 +789,14 @@ function team(ledger: Ledger, config: DeskConfig): void {
   console.log(
     `\nModel ${ai.settings.model}. Estimate: about $${estimate.total.toFixed(2)} a month; budget cap $${ai.settings.monthlyBudgetUsd}; spent this month $${spend.total.toFixed(2)} over ${spend.calls} calls.`,
   );
-  if (!ai.hasKey) console.log("All eight seats are off: add the ANTHROPIC_API_KEY secret to turn them on.");
-}
-
-/** Hank's market note under the morning list, when his seat is on. */
-async function withHank(header: string, config: DeskConfig, ai: AiDesk | null): Promise<string> {
-  if (!ai?.allowed("hank")) return header;
-  const spy = await spyBars(config);
-  const note = spy ? await hankNote(ai, spy, config.regime?.days ?? 200) : null;
-  return note ? `${header}\n\n${note}` : header;
+  if (!ai.hasKey) console.log("All eight agents are off: add the ANTHROPIC_API_KEY secret to turn them on.");
 }
 
 /**
- * Each alert with the strategy panel's vote (free, code), and for a stock its recent SEC filings (free,
- * needs SEC_CONTACT_EMAIL) and, when the filings seat is on, one sentence on the latest 8-K. A failed
- * lookup leaves the alert as it was.
+ * Each alert with the strategy panel's count (free, code) and, for a stock, its recent SEC filings (free,
+ * needs SEC_CONTACT_EMAIL). A failed lookup leaves the alert as it was.
  */
-async function withFilings(
-  ledger: Ledger,
-  config: DeskConfig,
-  alerts: readonly Alert[],
-  ai: AiDesk | null,
-): Promise<Alert[]> {
+async function withFilings(ledger: Ledger, config: DeskConfig, alerts: readonly Alert[]): Promise<Alert[]> {
   const get = config.filings ? secGetter() : null;
   const since = shiftDays(new Date().toISOString().slice(0, 10), -(config.filings?.lookbackDays ?? 3));
   const all = ledger.proposals();
@@ -731,11 +808,6 @@ async function withFilings(
       try {
         const found = await recentFilings(proposal.symbol, since, { ledger, get });
         if (found.line) lines.push(found.line);
-        const latest = found.eightKs[0];
-        if (latest && ai?.allowed("filings")) {
-          const said = await filingsNote(ai, proposal.symbol, await filingText(latest.url, get));
-          if (said) lines.push(said);
-        }
       } catch (error) {
         console.error(`  filings: ${(error as Error).message}`);
       }

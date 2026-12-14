@@ -14,8 +14,8 @@ name: Desk alerts
 #                        here and the bot sends you the ID in Telegram (kept out of this public log)
 # Optional; the desk runs without each and says what it skipped:
 #   ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY   a free Alpaca market-data key: minute bars for paper fills
-#   ANTHROPIC_API_KEY    turns on the eight AI seats (Ivan, Hank, filings, recap, Doctor, Coach, scout,
-#                        Chief): about $7 a month at the estimate, capped at $25 by ai.monthlyBudgetUsd
+#   ANTHROPIC_API_KEY    turns on the eight AI agents (six strategy specialists who debate and vote,
+#                        Ivan, the Chief): about $11 a month at the estimate, capped at $25
 #   SEC_CONTACT_EMAIL    an email the SEC can reach: it asks for one in each request to its free filings data
 #   LEDGER_BACKUP_PASSPHRASE   any long random phrase: encrypts the daily ledger backup
 #

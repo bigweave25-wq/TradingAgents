@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { type Health, newWarnings, runHealth } from "../src/agents/chief.ts";
-import { AI_DEFAULTS, AiDesk, estimateMonthly, monthSpend, SEAT_NAMES } from "../src/agents/seats.ts";
-import { hankNote } from "../src/agents/team.ts";
+import {
+  AI_DEFAULTS,
+  AiDesk,
+  estimateMonthly,
+  monthSpend,
+  ownerOf,
+  SEAT_NAMES,
+} from "../src/agents/seats.ts";
+import { bookNote, debate, parseVotes, type Vote, voteLine } from "../src/agents/team.ts";
 import { Ledger } from "../src/core/db.ts";
 import { checkSecRequest } from "../src/core/guard.ts";
 import type { Recipe } from "../src/core/types.ts";
@@ -12,7 +19,7 @@ import { onProbation, startProbation } from "../src/flow/probation.ts";
 import { selfReview } from "../src/flow/selfReview.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
 import { ONE_CHANGES } from "../src/lab/doctor.ts";
-import { GENES, recipe, series } from "./helpers.ts";
+import { GENES, recipe } from "./helpers.ts";
 
 function fakeCreate(text: string, calls: { n: number }) {
   return async (_p: Anthropic.MessageCreateParamsNonStreaming) => {
@@ -31,13 +38,10 @@ test("without a key every seat is off and the desk carries on", async () => {
   assert.equal(ai.hasKey, false);
   for (const s of SEAT_NAMES) assert.equal(ai.seatOn(s), false);
   assert.equal(await ai.write("chief", "s", "p"), null);
-  assert.equal(
-    await hankNote(
-      ai,
-      series(250, (i) => 100 + i),
-      200,
-    ),
-    null,
+  assert.equal(await bookNote(ai, "dayLong", "facts"), null);
+  assert.deepEqual(
+    await debate(ai, [{ proposalId: "a", symbol: "ABC", side: "long", owner: "dayLong", text: "t" }], {}),
+    [],
   );
   assert.equal(monthSpend(ledger).calls, 0);
 });
@@ -53,19 +57,15 @@ test("a seat's call is labeled and its cost counted against the month's budget",
     create: fakeCreate("Calm, above its long average.", calls),
     now,
   });
-  const note = await hankNote(
-    ai,
-    series(250, (i) => 100 + i),
-    200,
-  );
-  assert.match(note ?? "", /^Hank.*\(AI draft\): Calm/);
+  const note = await bookNote(ai, "dayLong", "facts");
+  assert.match(note ?? "", /^Rico, day-trade longs \(AI draft\): Calm/);
   // 2,000 in at $4 and 1,000 out at $20 a million: $0.028.
   const spend = monthSpend(ledger, now());
   assert.equal(spend.calls, 1);
   assert.ok(Math.abs(spend.total - 0.028) < 1e-9);
-  await ai.write("recap", "s", "p");
+  await ai.write("chief", "s", "p");
   assert.ok(ai.overBudget(), "over the $0.03 cap after the second call");
-  assert.equal(await ai.write("recap", "s", "p"), null, "quiet once over budget");
+  assert.equal(await ai.write("chief", "s", "p"), null, "quiet once over budget");
   assert.equal(calls.n, 2);
 });
 
@@ -74,13 +74,13 @@ test("a seat switched off in config stays quiet with a key", async () => {
   const calls = { n: 0 };
   const ai = new AiDesk({
     ledger,
-    settings: { ...AI_DEFAULTS, seats: { coach: false } },
+    settings: { ...AI_DEFAULTS, seats: { week: false } },
     apiKey: undefined,
     create: fakeCreate("x", calls),
   });
-  assert.equal(ai.seatOn("coach"), false);
+  assert.equal(ai.seatOn("week"), false);
   assert.equal(ai.seatOn("chief"), true);
-  assert.equal(await ai.write("coach", "s", "p"), null);
+  assert.equal(await ai.write("week", "s", "p"), null);
   assert.equal(calls.n, 0);
 });
 
@@ -219,4 +219,74 @@ test("filings read in plain words, and stay off without a contact email", () => 
   assert.equal(secGetter({}), null);
   assert.equal(secGetter({ SEC_CONTACT_EMAIL: "not an email" }), null);
   assert.ok(secGetter({ SEC_CONTACT_EMAIL: "desk@example.com" }));
+});
+
+test("each strategy has one specialist owner, by hold length, side and the moonshot list", () => {
+  const owner = (name: string, side: "long" | "short", holdDays?: number) =>
+    ownerOf({ name, genes: { side, ...(holdDays ? { holdDays } : {}) } });
+  assert.equal(owner("rico-breakout-long", "long"), "dayLong");
+  assert.equal(owner("rico-breakdown-short", "short"), "dayShort");
+  assert.equal(owner("rico-breakout-long-hold2", "long", 2), "twoDay");
+  assert.equal(owner("rico-breakdown-short-hold3", "short", 3), "threeDay");
+  assert.equal(owner("rico-breakout-long-hold5", "long", 5), "week");
+  assert.equal(owner("moonshot", "long"), "moonshot");
+});
+
+test("votes are parsed strictly and tallied with the owner and the strongest dissent", () => {
+  const ids = new Set(["a", "b"]);
+  const votes = parseVotes(
+    "dayShort",
+    'Here: {"votes":[{"id":"a","vote":"pass","conviction":9,"why":"weak volume"},{"id":"zzz","vote":"take"},{"id":"b","vote":"maybe"}]}',
+    ids,
+  );
+  assert.deepEqual(votes, [
+    { seat: "dayShort", proposalId: "a", vote: "pass", conviction: 5, why: "weak volume" },
+  ]);
+  assert.deepEqual(parseVotes("week", "no json here", ids), []);
+  const all: Vote[] = [
+    ...votes,
+    { seat: "dayLong", proposalId: "a", vote: "take", conviction: 4, why: "clean breakout" },
+    { seat: "twoDay", proposalId: "a", vote: "take", conviction: 2, why: "ok" },
+  ];
+  assert.equal(
+    voteLine(all, { proposalId: "a", owner: "dayLong" }),
+    "DESK VOTE (AI): 2 take, 1 pass. Owner Rico take 4/5: clean breakout. Strongest dissent: Sasha pass 5/5: weak volume.",
+  );
+  assert.equal(voteLine(all, { proposalId: "b", owner: "dayLong" }), null);
+});
+
+test("a debate asks each specialist once and keeps only valid votes", async () => {
+  const ledger = new Ledger(":memory:");
+  const calls = { n: 0 };
+  const ai = new AiDesk({
+    ledger,
+    settings: AI_DEFAULTS,
+    apiKey: undefined,
+    create: fakeCreate('{"votes":[{"id":"a","vote":"take","conviction":3,"why":"fits"}]}', calls),
+  });
+  const votes = await debate(
+    ai,
+    [{ proposalId: "a", symbol: "ABC", side: "long", owner: "dayLong", text: "ABC long" }],
+    {},
+  );
+  assert.equal(calls.n, 6, "one call per specialist");
+  assert.equal(votes.length, 6);
+});
+
+test("each specialist's votes are scored against how the ideas did", async () => {
+  const { saveVotes, takeDebateSlot, voteRecord, voteRecordLine } = await import("../src/flow/debate.ts");
+  const ledger = new Ledger(":memory:");
+  const r = recipe("scored");
+  graded(ledger, r, [1, -1]);
+  const ids = ledger.graded().map((g) => g.proposal.id);
+  saveVotes(ledger, [
+    { seat: "dayLong", proposalId: ids[0] as string, vote: "take", conviction: 4, why: "" },
+    { seat: "dayLong", proposalId: ids[1] as string, vote: "pass", conviction: 4, why: "" },
+  ]);
+  const score = voteRecord(ledger).find((s) => s.seat === "dayLong");
+  assert.equal(score?.edge, 2);
+  assert.match(voteRecordLine(score as never), /votes were worth \+2\.00R a trade/);
+  const now = new Date("2026-12-14T15:00:00Z");
+  assert.ok(takeDebateSlot(ledger, 2, now) && takeDebateSlot(ledger, 2, now));
+  assert.equal(takeDebateSlot(ledger, 2, now), false, "two debates a day at most");
 });

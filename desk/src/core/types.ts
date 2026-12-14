@@ -272,6 +272,8 @@ export interface AiSettings {
   prices: { inputPerMTok: number; outputPerMTok: number };
   /** Switch single seats off (true or absent means on, once the key is set). */
   seats?: Partial<
-    Record<"ivan" | "hank" | "filings" | "recap" | "doctor" | "coach" | "scout" | "chief", boolean>
+    Record<"chief" | "ivan" | "dayLong" | "dayShort" | "twoDay" | "threeDay" | "week" | "moonshot", boolean>
   >;
+  /** Desk debates a day (each is one call per specialist on a batch of alerts). Default 3. */
+  debatesPerDay?: number;
 }
