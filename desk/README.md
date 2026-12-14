@@ -335,6 +335,14 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   `riskPerTradePct` (0.25%) of the paper account, for the next UTC day. They are graded on that day's
   bar like a day trade and keep their own record: no paper ticket, outside the money gate, and their
   P&L never touches the stock account or its stops. Paper only; the desk can't order crypto anywhere.
+- **Futures and commodities** (`futures` in `config/desk.json`, `npm run desk -- futures`). The free
+  data plans have no futures prices, so liquid ETFs stand in for them: GLD for gold futures, USO for
+  crude, UNG for natural gas, TLT, IEF and SHY for Treasury futures, UUP for the dollar index, VIXY for
+  VIX futures, and others; every alert names the market it stands in for. Weekdays after the close,
+  the champion recipes run on them; up to `maxPerDay` ideas (2) go to your phone as plain text, in
+  whole shares at `riskPerTradePct` (0.25%), for the next session. Like crypto they keep their own
+  record, outside the stock account and the money gate, and the stand-ins are left out of the
+  all-stocks scan so no idea is counted twice.
 - **Free limits.** About 50 runs a weekday, a minute or two each; the ones outside the desk's times
   stop in seconds. Actions minutes are free for
   a public repository. GitHub can start scheduled runs late, or skip one when it is busy.

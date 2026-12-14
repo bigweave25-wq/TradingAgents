@@ -137,6 +137,7 @@ const RUN_LABEL: Record<string, string> = {
   intraday: "Pre-market and intraday scan",
   review: "Evening grading",
   crypto: "Crypto scan (daily, after midnight UTC)",
+  futures: "Futures and commodities scan (after the close)",
 };
 
 /** Turned-down and shadow ideas shown on the page, newest first. Alerts always show. */
@@ -408,20 +409,19 @@ export function bucketsSection(
   moon: MoonshotScan | null,
   graded: readonly GradedRow[] = [],
 ): string {
-  // Crypto ideas have no paper ticket: their record is their grades, worst case.
-  const crypto = graded.filter(
-    (g) => bucketOf(g.proposal.id) === "crypto" && g.proposal.status === "alerted",
-  );
-  const cryptoFilled = crypto.filter((g) => g.worst.fill !== null);
-  const cryptoCell: BucketRecord = {
-    bucket: "crypto",
-    trades: cryptoFilled.length,
-    avgR: cryptoFilled.length ? cryptoFilled.reduce((s, g) => s + g.worst.r, 0) / cryptoFilled.length : null,
-    pnl: cryptoFilled.reduce((s, g) => s + g.worst.pnl, 0),
-    working: 0,
-    winRate: cryptoFilled.length
-      ? cryptoFilled.filter((g) => g.worst.pnl > 0).length / cryptoFilled.length
-      : null,
+  // Crypto and futures ideas have no paper ticket: their record is their grades, worst case.
+  const gradedRecord = (bucket: "crypto" | "futures"): BucketRecord => {
+    const filled = graded.filter(
+      (g) => bucketOf(g.proposal.id) === bucket && g.proposal.status === "alerted" && g.worst.fill !== null,
+    );
+    return {
+      bucket,
+      trades: filled.length,
+      avgR: filled.length ? filled.reduce((sum, g) => sum + g.worst.r, 0) / filled.length : null,
+      pnl: filled.reduce((sum, g) => sum + g.worst.pnl, 0),
+      working: 0,
+      winRate: filled.length ? filled.filter((g) => g.worst.pnl > 0).length / filled.length : null,
+    };
   };
   const cell = (b: BucketRecord) =>
     `<div class="tile"><div class="label">${esc(BUCKET_LABEL[b.bucket])}</div><div class="value">${
@@ -445,11 +445,12 @@ ${moon.candidates
       }, ${esc(moon.at.slice(0, 16).replace("T", " "))} UTC. A name becomes an idea only on a breakout with a volume surge.</p>`
     : `<p class="empty">No moonshot list yet. The morning scan builds one.</p>`;
   return `<h2>Outside the money gate</h2>
-<p class="sub">Intraday ideas and moonshots get paper tickets and grades like every alert, but stay out of the money gate: intraday ideas until they show a record, moonshots always. Crypto ideas are graded on the next UTC day and kept apart from the stock account.</p>
+<p class="sub">Intraday ideas and moonshots get paper tickets and grades like every alert, but stay out of the money gate: intraday ideas until they show a record, moonshots always. Crypto ideas (graded on the next UTC day) and futures and commodities (through ETF stand-ins, as no free futures prices exist) are kept apart from the stock account.</p>
 <div class="tiles">
 ${cell(bucketRecord(tickets, "intraday"))}
 ${cell(bucketRecord(tickets, "moonshot"))}
-${cell(cryptoCell)}
+${cell(gradedRecord("crypto"))}
+${cell(gradedRecord("futures"))}
 </div>
 <h2>Moonshot list (high risk)</h2>
 ${list}`;

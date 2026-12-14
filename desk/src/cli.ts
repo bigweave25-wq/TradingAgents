@@ -17,7 +17,7 @@ import { scanSymbols } from "./data/universe.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
-import { cryptoScan } from "./flow/crypto.ts";
+import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
 import { morningDelivery } from "./flow/digest.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
@@ -48,6 +48,8 @@ During the session:
   intraday    scan again on today's prices so far and send only new ideas (needs Alpaca's free data keys)
 Every day, after midnight UTC:
   crypto      grade finished ideas, then scan the crypto pairs (own record, outside the stock account)
+After the close:
+  futures     futures and commodities through ETF stand-ins (own record, outside the stock account)
 Paper journal:
   review      grade logged ideas whose session has finished
   journal     every alert and idea with its outcome, and the scoreboard
@@ -123,6 +125,9 @@ async function main(): Promise<number> {
         return 0;
       case "crypto":
         await crypto(ledger, config, recipes);
+        return 0;
+      case "futures":
+        await futures(ledger, config, recipes);
         return 0;
       case "intraday":
         await intraday(ledger, config, recipes);
@@ -793,7 +798,27 @@ async function crypto(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Pr
     console.log('Crypto is off: add a "crypto" section to desk/config/desk.json.');
     return;
   }
-  const result = await cryptoScan({ ledger, config, recipes, provider: data().provider });
+  await sideReport(
+    ledger,
+    "Crypto",
+    await cryptoScan({ ledger, config, recipes, provider: data().provider }),
+  );
+}
+
+/** The futures and commodities scan, through ETF stand-ins; same shape as crypto. */
+async function futures(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Promise<void> {
+  if (!config.futures) {
+    console.log('Futures are off: add a "futures" section to desk/config/desk.json.');
+    return;
+  }
+  await sideReport(
+    ledger,
+    "Futures and commodities",
+    await futuresScan({ ledger, config, recipes, provider: data().provider }),
+  );
+}
+
+async function sideReport(ledger: Ledger, label: string, result: SideResult): Promise<void> {
   for (const e of result.dataErrors) console.error(`  data: ${e}`);
   printGraded(
     result.review.graded.map((g) => ({
@@ -804,12 +829,12 @@ async function crypto(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Pr
     })),
   );
   if (!result.day) {
-    console.log("No crypto prices, so no crypto scan.");
+    console.log(`No prices, so no ${label.toLowerCase()} scan.`);
     return;
   }
-  if (result.stopped) console.log(`Crypto ideas are logged but not sent: ${result.stopped}.`);
+  if (result.stopped) console.log(`${label} ideas are logged but not sent: ${result.stopped}.`);
   console.log(
-    `Crypto, day after ${result.day}: ${result.ideas.length} ideas, ${result.logged} logged only, ${result.repeats} already logged.`,
+    `${label}, day after ${result.day}: ${result.ideas.length} ideas, ${result.logged} logged only, ${result.repeats} already logged.`,
   );
   const desk = buttonDesk(ledger);
   for (const idea of result.ideas) {

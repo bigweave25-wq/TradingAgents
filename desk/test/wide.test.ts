@@ -7,7 +7,7 @@ import type { Bar } from "../src/core/types.ts";
 import { alpacaDaily, type BatchDailyBars, withFallback } from "../src/data/alpacaDaily.ts";
 import { DataError } from "../src/data/provider.ts";
 import { parseDirectory, scanSymbols } from "../src/data/universe.ts";
-import { cryptoScan } from "../src/flow/crypto.ts";
+import { cryptoScan, futuresScan } from "../src/flow/crypto.ts";
 import { deskState } from "../src/flow/state.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -220,6 +220,43 @@ test("crypto ideas keep their own record: sized in fractions, graded next UTC da
     });
     assert.equal(later.review.graded.length, 2);
     assert.equal(deskState(ledger, config, day2).equity, config.account.size);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("futures ideas use ETF stand-ins, say so, size whole shares and keep out of the stock scan", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const up = series(80, (i) => 50 + i * 0.5);
+    const last = up.at(-1)?.date ?? "";
+    const config = {
+      ...CONFIG,
+      futures: { standIns: { GLD: "gold futures" }, riskPerTradePct: 0.25, maxPerDay: 2 },
+    };
+    const result = await futuresScan({
+      ledger,
+      config,
+      recipes: [recipe("long")],
+      provider: fakeProvider(new Map([["GLD", up]])),
+      now: new Date(`${last}T23:00:00Z`),
+    });
+    const [idea] = result.ideas;
+    assert.ok(idea);
+    assert.equal(bucketOf(idea.proposal.id), "futures");
+    assert.ok(Number.isInteger(idea.quantity) && idea.quantity > 0);
+    assert.match(idea.text, /^FUTURES\/COMMODITY IDEA .*BUY GLD \(stand-in for gold futures\)/);
+    assert.match(idea.text, /no free futures prices/);
+
+    // GLD stays out of the all-stocks list: it lives in its own record.
+    ledger.setState("universe:2026-12-07", JSON.stringify(["AAPL", "GLD"]));
+    const wide = await scanSymbols(
+      ledger,
+      { ...config, watchlist: ["SPY"], universe: { allStocks: true, maxSymbols: 10 } },
+      fakeBatch(new Map()),
+      { now: new Date("2026-12-07T13:00:00Z") },
+    );
+    assert.deepEqual(wide.symbols, ["SPY", "AAPL"]);
   } finally {
     ledger.close();
   }

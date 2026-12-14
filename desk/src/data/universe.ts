@@ -90,7 +90,9 @@ export async function scanSymbols(
   if (!data) return { symbols: watch, note: "watch list only: all-stocks scan needs the Alpaca keys" };
   const now = opts.now ?? new Date();
   const key = `universe:${newYorkNow(now).date}`;
-  const merge = (list: readonly string[]) => [...new Set([...watch, ...list])];
+  const standIns = new Set(Object.keys(config.futures?.standIns ?? {}));
+  const merge = (list: readonly string[]) =>
+    [...new Set([...watch, ...list])].filter((s) => watch.includes(s) || !standIns.has(s));
   const saved = ledger.getState(key);
   if (saved) {
     const list = JSON.parse(saved) as string[];

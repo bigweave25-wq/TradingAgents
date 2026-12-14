@@ -48,6 +48,8 @@ on:
     - cron: "23 9 * * 6"
     # Crypto trades every day: just after midnight UTC, once yesterday's UTC day has finished.
     - cron: "38 0 * * *"
+    # Futures and commodities (ETF stand-ins): after the stock market's close, once the day's bar is final.
+    - cron: "53 21 * * 1-5"
   # A merge that changes the desk rebuilds the dashboard at once (and switches the schedule back on).
   push:
     branches: [main]
@@ -68,6 +70,7 @@ on:
           - status
           - weekly
           - crypto
+          - futures
 
 permissions:
   contents: read
@@ -137,7 +140,8 @@ jobs:
             ((github.event.schedule == '*/15 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '*/15 14-20 * * 1-5') && 'intraday' ||
             (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
             (github.event.schedule == '38 0 * * *' && 'crypto' ||
-            (github.event.schedule == '23 9 * * 6' && 'weekly' || 'telegram check'))))) }}
+            (github.event.schedule == '53 21 * * 1-5' && 'futures' ||
+            (github.event.schedule == '23 9 * * 6' && 'weekly' || 'telegram check')))))) }}
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -148,7 +152,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           case "$COMMAND" in
-            "scan" | "intraday" | "review" | "crypto" | "status" | "weekly" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
+            "scan" | "intraday" | "review" | "crypto" | "futures" | "status" | "weekly" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
             *) echo "Unknown command: $COMMAND"; exit 2 ;;
           esac
           # Word splitting is wanted: "telegram test" is two arguments.

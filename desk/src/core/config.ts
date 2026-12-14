@@ -99,6 +99,16 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
       fail('"crypto.maxPerDay" must be a whole number');
     c.symbols = c.symbols.map((s) => s.toUpperCase());
   }
+  if (config.futures !== undefined) {
+    const f = config.futures;
+    const symbols = Object.keys(f.standIns ?? {});
+    if (symbols.length === 0 || !symbols.every((s) => /^[A-Z]{1,5}$/.test(s)))
+      fail('"futures.standIns" must map ETF tickers to what they stand in for');
+    if (!(f.riskPerTradePct > 0) || f.riskPerTradePct > (config.risk?.riskPerTradePct ?? 0))
+      fail('"futures.riskPerTradePct" must be above 0 and not above "risk.riskPerTradePct"');
+    if (!(Number.isInteger(f.maxPerDay) && f.maxPerDay >= 0))
+      fail('"futures.maxPerDay" must be a whole number');
+  }
   config.watchlist = config.watchlist.map((s) => s.toUpperCase());
   return config;
 }

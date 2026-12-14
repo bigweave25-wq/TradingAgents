@@ -173,6 +173,15 @@ export interface DeskConfig {
   universe?: UniverseSettings;
   /** Crypto ideas, in their own paper record: never in the stock account or the money gate. Optional. */
   crypto?: CryptoSettings;
+  /** Futures and commodities through ETF stand-ins, in their own paper record. Optional. */
+  futures?: FuturesSettings;
+}
+
+export interface FuturesSettings {
+  /** ETF symbol to the futures market it stands in for, e.g. "GLD": "gold futures". */
+  standIns: Record<string, string>;
+  riskPerTradePct: number;
+  maxPerDay: number;
 }
 
 export interface UniverseSettings {

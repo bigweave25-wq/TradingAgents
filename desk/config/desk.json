@@ -50,6 +50,32 @@
     "riskPerTradePct": 0.25,
     "maxPerDay": 2
   },
+  "futures": {
+    "standIns": {
+      "GLD": "gold futures",
+      "SLV": "silver futures",
+      "PPLT": "platinum futures",
+      "CPER": "copper futures",
+      "USO": "WTI crude oil futures",
+      "BNO": "Brent crude futures",
+      "UNG": "natural gas futures",
+      "UGA": "gasoline futures",
+      "DBA": "agriculture futures basket",
+      "CORN": "corn futures",
+      "WEAT": "wheat futures",
+      "SOYB": "soybean futures",
+      "DBC": "broad commodity futures",
+      "TLT": "30-year Treasury bond futures",
+      "IEF": "10-year Treasury note futures",
+      "SHY": "2-year Treasury note futures",
+      "UUP": "US dollar index futures",
+      "FXE": "euro futures",
+      "FXY": "Japanese yen futures",
+      "VIXY": "VIX futures"
+    },
+    "riskPerTradePct": 0.25,
+    "maxPerDay": 2
+  },
   "intraday": {
     "preMarketStart": "02:30",
     "digestAt": "06:00",
