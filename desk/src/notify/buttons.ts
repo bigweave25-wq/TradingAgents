@@ -4,7 +4,7 @@
 // from TELEGRAM_CHAT_ID count. Nothing here can trade: "Paper trade it" only records your choice.
 import type { Ledger } from "../core/db.ts";
 import type { Alert } from "../core/types.ts";
-import type { Buttons, Telegram, TgMessage, TgUpdate } from "./telegram.ts";
+import { type Buttons, CAPTION_MAX, type Telegram, type TgMessage, type TgUpdate } from "./telegram.ts";
 
 /** The alert ID the test alert's buttons point at. Taps on it are answered but change nothing. */
 export const TEST_ALERT_ID = "test";
@@ -28,22 +28,63 @@ export interface ButtonDesk {
 
 const symbolOf = (alertId: string) => alertId.split(":")[2] ?? alertId;
 
-/** Sends one alert with its buttons and remembers which message carries it. */
-export async function sendAlert(desk: ButtonDesk, alertId: string, text: string): Promise<void> {
-  const messageId = await desk.bot.send(desk.chatId, text, { buttons: ALERT_BUTTONS });
+/**
+ * Sends one alert with its buttons and remembers which message carries it. With a chart card it goes
+ * as a photo with the alert as the caption; an alert longer than a caption allows has its last lines
+ * sent right after as a reply, so nothing is cut.
+ */
+export async function sendAlert(
+  desk: ButtonDesk,
+  alertId: string,
+  text: string,
+  card?: Uint8Array | null,
+): Promise<void> {
+  if (!card) {
+    const messageId = await desk.bot.send(desk.chatId, text, { buttons: ALERT_BUTTONS });
+    desk.ledger.addAlertMessage(desk.chatId, messageId, alertId, "alert");
+    return;
+  }
+  const { caption, rest } = splitCaption(text);
+  const messageId = await desk.bot.sendPhoto(desk.chatId, card, caption, ALERT_BUTTONS);
   desk.ledger.addAlertMessage(desk.chatId, messageId, alertId, "alert");
+  if (rest) await desk.bot.send(desk.chatId, rest);
 }
 
-/** Sends the morning's alerts. A failed send is reported and never stops the rest. */
+/** Splits alert text at a line break so the first part fits a photo caption. */
+export function splitCaption(text: string): { caption: string; rest: string } {
+  if (text.length <= CAPTION_MAX) return { caption: text, rest: "" };
+  const lines = text.split("\n");
+  const head: string[] = [];
+  const more = "\n(more below)";
+  while (lines.length && [...head, lines[0]].join("\n").length + more.length <= CAPTION_MAX)
+    head.push(lines.shift() as string);
+  if (head.length === 0)
+    return { caption: `${text.slice(0, CAPTION_MAX - 3)}...`, rest: text.slice(CAPTION_MAX - 3) };
+  return { caption: head.join("\n") + more, rest: lines.join("\n") };
+}
+
+/**
+ * Sends the morning's alerts, each with its chart card when `cardFor` can draw one. A card that fails
+ * is reported and the alert goes as text; a failed send is reported and never stops the rest.
+ */
 export async function sendAlerts(
   desk: ButtonDesk,
   alerts: Alert[],
+  cardFor?: (alert: Alert) => Promise<Uint8Array>,
 ): Promise<{ sent: number; errors: string[] }> {
   const errors: string[] = [];
   let sent = 0;
   for (const a of alerts) {
+    let card: Uint8Array | null = null;
+    if (cardFor) {
+      try {
+        card = await cardFor(a);
+      } catch (error) {
+        errors.push(`${symbolOf(a.id)}: no chart card (${(error as Error).message}); sent as text`);
+      }
+    }
     try {
-      await sendAlert(desk, a.id, a.text);
+      await sendAlert(desk, a.id, a.text, card);
       sent++;
     } catch (error) {
       errors.push(`${symbolOf(a.id)}: ${(error as Error).message}`);

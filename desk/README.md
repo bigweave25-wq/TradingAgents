@@ -139,6 +139,12 @@ failed send is reported and never stops the scan.
 | Pass           | Logs that you passed, then asks why; reply with a few words ("in a meeting") and Coach reads them |
 | Kill switch    | Turns the kill switch on: no alerts until you run `npm run desk -- resume` on the desk            |
 
+Each alert arrives as a chart card: the last 60 daily candles with the entry range in blue, the stop
+in red and both targets in green, plus the ticker, direction, desk member, hold window and the day
+the alert is valid. The alert text is the caption and the buttons sit under it. If a card can't be
+drawn, the alert goes as text. Cards are drawn with resvg and the bundled Inter font
+(`assets/fonts`, SIL Open Font License).
+
 Typing `/kill` to the bot does the same as the Kill switch button. Only taps and replies from
 `TELEGRAM_CHAT_ID` count; anyone else's are ignored. The alert's buttons change to show your choice,
 and `journal` shows each alert's tap and your taps in all.
@@ -155,6 +161,14 @@ to log your taps. The Actions tab's "Run workflow" button runs `telegram test`, 
 `scan`, `status` or `telegram chat-id --send` by hand; the last has the bot send you your chat ID in
 Telegram, so you can set up from a phone and the ID stays out of the public run log. It needs three repository secrets (Settings > Secrets and variables >
 Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+
+After each run on `main` the workflow rebuilds the dashboard (`npm run desk -- dashboard`) and
+publishes it with GitHub Pages: every logged idea with its levels and status (Open, Hit target, Hit
+stop, Expired, Out at time stop) and the paper account's running score against SPY. The repository
+is public, so the page shows only what the desk computes from market data, never taps, pass notes or
+secrets. Turn it on in Settings > Pages with GitHub Actions as the source. The repository's other
+Pages workflow (`pages.yml`, the project site) publishes to the same address when the main README
+changes; the next desk run puts the dashboard back.
 
 The ledger carries over between runs in the Actions cache, separate from any ledger on your own
 machine. GitHub drops a cache after 7 days without a run, so a week with no runs starts a new ledger;

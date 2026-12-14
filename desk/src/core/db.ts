@@ -276,6 +276,19 @@ export class Ledger {
       }));
   }
 
+  proposal(id: string): ProposalRow | null {
+    const row = this.db.prepare("SELECT * FROM proposals WHERE id = ?").get(id);
+    return row ? toProposal(row) : null;
+  }
+
+  /** Every logged idea, alerted, vetoed or shadow, oldest first. */
+  proposals(): ProposalRow[] {
+    return this.db
+      .prepare("SELECT * FROM proposals ORDER BY based_on, symbol, recipe_id")
+      .all()
+      .map(toProposal);
+  }
+
   alert(id: string): Alert | null {
     const row = this.db.prepare("SELECT * FROM alerts WHERE id = ?").get(id);
     return row ? toAlert(row) : null;

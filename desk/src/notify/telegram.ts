@@ -6,7 +6,7 @@ import { alertFetch } from "../core/guard.ts";
 
 export class TelegramError extends Error {}
 
-type Fetcher = (url: string) => Promise<Response>;
+type Fetcher = (url: string, init?: { method?: string; body?: FormData }) => Promise<Response>;
 
 /** A row of tap buttons under a message: [label, data sent back when tapped]. */
 export type Buttons = [label: string, data: string][];
@@ -39,6 +39,9 @@ export interface TgUpdate {
 const keyboard = (buttons: Buttons) =>
   JSON.stringify({ inline_keyboard: [buttons.map(([text, callback_data]) => ({ text, callback_data }))] });
 
+/** Telegram's limit on a photo caption. */
+export const CAPTION_MAX = 1024;
+
 export interface Chat {
   id: number;
   name: string;
@@ -65,12 +68,12 @@ export class Telegram {
     this.fetcher = fetcher;
   }
 
-  private async call<T>(method: string, params: Record<string, string> = {}): Promise<T> {
+  private async call<T>(method: string, params: Record<string, string> = {}, upload?: FormData): Promise<T> {
     const query = new URLSearchParams(params).toString();
     const url = `https://api.telegram.org/bot${this.token}/${method}${query ? `?${query}` : ""}`;
     let res: Response;
     try {
-      res = await this.fetcher(url);
+      res = await this.fetcher(url, upload ? { method: "POST", body: upload } : undefined);
     } catch (error) {
       // Never echo the URL: it holds the token.
       throw new TelegramError(`could not reach Telegram (${(error as Error).name})`);
@@ -136,6 +139,19 @@ export class Telegram {
     return sent.message_id;
   }
 
+  /**
+   * Sends a PNG as a photo with a caption (Telegram allows 1024 characters) and tap buttons, and
+   * returns the new message's ID. The image is uploaded; everything else rides in the URL as usual.
+   */
+  async sendPhoto(chatId: string, png: Uint8Array, caption: string, buttons?: Buttons): Promise<number> {
+    const params: Record<string, string> = { chat_id: chatId, caption: caption.slice(0, CAPTION_MAX) };
+    if (buttons) params.reply_markup = keyboard(buttons);
+    const form = new FormData();
+    form.append("photo", new Blob([png], { type: "image/png" }), "card.png");
+    const sent = await this.call<{ message_id: number }>("sendPhoto", params, form);
+    return sent.message_id;
+  }
+
   /** Taps and messages after `offset`, waiting up to `timeout` seconds for the first one. */
   updates(offset: number, timeout: number): Promise<TgUpdate[]> {
     return this.call<TgUpdate[]>("getUpdates", {
@@ -177,6 +193,7 @@ export async function tellChatIds(bot: Telegram): Promise<number> {
 export const TEST_ALERT = [
   "TEST ALERT from the trading desk",
   "If you can read this on your phone, alerts are connected.",
+  "The chart is SPY's real recent prices with made-up levels; real alerts carry the idea's own levels.",
   "Real alerts arrive here after each morning scan, in the same format as the terminal.",
   "Paper only: nothing is ordered.",
 ].join("\n");

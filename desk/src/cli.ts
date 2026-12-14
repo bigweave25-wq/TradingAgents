@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. It never trades: you place every order yourself.
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { dayLabel } from "./core/clock.ts";
@@ -16,7 +17,9 @@ import { deskState } from "./flow/state.ts";
 import { backtest, shiftDays } from "./lab/backtest.ts";
 import { summarize } from "./lab/stats.ts";
 import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } from "./notify/buttons.ts";
+import { alertCard, cardPng } from "./notify/card.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
+import { buildDashboard } from "./report/dashboard.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
@@ -36,6 +39,8 @@ Phone alerts (Telegram):
   telegram test      send a test alert, with buttons, to TELEGRAM_CHAT_ID
   telegram listen    keep running to log your Paper trade it, Pass and Kill switch taps
   telegram check     log the taps waiting now, once (for a schedule instead of listen)
+Dashboard:
+  dashboard   write the public dashboard page (--out <dir>, default desk/data/site)
 Safety:
   kill        kill switch: stop all alerts until "resume"
   resume      clear the kill switch and the drawdown halt
@@ -63,6 +68,7 @@ async function main(): Promise<number> {
       to: { type: "string" },
       symbols: { type: "string" },
       trades: { type: "string" },
+      out: { type: "string" },
       send: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -116,8 +122,21 @@ async function main(): Promise<number> {
         });
         return 0;
       }
+      case "dashboard": {
+        const dir = values.out ?? join(DESK_ROOT, "data", "site");
+        let spy: Awaited<ReturnType<typeof tauric.dailyBars>> | null = null;
+        try {
+          spy = await tauric.dailyBars("SPY");
+        } catch (error) {
+          console.error(`  No SPY prices (${(error as Error).message}); the page shows the desk alone.`);
+        }
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "index.html"), buildDashboard(ledger, config, spy));
+        console.log(`Dashboard written to ${join(dir, "index.html")}`);
+        return 0;
+      }
       case "telegram":
-        return await telegram(positionals[1], ledger);
+        return await telegram(positionals[1], ledger, config);
       case "kill":
         ledger.setState("kill_switch", "on");
         console.log('Kill switch on: no alerts until you run "resume".');
@@ -193,7 +212,11 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
     return;
   }
-  const { sent, errors } = await sendAlerts(desk, result.alerts);
+  const { sent, errors } = await sendAlerts(desk, result.alerts, async (alert) => {
+    const proposal = ledger.proposal(alert.proposalId);
+    if (!proposal) throw new Error("idea not in the ledger");
+    return cardPng(alertCard(proposal, await tauric.dailyBars(proposal.symbol), config));
+  });
   for (const e of errors) console.error(`  telegram: ${e}`);
   console.log(`Sent ${sent} of ${result.alerts.length} alerts to Telegram.`);
 }
@@ -238,7 +261,39 @@ Add this line to .env (use another ID above if that isn't you):`);
   return 0;
 }
 
-async function telegram(sub: string | undefined, ledger: Ledger): Promise<number> {
+/** A test card: SPY's real recent bars with made-up levels around the last close, marked TEST. */
+async function testCard(config: DeskConfig): Promise<Uint8Array> {
+  const bars = await tauric.dailyBars("SPY");
+  const last = bars.at(-1);
+  if (!last) throw new Error("no SPY bars");
+  const c = last.close;
+  const entryLow = c * 1.001;
+  const entryHigh = c * 1.003;
+  const stop = c * 0.995;
+  const risk = (entryLow + entryHigh) / 2 - stop;
+  const proposal = {
+    id: "test",
+    runId: "test",
+    recipeId: "test",
+    agent: "rico",
+    symbol: "SPY",
+    side: "long" as const,
+    basedOn: last.date,
+    entryLow,
+    entryHigh,
+    stop,
+    target1: (entryLow + entryHigh) / 2 + 2 * risk,
+    target2: (entryLow + entryHigh) / 2 + 3 * risk,
+    atr: 0,
+    lastClose: c,
+    avgVolume: 0,
+    score: 0,
+    why: "test",
+  };
+  return cardPng(alertCard(proposal, bars, config, true));
+}
+
+async function telegram(sub: string | undefined, ledger: Ledger, config: DeskConfig): Promise<number> {
   if (sub !== "test" && sub !== "listen" && sub !== "check")
     throw new ConfigError("usage: npm run desk -- telegram <chat-id|test|listen|check>");
   const bot = botOrExplain();
@@ -248,8 +303,16 @@ async function telegram(sub: string | undefined, ledger: Ledger): Promise<number
   const name = await bot.botName();
   const desk: ButtonDesk = { ledger, bot, chatId };
   if (sub === "test") {
-    await sendAlert(desk, TEST_ALERT_ID, TEST_ALERT);
-    console.log(`Test alert sent from ${name} to chat ${chatId}. Check your phone.`);
+    let card: Uint8Array | null = null;
+    try {
+      card = await testCard(config);
+    } catch (error) {
+      console.error(`  No chart card (${(error as Error).message}); sending the test as text.`);
+    }
+    await sendAlert(desk, TEST_ALERT_ID, TEST_ALERT, card);
+    console.log(
+      `Test alert${card ? " with its chart card" : ""} sent from ${name} to chat ${chatId}. Check your phone.`,
+    );
     console.log('Run "npm run desk -- telegram listen" to try its buttons; taps on it change nothing.');
     return 0;
   }

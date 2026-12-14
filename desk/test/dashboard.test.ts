@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Ledger } from "../src/core/db.ts";
+import type { OutcomeStatus } from "../src/core/types.ts";
+import { buildDashboard, ideaStatus, scoreSeries } from "../src/report/dashboard.ts";
+import { CONFIG, series } from "./helpers.ts";
+
+const SPY = series(10, (i) => 500 + i * 5, "2024-07-01");
+const d = (i: number) => SPY[i]?.date ?? "";
+
+function idea(
+  ledger: Ledger,
+  i: number,
+  symbol: string,
+  status: "alerted" | "vetoed",
+  outcome?: [OutcomeStatus, number, number],
+) {
+  const id = `${d(i)}:${symbol}:r@x`;
+  ledger.addProposal(
+    {
+      id,
+      runId: "r",
+      recipeId: "r@x",
+      agent: "rico",
+      symbol,
+      side: "long",
+      basedOn: d(i),
+      entryLow: 10,
+      entryHigh: 10.2,
+      stop: 9.5,
+      target1: 11.5,
+      target2: 12,
+      atr: 1,
+      lastClose: 10,
+      avgVolume: 1e7,
+      score: 1,
+      why: "w",
+    },
+    10,
+    status,
+  );
+  if (status === "alerted")
+    ledger.addAlert({
+      id: `alert:${id}`,
+      proposalId: id,
+      shares: 10,
+      riskDollars: 5,
+      outBy: "13:45",
+      text: "x",
+      createdAt: "",
+    });
+  if (outcome) {
+    const [s, rr, pnl] = outcome;
+    ledger.saveOutcome({
+      proposalId: id,
+      order: "worst",
+      tradeDate: d(i + 1),
+      status: s,
+      fill: s === "expired" ? null : 10,
+      exit: 10,
+      r: rr,
+      pnl,
+    });
+  }
+  return id;
+}
+
+test("statuses read as open, hit target, hit stop, expired or out at time stop", () => {
+  assert.equal(ideaStatus(null), "Open");
+  const o = (status: OutcomeStatus) => ({
+    proposalId: "",
+    order: "worst" as const,
+    tradeDate: "",
+    status,
+    fill: 1,
+    exit: 1,
+    r: 0,
+    pnl: 0,
+  });
+  assert.equal(ideaStatus(o("target1")), "Hit target");
+  assert.equal(ideaStatus(o("target2")), "Hit target");
+  assert.equal(ideaStatus(o("stop")), "Hit stop");
+  assert.equal(ideaStatus(o("expired")), "Expired");
+  assert.equal(ideaStatus(o("no_fill")), "Expired");
+  assert.equal(ideaStatus(o("close")), "Out at time stop");
+});
+
+test("the score counts alerts only and measures SPY from the first alert's planning close", () => {
+  const ledger = new Ledger(":memory:");
+  idea(ledger, 1, "AAA", "alerted", ["target2", 2, 100]);
+  idea(ledger, 2, "BBB", "vetoed", ["stop", -1, -50]);
+  idea(ledger, 3, "CCC", "alerted", ["stop", -1, -50]);
+  const points = scoreSeries(ledger.graded(), CONFIG, SPY);
+  assert.deepEqual(
+    points.map((p) => [p.date, p.desk, Number(p.spy?.toFixed(4))]),
+    [
+      [d(1), 0, 0],
+      [d(2), 1, Number(((510 / 505 - 1) * 100).toFixed(4))],
+      [d(4), 0.5, Number(((520 / 505 - 1) * 100).toFixed(4))],
+    ],
+  );
+  assert.deepEqual(scoreSeries([], CONFIG, SPY), []);
+});
+
+test("the dashboard lists every idea and keeps taps and pass notes off the public page", () => {
+  const ledger = new Ledger(":memory:");
+  const a = idea(ledger, 1, "AAA", "alerted", ["target2", 2, 100]);
+  idea(ledger, 2, "BBB", "vetoed");
+  ledger.addUserAction(`alert:${a}`, "pass", null);
+  ledger.notePass(`alert:${a}`, "dentist appointment");
+  const html = buildDashboard(ledger, CONFIG, SPY, new Date("2024-07-20T12:00:00Z"));
+  for (const text of [
+    "AAA",
+    "BBB",
+    "Hit target",
+    "Open",
+    "Turned down",
+    "10.00–10.20",
+    "9.50",
+    "11.50 / 12.00",
+    "+2.00R",
+    "SPY",
+  ])
+    assert.ok(html.includes(text), `page lacks "${text}"`);
+  assert.doesNotMatch(html, /dentist|passed|paper traded/i);
+  assert.match(html, /<title>Desk Paper Journal<\/title>/);
+});
+
+test("the dashboard still renders with no SPY prices and no ideas", () => {
+  const html = buildDashboard(new Ledger(":memory:"), CONFIG, null);
+  assert.match(html, /No ideas logged yet/);
+});
