@@ -340,10 +340,10 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   above or below its 200-day average), so a recipe that only works in one kind of market shows it.
 - **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
 
-## The desk team: the Chief, the learning loop and eight AI seats
+## The desk team: the Chief, the learning loop and eight AI agents
 
 The desk is two layers. The code bots (the recipes, the Risk Desk, the grader, the league) make every
-decision and run free. The AI seats write notes on top, in plain words, labeled "AI draft". None of them
+decision and run free. The AI agents debate, vote and write notes on top, in plain words, labeled "AI draft". None of them
 can place, change or approve a trade, and every one is off until you add a key.
 
 - **The Chief** (code, always on). After every run it checks that the morning scan (by 9:00 New York)
@@ -366,23 +366,37 @@ can place, change or approve a trade, and every one is off until you add a key.
   it asks for one in each request), each stock alert gets a line on its 8-Ks and insider Form 4s from
   the last 3 days. The guard allows only the SEC's ticker list, filing histories and filed documents.
 
-The eight AI seats (`npm run desk -- team` lists them, whether each is on, and the month's spend):
+The eight AI agents are six strategy specialists, Ivan and the Chief (`npm run desk -- team` lists
+them, whether each is on, and the month's spend). Each specialist owns a book of strategies by style and
+hold length, and the league's code-bot challengers are bred underneath it, trying to beat its champions
+through the hold-out, Monte Carlo and forward tests. Winners are promoted, and losers are benched
+through the Doctor, School and probation loop above.
 
-| Seat           | What it writes                                                         | When                       |
-| -------------- | ---------------------------------------------------------------------- | -------------------------- |
-| Ivan           | the strongest reason not to take each alert                            | each alert                 |
-| Hank           | two sentences on the market's mood, under the morning list             | each morning list          |
-| Filings reader | one sentence on a fresh 8-K, from the filing itself                    | an alert with a recent 8-K |
-| Daily recap    | a short note on the day's graded ideas                                 | after the close            |
-| Doctor         | a paragraph explaining a benched recipe's diagnosis                    | Saturdays                  |
-| Coach          | a private note on your taps against how the ideas did (phone only)     | Saturdays                  |
-| Scout writer   | a plain summary of the week's new repositories and papers              | Saturdays                  |
-| Chief's memo   | a one-page weekly memo: health, gate progress, changes, what needs you | Saturdays                  |
+| Agent                   | Owns                            | Does                                                           |
+| ----------------------- | ------------------------------- | -------------------------------------------------------------- |
+| Rico, day-trade longs   | day-trade long breakouts        | votes in each debate; weekly note on its book                  |
+| Sasha, day-trade shorts | day-trade short breakdowns      | votes in each debate; weekly note on its book                  |
+| Duo, 2-day swings       | 2-session holds                 | votes in each debate; weekly note on its book                  |
+| Tre, 3-day swings       | 3-session holds, long and short | votes in each debate; weekly note on its book                  |
+| Wes, week-long swings   | holds of 4 sessions or more     | votes in each debate; weekly note on its book                  |
+| Mo, moonshots           | the high-risk moonshot list     | votes in each debate; weekly note on its book                  |
+| Ivan, the case against  | (no book)                       | the strongest reason not to take each alert                    |
+| The Chief               | (no book)                       | evening recap; weekly memo on health, votes, league, your taps |
 
-**Cost.** At Claude Opus 5.5 prices ($4 a million input tokens, $20 output) the estimate is about $7 a
-month; long notes could take it toward $15. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at
-$25: once the month's spend reaches the cap every seat goes quiet until the 1st, and the Chief says so.
-Turn one seat off with `"ai": { "seats": { "coach": false } }`.
+**The debate.** Before a batch of alerts goes to your phone (up to `ai.debatesPerDay`, default 3, a
+day), every specialist sees every idea, with Ivan's case against already on it, and votes take or pass
+with a conviction from 1 to 5 and a reason. Each alert gets a DESK VOTE line: the count, the owner's
+vote and the strongest dissent. The votes are information. They never size, approve or block anything.
+The code keeps every vote and scores each specialist once the ideas are graded: how the ideas it voted
+to take did against the ones it passed on. That score goes into its next debate and its weekly note,
+and every Saturday the desk sends the DESK VOTES board. A specialist that keeps voting wrong is told so,
+with numbers.
+
+**Cost.** At Claude Opus 5.5 prices ($4 a million input tokens, $20 output) the estimate is about $11 a
+month: Ivan about $3.84, each specialist about $1, and the Chief about $1. With three debates every
+trading day it could reach about $17. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $25: once
+the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so. Turn one
+agent off with `"ai": { "seats": { "week": false } }`.
 
 **To turn them on:** add the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables >
 Actions). Nothing else changes; without it the desk runs exactly as before.
