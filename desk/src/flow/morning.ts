@@ -254,7 +254,13 @@ export async function morningScan(opts: {
     const recipe = opts.moonshot.recipe;
     const moonBars = new Map<string, Bar[]>();
     for (const symbol of opts.moonshot.symbols) {
-      if (bars.has(symbol)) continue;
+      // With every liquid stock scanned, most of Mo's names are already loaded: reuse their bars. The
+      // Risk Desk's one-alert-per-stock rule still keeps a name from alerting twice in a day.
+      const scanned = bars.get(symbol);
+      if (scanned) {
+        moonBars.set(symbol, scanned);
+        continue;
+      }
       try {
         const series = completedBars(await provider.dailyBars(symbol), now);
         if (series.at(-1)?.date === session) moonBars.set(symbol, series);
@@ -402,7 +408,7 @@ export async function issueAlert(
     });
   ledger.addAlert(alert);
   if (how.extra) {
-    ledger.setState(extraKey(now), proposal.id);
+    ledger.setState(extraKey(proposal.basedOn), proposal.id);
     ledger.addVerdict({
       proposalId: proposal.id,
       by: "risk-desk",
@@ -421,7 +427,11 @@ export async function issueAlert(
 /** The bar a setup must clear to go out after the day's budget is spent, in words for the alert. */
 export const HIGH_CONVICTION_BAR = `its champion recipe has at least ${MIN_GRADED} graded alerts averaging +0.3R or better (grade A, worst case), target 1 is at least 3x the risk, the market mood agrees, every other Risk Desk rule passes, and Ivan's case against finds nothing (verdict ok)`;
 
-const extraKey = (now: Date) => `extra:${newYorkNow(now).date}`;
+/** Ivan is asked about at most this many over-budget ideas a session when looking for the extra. */
+export const EXTRA_TRIES = 3;
+
+/** One extra per session, the same key for the morning scan and the intraday scan. */
+const extraKey = (session: string) => `extra:${session}`;
 
 /** Whether the daily alert budget is the only thing the Risk Desk said no for. */
 export function budgetOnly(ruling: RiskRuling): boolean {
@@ -443,7 +453,7 @@ export async function highConvictionExtra(
   bars: readonly Bar[],
 ): Promise<{ ruling: RiskRuling; against: CaseAgainst } | null> {
   const { ledger, config, state, now, regime } = ctx;
-  if (ledger.getState(extraKey(now))) return null;
+  if (ledger.getState(extraKey(proposal.basedOn))) return null;
   const record = recipeRecord(ledger, proposal.recipeId);
   if (record.graded < MIN_GRADED || record.grade !== "A") return null;
   const far = proposal.side === "long" ? proposal.entryHigh : proposal.entryLow;
@@ -454,6 +464,11 @@ export async function highConvictionExtra(
   const ruling = rule(proposal, { ...state, alertsToday: 0 }, config);
   if (!ruling.approved) return null;
   if (!config.caseAgainst || !ctx.ai) return null;
+  // Each try is a paid AI call: at most a few a session, however many ideas clear the bar above.
+  const triesKey = `extra-tries:${proposal.basedOn}`;
+  const tries = Number(ledger.getState(triesKey) ?? 0);
+  if (tries >= EXTRA_TRIES) return null;
+  ledger.setState(triesKey, String(tries + 1));
   const against = await caseAgainst(proposal, bars, regime ? regimeLine(regime) : null, {
     ...ctx.ai,
     model: config.caseAgainst.model,

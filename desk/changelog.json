@@ -160,5 +160,47 @@
     "change": "changed",
     "what": "Daily stock alerts: 5, plus one high-conviction extra",
     "why": "You asked for 5 a day, and more for a setup the desk is very confident in. The extra is one a day, only for a champion with at least 20 graded alerts averaging +0.3R or better (worst case), a target at least 3x the risk, the market mood agreeing, every other risk rule passing, and Ivan finding nothing against it. Until a recipe earns that record, no extra goes out."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Cooldown after a stop-out, and a one-session pause after 4 losing alerts in a row",
+    "why": "From comparing the desk with other trading bots (freqtrade's protections): stepping back after a stop or a losing streak limits damage when a stock or the market has turned. The backtest replays both."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Ivan's calls, scored, on the dashboard",
+    "why": "Ivan is advisory. Grouping graded alerts by his verdict shows whether his warnings predict worse trades or are noise."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Deflated Sharpe ratio and a market-mood split in every backtest",
+    "why": "Testing many variants makes some look good by luck. The deflated Sharpe ratio allows for every variant in the trial ledger, and the split shows a recipe that only works when SPY is above (or below) its 200-day average."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "Intraday ideas are graded from their alert time on",
+    "why": "The audit found they were graded on the whole day's bar, counting price moves from before the idea existed, often as a stop-out. They are now graded on minute bars after the alert, and wait for them if none are available."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "Crypto profit and loss with fractional quantities",
+    "why": "The audit found that half of a position under 2 coins rounded to zero at target 1, so the crypto record showed the wrong P&L."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "Steadier price data: dropped connections are retried, and bulk loads keep what arrived",
+    "why": "The audit found one network blip could stop a whole scan, and one failed batch could leave 1,500 single-symbol calls, close to the 15-minute run limit."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "Moonshots work with the whole-market scan; the high-conviction extra is per session, with at most 3 tries of Ivan",
+    "why": "The audit found Mo's names were skipped once every stock was scanned, a late hand-run scan could allow a second extra, and the search for the extra could make many paid AI calls."
   }
 ]

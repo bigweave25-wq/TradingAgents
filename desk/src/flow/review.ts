@@ -1,8 +1,12 @@
+import { spottedIntraday } from "../core/buckets.ts";
+import { outByFor, zonedInstant } from "../core/calendar.ts";
 import { completedBars } from "../core/clock.ts";
 import type { Ledger, ProposalRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome } from "../core/types.ts";
+import type { MinuteBarsProvider } from "../data/alpaca.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { gradeDay } from "../engine/grade.ts";
+import { gradeMinutes } from "../engine/gradeMinutes.ts";
 import { deskState } from "./state.ts";
 
 export interface ReviewResult {
@@ -14,12 +18,16 @@ export interface ReviewResult {
 /**
  * Grades every logged idea whose session has finished: alerts, vetoed ideas and challengers' shadow
  * ideas alike, so the film room can see what the filters passed on. Then checks the drawdown halt.
+ *
+ * An idea spotted during the session is graded on minute bars from its alert on: the day's bar would
+ * count price moves from before the idea existed (often its stop). Without minute bars it waits.
  */
 export async function review(
   ledger: Ledger,
   config: DeskConfig,
   provider: DailyBarsProvider,
   now = new Date(),
+  minutes: MinuteBarsProvider | null = null,
 ): Promise<ReviewResult> {
   const open = ledger.ungraded();
   const result: ReviewResult = { graded: [], skipped: [], halted: false };
@@ -40,8 +48,20 @@ export async function review(
   for (const p of open) {
     const next = bars.get(p.symbol)?.find((b) => b.date > p.basedOn);
     if (!next) continue;
-    const worst = gradeDay(p.id, p, next, config.costs, "worst");
-    const best = gradeDay(p.id, p, next, config.costs, "best");
+    let worst: Outcome;
+    let best: Outcome;
+    if (spottedIntraday(p.id)) {
+      const graded = await gradeAfterAlert(p, next.date, config, minutes);
+      if (typeof graded === "string") {
+        result.skipped.push(graded);
+        continue;
+      }
+      worst = graded;
+      best = { ...graded, order: "best" };
+    } else {
+      worst = gradeDay(p.id, p, next, config.costs, "worst");
+      best = gradeDay(p.id, p, next, config.costs, "best");
+    }
     ledger.saveOutcome(worst);
     ledger.saveOutcome(best);
     result.graded.push({ proposal: p, worst, best });
@@ -54,4 +74,35 @@ export async function review(
     result.halted = true;
   }
   return result;
+}
+
+/** An intraday idea's grade from the minutes after its alert, in their true order, or why it waits. */
+async function gradeAfterAlert(
+  p: ProposalRow,
+  session: string,
+  config: DeskConfig,
+  minutes: MinuteBarsProvider | null,
+): Promise<Outcome | string> {
+  if (!minutes) return `${p.symbol}: intraday idea waits for minute bars`;
+  try {
+    const from = new Date(p.createdAt).getTime();
+    const all = await minutes.minuteBars(p.symbol, session);
+    if (all.length === 0) return `${p.symbol}: no minute bars for ${session} yet`;
+    const after = all.filter((m) => new Date(m.t).getTime() >= from);
+    const outBy = zonedInstant(session, outByFor(session, config.outBy, config.timezone), config.timezone);
+    return (
+      gradeMinutes(p.id, p, after, outBy, config.costs) ?? {
+        proposalId: p.id,
+        order: "worst",
+        tradeDate: session,
+        status: "no_fill",
+        fill: null,
+        exit: null,
+        r: 0,
+        pnl: 0,
+      }
+    );
+  } catch (error) {
+    return `${p.symbol}: ${(error as Error).message}`;
+  }
 }

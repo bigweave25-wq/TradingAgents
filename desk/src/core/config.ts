@@ -109,6 +109,13 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (!(Number.isInteger(f.maxPerDay) && f.maxPerDay >= 0))
       fail('"futures.maxPerDay" must be a whole number');
   }
+  if (config.protections !== undefined) {
+    const p = config.protections;
+    if (!(Number.isInteger(p.cooldownDays) && p.cooldownDays >= 0))
+      fail('"protections.cooldownDays" must be a whole number');
+    if (!(Number.isInteger(p.streakPause) && p.streakPause >= 0))
+      fail('"protections.streakPause" must be a whole number');
+  }
   config.watchlist = config.watchlist.map((s) => s.toUpperCase());
   return config;
 }

@@ -659,7 +659,8 @@ async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
     }
   }
   const runId = ledger.startRun("review");
-  const result = await review(ledger, config, data().provider);
+  const keys = alpacaKeys();
+  const result = await review(ledger, config, data().provider, new Date(), keys ? alpacaMinutes(keys) : null);
   for (const e of result.skipped) console.error(`  data: ${e}`);
   const execution = await settleTickets(ledger, paperAdapter(config), data().provider);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);

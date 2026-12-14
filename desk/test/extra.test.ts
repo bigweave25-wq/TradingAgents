@@ -139,7 +139,8 @@ test("the extra is labeled on the alert and used once a day", async () => {
       extra: true,
     });
     assert.match(alert.text, /^HIGH-CONVICTION EXTRA \(over the daily budget of 3\)/);
-    assert.equal(ledger.getState("extra:2026-12-15"), p.id);
+    // Keyed by session, so the morning and intraday scans share it, even on a late hand-run scan.
+    assert.equal(ledger.getState("extra:2026-12-14"), p.id);
     assert.equal(await highConvictionExtra(c, idea("YYY", "2026-12-14", 105), []), null, "one a day");
   } finally {
     ledger.close();
