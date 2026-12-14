@@ -236,6 +236,19 @@ export class Ledger {
       }));
   }
 
+  /** Every verdict one desk member gave, oldest first. */
+  verdictsBy(by: string): Verdict[] {
+    return this.db
+      .prepare("SELECT proposal_id, by, kind, reason FROM verdicts WHERE by = ? ORDER BY rowid")
+      .all(by)
+      .map((row) => ({
+        proposalId: String(row.proposal_id),
+        by: String(row.by),
+        kind: row.kind as Verdict["kind"],
+        reason: String(row.reason),
+      }));
+  }
+
   addAlert(a: Alert): void {
     this.db
       .prepare(

@@ -6,8 +6,9 @@ import { BUCKET_LABEL, bucketOf } from "../core/buckets.ts";
 import { nextTradingDay } from "../core/calendar.ts";
 import { dayLabel } from "../core/clock.ts";
 import type { GradedRow, Ledger, ProposalRow, TicketRow } from "../core/db.ts";
-import type { Bar, DeskConfig, Outcome, OutcomeStatus } from "../core/types.ts";
+import type { Bar, DeskConfig, Outcome, OutcomeStatus, Verdict } from "../core/types.ts";
 import { type BucketRecord, bucketRecord, gateScore } from "../exec/engine.ts";
+import { ivanScore, ivanSection } from "./ivan.ts";
 
 export type IdeaStatus = "Open" | "Hit target" | "Hit stop" | "Expired" | "Out at time stop";
 
@@ -121,6 +122,8 @@ export interface DashboardInput {
   tickets?: TicketRow[];
   /** Mo's latest moonshot list. */
   moonshots?: MoonshotScan | null;
+  /** Ivan's verdicts on alerts, to score his calls. */
+  ivan?: Verdict[];
   /** The latest run of each kind, so a quiet day shows as quiet and a stopped schedule shows as stopped. */
   runs?: readonly DeskRun[];
 }
@@ -237,6 +240,7 @@ export function dashboardHtml({
   tickets = [],
   moonshots = null,
   runs = [],
+  ivan = [],
 }: DashboardInput): string {
   const byId = new Map(graded.map((g) => [g.proposal.id, g]));
   const points = scoreSeries(graded, config, spy);
@@ -362,6 +366,7 @@ ${activitySection(runs, generatedAt)}
 ${ticketsSection(tickets, config, spy)}
 
 ${bucketsSection(tickets, moonshots, graded)}
+${ivanSection(ivanScore(graded, ivan))}
 
 <h2>Every logged idea</h2>
 ${
@@ -400,6 +405,7 @@ export function buildDashboard(
     tickets: ledger.tickets(),
     moonshots: lastMoonshots(ledger),
     runs: ledger.lastRuns(),
+    ivan: ledger.verdictsBy("ivan"),
   });
 }
 

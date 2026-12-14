@@ -160,5 +160,23 @@
     "change": "changed",
     "what": "Daily stock alerts: 5, plus one high-conviction extra",
     "why": "You asked for 5 a day, and more for a setup the desk is very confident in. The extra is one a day, only for a champion with at least 20 graded alerts averaging +0.3R or better (worst case), a target at least 3x the risk, the market mood agreeing, every other risk rule passing, and Ivan finding nothing against it. Until a recipe earns that record, no extra goes out."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Cooldown after a stop-out, and a one-session pause after 4 losing alerts in a row",
+    "why": "From comparing the desk with other trading bots (freqtrade's protections): stepping back after a stop or a losing streak limits damage when a stock or the market has turned. The backtest replays both."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Ivan's calls, scored, on the dashboard",
+    "why": "Ivan is advisory. Grouping graded alerts by his verdict shows whether his warnings predict worse trades or are noise."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Deflated Sharpe ratio and a market-mood split in every backtest",
+    "why": "Testing many variants makes some look good by luck. The deflated Sharpe ratio allows for every variant in the trial ledger, and the split shows a recipe that only works when SPY is above (or below) its 200-day average."
   }
 ]

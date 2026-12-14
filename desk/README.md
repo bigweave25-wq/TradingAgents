@@ -72,6 +72,8 @@ Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `con
 | Smallest stock                                               | $5 and 1,000,000 shares a day on average                         |
 | Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost        |
 | One entry per stock per day, no re-entry after a stop-out    | always                                                           |
+| Cooldown after a stop-out                                    | the stock sits out the next 3 sessions                           |
+| Losing streak                                                | 4 losing alerts in a row: no new alerts the next session         |
 | Kill switch                                                  | `npm run desk -- kill`                                           |
 
 Two more checks sit beside the Risk Desk:
@@ -85,6 +87,15 @@ Two more checks sit beside the Risk Desk:
   caution, or would pass) goes on the alert as `CASE AGAINST (Ivan, advisory)` and in the ledger.
   It is advisory: it never stops an alert. Without the key, or if the call fails, the alert goes out
   as before. About one short call per alert, at most three a day.
+
+The cooldown and the losing-streak pause (`protections` in `config/desk.json`, code in
+`src/risk/protections.ts`) are borrowed from freqtrade's protections. They count stock alerts only,
+graded worst case; a no-fill is neither a win nor a loss. The backtest and walk-forward replay them.
+The high-conviction extra never gets past them.
+
+**Ivan's calls, scored.** The dashboard groups graded alerts by Ivan's verdict and shows the average
+R for each, counts only. If "would skip it" does no worse than "nothing material", read his warnings
+as noise.
 
 A veto cannot be outvoted. Note: the blueprint's example alert (62 shares of a $42 stock on $10,000)
 is over its own 25% cap, so the Risk Desk sizes that trade at 59 shares.
@@ -289,6 +300,10 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 - **Monte Carlo.** `lab/montecarlo.ts` reshuffles each symbol's real days, in blocks of five, into synthetic price histories and replays a recipe on each. A recipe that only worked because of the exact order of the past shows a weak middle and a wide spread.
 - **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, and has a forward record no worse than the champion's. Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
 - **The research scout** (`npm run desk -- scout`, and on Saturdays). It searches GitHub and arXiv for active trading repositories and new papers, then lists the new ones on the league page and in Telegram for you to look at. It never adds code or recipes by itself. The guard lets it read only those two search endpoints.
+- **Is the edge real?** Each backtest prints the deflated Sharpe ratio (Bailey and López de Prado): the
+  chance a recipe's edge is real once you allow for every variant in the trial ledger and for skewed
+  results. 95% or more is strong; under 80% could be luck. It also splits results by market mood (SPY
+  above or below its 200-day average), so a recipe that only works in one kind of market shows it.
 - **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
 
 ## The intraday scan and moonshots

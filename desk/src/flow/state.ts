@@ -2,6 +2,7 @@ import { bucketOf } from "../core/buckets.ts";
 import { newYorkNow, weekStart } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { DeskConfig } from "../core/types.ts";
+import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import type { DeskState } from "../risk/riskDesk.ts";
 
 /**
@@ -20,6 +21,15 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
   let pnlThisWeek = 0;
   let lossesToday = 0;
   const stoppedToday = new Set<string>();
+  // Protections watch the stock account's alerts only; crypto and futures keep their own record.
+  const past: PastTrade[] = alerted.map((g) => ({
+    symbol: g.proposal.symbol,
+    tradeDate: g.worst.tradeDate,
+    status: g.worst.status,
+    pnl: g.worst.pnl,
+    filled: g.worst.fill !== null,
+  }));
+  const guard = protectionsOn(past, today, config.protections);
   for (const g of alerted) {
     equity += g.worst.pnl;
     peakEquity = Math.max(peakEquity, equity);
@@ -51,6 +61,8 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
     openTrades: 0, // intraday tracking arrives with Sam and minute bars (step 4)
     symbolsToday,
     stoppedToday,
+    coolingOff: guard.coolingOff,
+    pause: guard.pause,
     killSwitch: ledger.getState("kill_switch") === "on",
     halted: ledger.getState("halted") === "on",
   };

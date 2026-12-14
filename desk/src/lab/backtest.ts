@@ -6,15 +6,17 @@ import type { Bar, DeskConfig, Outcome, Proposal, Recipe } from "../core/types.t
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { gradeDay } from "../engine/grade.ts";
 import { runSetup } from "../engine/setups.ts";
+import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import { regimeOn } from "../risk/regime.ts";
 import { type DeskState, rule } from "../risk/riskDesk.ts";
-import { groupBy, summarize } from "./stats.ts";
+import { type DeflatedSharpe, deflatedSharpe, groupBy, summarize } from "./stats.ts";
 
 /**
  * Theo's lab, version 0: replays code rules day by day over past prices. Each day a recipe sees only
  * the bars before it, the Risk Desk applies its per-trade limits and the daily alert budget, and every
  * idea is graded with the same function as the live journal. Every run goes into the trial ledger.
  *
+ * The protections (cooldown after a stop, pause after a losing streak) are replayed as live.
  * Not yet replayed: the daily and weekly stops and the drawdown halt (they depend on the order of
  * trades within a day, which daily bars cannot show). Walk-forward tests and the random-entry
  * baseline are in walkforward.ts; the sealed vault is still to come.
@@ -75,8 +77,10 @@ export function replay(
     }
   }
   const trades: ReplayTrade[] = [];
+  const past: PastTrade[] = [];
   for (const date of [...mornings.keys()].sort()) {
-    const state = freshState(config);
+    const guard = protectionsOn(past, date, config.protections);
+    const state = { ...freshState(config), coolingOff: guard.coolingOff, pause: guard.pause };
     const ideas = (mornings.get(date) ?? []).sort((a, b) => b.proposal.score - a.proposal.score);
     for (const { proposal, bar } of ideas) {
       const ruling = rule(proposal, state, config);
@@ -84,11 +88,19 @@ export function replay(
       state.alertsToday++;
       (state.symbolsToday as Set<string>).add(proposal.symbol);
       const plan = { ...proposal, shares: ruling.shares };
+      const worst = gradeDay(proposal.id, plan, bar, config.costs, "worst");
       trades.push({
         proposal,
         shares: ruling.shares,
-        worst: gradeDay(proposal.id, plan, bar, config.costs, "worst"),
+        worst,
         best: gradeDay(proposal.id, plan, bar, config.costs, "best"),
+      });
+      past.push({
+        symbol: proposal.symbol,
+        tradeDate: worst.tradeDate,
+        status: worst.status,
+        pnl: worst.pnl,
+        filled: worst.fill !== null,
       });
     }
   }
@@ -161,6 +173,14 @@ export async function backtest(opts: BacktestOptions): Promise<void> {
       .map(([year, group]) => `${year} ${fmtR(summarize(group.map((t) => t.worst)).avgR)}`)
       .join(", ");
     if (years) console.log(`  by year: ${years}`);
+    const moods = moodSplit(trades, config, regimeBars);
+    if (moods) console.log(`  by market mood: ${moods}`);
+    const variants = new Set(opts.ledger.trials().map((t) => t.genes)).size;
+    const dsr = deflatedSharpe(
+      trades.filter((t) => t.worst.fill !== null).map((t) => t.worst.r),
+      variants,
+    );
+    if (dsr) console.log(`  ${dsrLine(dsr)}`);
     console.log("");
     rows.push([
       recipe.name,
@@ -252,4 +272,37 @@ export function shiftDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+/** Results split by whether the regime symbol was above or below its average the day each plan was made. */
+export function moodSplit(
+  trades: readonly ReplayTrade[],
+  config: DeskConfig,
+  regimeBars: readonly Bar[] | null | undefined,
+): string | null {
+  const mood = config.regime;
+  if (!mood || !regimeBars) return null;
+  const groups = groupBy(
+    trades,
+    (t) => regimeOn(mood.symbol, regimeBars, mood.days, t.proposal.basedOn)?.trend ?? "unknown",
+  );
+  const label = {
+    up: `${mood.symbol} above its ${mood.days}-day`,
+    down: "below it",
+    unknown: "too early to tell",
+  };
+  return (["up", "down", "unknown"] as const)
+    .filter((k) => groups.has(k))
+    .map((k) => {
+      const s = summarize((groups.get(k) ?? []).map((t) => t.worst));
+      return `${label[k]} ${s.filled} trades ${fmtR(s.avgR)}`;
+    })
+    .join(", ");
+}
+
+/** One plain line for the deflated Sharpe ratio. */
+export function dsrLine(d: DeflatedSharpe): string {
+  const verdict =
+    d.probability >= 0.95 ? "strong" : d.probability >= 0.8 ? "promising, not proven" : "could be luck";
+  return `deflated Sharpe: ${Math.round(d.probability * 100)}% chance the edge is real after ${d.trials} variant${d.trials === 1 ? "" : "s"} tried (${verdict}; per-trade Sharpe ${d.sharpe.toFixed(2)} vs ${d.luckBar.toFixed(2)} expected from luck)`;
 }

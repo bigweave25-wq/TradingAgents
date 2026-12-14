@@ -23,6 +23,10 @@ export interface DeskState {
   symbolsToday: ReadonlySet<string>;
   /** Symbols stopped out today: no re-entry. */
   stoppedToday: ReadonlySet<string>;
+  /** Symbols still cooling off after an earlier stop, each with the last session they sit out. */
+  coolingOff?: ReadonlyMap<string, string>;
+  /** Why new alerts are paused after a losing streak, or null. */
+  pause?: string | null;
   killSwitch: boolean;
   /** Set when the account fell `drawdownHaltPct` from its high; only `desk resume` clears it. */
   halted: boolean;
@@ -59,6 +63,7 @@ export function deskStop(state: DeskState, config: DeskConfig): string | null {
   if (-state.pnlThisWeek >= (base * r.weeklyStopPct) / 100)
     return `the weekly stop (${pct(r.weeklyStopPct)}) was hit`;
   if (state.lossesToday >= r.maxLossesPerDay) return `${state.lossesToday} losing trades today`;
+  if (state.pause) return state.pause;
   if (state.alertsToday >= r.maxAlertsPerDay)
     return `the daily budget of ${r.maxAlertsPerDay} alerts is spent`;
   return null;
@@ -92,6 +97,8 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig): RiskRul
   }
   if (state.symbolsToday.has(p.symbol)) vetoes.push(`${p.symbol} already has an alert today`);
   if (state.stoppedToday.has(p.symbol)) vetoes.push(`${p.symbol} was stopped out today: no re-entry`);
+  const cooling = state.coolingOff?.get(p.symbol);
+  if (cooling) vetoes.push(`${p.symbol} hit its stop recently: cooling off through ${cooling}`);
 
   // Size: lose `riskPerTradePct` of the account at the stop, never more than `maxPositionPct` of it in
   // one stock, and no margin. Sized on the far end of the entry range, the worst fill allowed.

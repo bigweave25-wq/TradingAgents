@@ -175,6 +175,8 @@ export interface DeskConfig {
   crypto?: CryptoSettings;
   /** Futures and commodities through ETF stand-ins, in their own paper record. Optional. */
   futures?: FuturesSettings;
+  /** Cooldown after a stop and a pause after a losing streak (see risk/protections.ts). Optional. */
+  protections?: { cooldownDays: number; streakPause: number };
 }
 
 export interface FuturesSettings {
