@@ -263,6 +263,13 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 - **Self-review.** After each grading the desk checks its own record. A champion whose last 20 graded ideas average below zero is benched (its ideas are graded in shadow, never alerted) until that average is back above zero. A champion more than two standard errors below its backtest is flagged. A challenger with 30+ graded ideas, a cautious floor above zero and a better record than the champion is suggested for promotion. Promotion is never automatic. Each change goes to Telegram once.
 - **Lessons learned.** `desk/lessons.json` lists what has gone wrong for other trading bots and backtests, with sources, and what the desk does about each. The dashboard publishes it as `lessons.html`.
 
+## The strategy league, Monte Carlo and the research scout
+
+- **Monte Carlo.** `lab/montecarlo.ts` reshuffles each symbol's real days, in blocks of five, into synthetic price histories and replays a recipe on each. A recipe that only worked because of the exact order of the past shows a weak middle and a wide spread.
+- **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, and has a forward record no worse than the champion's. Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
+- **The research scout** (`npm run desk -- scout`, and on Saturdays). It searches GitHub and arXiv for active trading repositories and new papers, then lists the new ones on the league page and in Telegram for you to look at. It never adds code or recipes by itself. The guard lets it read only those two search endpoints.
+- **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
+
 ## Tests
 
 ```bash

@@ -90,3 +90,31 @@ export const aiFetch: typeof fetch = (input, init) => {
   checkAiRequest(url, method);
   return fetch(input, init);
 };
+
+/**
+ * The research scout's reads: GitHub's repository search and arXiv's paper search. GET only, and only
+ * these two paths: the scout lists ideas for a person to read, it changes nothing anywhere.
+ */
+export const SCOUT_ENDPOINTS: ReadonlyMap<string, string> = new Map([
+  ["api.github.com", "/search/repositories"],
+  ["export.arxiv.org", "/api/query"],
+]);
+
+/** Throws unless the request is a GET to one of the scout's two search endpoints. */
+export function checkScoutRequest(url: string, method = "GET"): URL {
+  const parsed = new URL(url);
+  if (method.toUpperCase() !== "GET")
+    throw new GuardError(`paper-only guard: ${method} ${parsed.host} refused`);
+  if (parsed.protocol !== "https:" || SCOUT_ENDPOINTS.get(parsed.host) !== parsed.pathname) {
+    throw new GuardError(
+      `paper-only guard: ${parsed.host}${parsed.pathname} is not a search the scout may read`,
+    );
+  }
+  return parsed;
+}
+
+/** `fetch` for the scout: GET, the two search endpoints only. */
+export function scoutFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
+  checkScoutRequest(url, "GET");
+  return fetch(url, { method: "GET", headers });
+}

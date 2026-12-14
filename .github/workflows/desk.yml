@@ -30,6 +30,8 @@ on:
     # Friday evening would otherwise be gone before Monday's scan.
     - cron: "47 2 * * *"
     - cron: "47 14 * * 0,6"
+    # The strategy league and the research scout, Saturday mornings.
+    - cron: "23 9 * * 6"
   workflow_dispatch:
     inputs:
       command:
@@ -42,6 +44,7 @@ on:
           - telegram check
           - scan
           - status
+          - weekly
 
 permissions:
   contents: read
@@ -104,16 +107,18 @@ jobs:
 
       - name: Run the desk
         env:
-          COMMAND: ${{ github.event_name == 'workflow_dispatch' && inputs.command || (github.event.schedule == '8 13 * * 1-5' && 'scan' || 'telegram check') }}
+          COMMAND: ${{ github.event_name == 'workflow_dispatch' && inputs.command || (github.event.schedule == '8 13 * * 1-5' && 'scan' || (github.event.schedule == '23 9 * * 6' && 'weekly' || 'telegram check')) }}
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Read-only, for the scout's GitHub search rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           case "$COMMAND" in
-            "scan" | "status" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
+            "scan" | "status" | "weekly" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
             *) echo "Unknown command: $COMMAND"; exit 2 ;;
           esac
           # Word splitting is wanted: "telegram test" is two arguments.

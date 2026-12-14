@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { lastScout, scout, scoutText } from "./agents/scout.ts";
 import { dayLabel } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { Ledger, type TicketRow } from "./core/db.ts";
@@ -18,13 +19,15 @@ import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { review } from "./flow/review.ts";
 import { selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
-import { backtest, shiftDays } from "./lab/backtest.ts";
+import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
+import { lastLeagueTable, leagueChanges, leagueLine, leagueRecipes, runLeague } from "./lab/league.ts";
 import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
 import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } from "./notify/buttons.ts";
 import { alertCard, cardPng } from "./notify/card.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
 import { buildDashboard } from "./report/dashboard.ts";
+import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. It never trades: you place every order yourself.
 import { lessonsHtml } from "./report/lessons.ts";
@@ -99,8 +102,9 @@ async function main(): Promise<number> {
   if (command === "telegram" && positionals[1] === "chat-id")
     return telegramChatIdCommand(values.send ?? false);
   const config = loadConfig();
-  const recipes = loadRecipes();
   const ledger = new Ledger(values.db ?? join(DESK_ROOT, "data", "desk.db"));
+  // The recipe files, plus the league's variants and its promote, demote and retire calls.
+  const recipes = leagueRecipes(loadRecipes(), ledger);
   try {
     switch (command) {
       case "scan":
@@ -143,6 +147,16 @@ async function main(): Promise<number> {
         });
         return 0;
       }
+      case "league":
+        await league(ledger, config, loadRecipes());
+        return 0;
+      case "scout":
+        await runScout(ledger);
+        return 0;
+      case "weekly":
+        await league(ledger, config, loadRecipes());
+        await runScout(ledger);
+        return 0;
       case "walkforward": {
         const chosen = values.recipe
           ? recipes.filter((r) => r.name === values.recipe)
@@ -185,6 +199,15 @@ async function main(): Promise<number> {
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "index.html"), buildDashboard(ledger, config, spy));
         writeFileSync(join(dir, "lessons.html"), lessonsHtml());
+        writeFileSync(
+          join(dir, "league.html"),
+          leagueHtml({
+            table: lastLeagueTable(ledger),
+            changes: leagueChanges(ledger),
+            scout: lastScout(ledger),
+            changelog: loadChangelog(),
+          }),
+        );
         console.log(`Dashboard written to ${join(dir, "index.html")}`);
         return 0;
       }
@@ -292,6 +315,51 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   });
   for (const e of errors) console.error(`  telegram: ${e}`);
   console.log(`Sent ${sent} of ${result.alerts.length} alerts to Telegram.`);
+}
+
+/** One league round on the last three years of the watch list, with its changes sent to your phone. */
+async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  const from = shiftDays(today, -Math.round(3 * 365.25));
+  const active = leagueRecipes(base, ledger).filter((r) => r.status !== "retired");
+  console.log(
+    `League: ${active.length} recipes on ${config.watchlist.length} symbols, ${from} to ${today}...`,
+  );
+  const { series, regimeBars } = await loadSeries(tauric, config.watchlist, active, config, from, today);
+  if (series.size === 0) {
+    console.log("No market data, so no league run.");
+    return;
+  }
+  const { table: board, changes } = runLeague({ base, ledger, series, regimeBars, config, from, to: today });
+  table(
+    ["Recipe", "Status", "Side", "Hold-out R", "Trades", "MC median", "MC positive", "Forward R", "Graded"],
+    board.rows.map((x) => [
+      x.name,
+      x.status,
+      x.side,
+      fmtR(x.holdout.avgR),
+      String(x.holdout.trades),
+      fmtR(x.mc.medianAvgR),
+      x.mc.positiveShare === null ? "-" : `${Math.round(x.mc.positiveShare * 100)}%`,
+      fmtR(x.forward.avgR),
+      String(x.forward.graded),
+    ]),
+  );
+  const lines = changes.map(leagueLine);
+  console.log(lines.length ? lines.join("\n") : "No changes this round.");
+  const desk = buttonDesk(ledger);
+  if (desk && lines.length) await desk.bot.send(desk.chatId, lines.join("\n"));
+}
+
+/** The weekly research scout: new repositories and papers, listed for you, never added by itself. */
+async function runScout(ledger: Ledger): Promise<void> {
+  const token = process.env.GITHUB_TOKEN;
+  const { leads, errors } = await scout(ledger, token ? { token } : {});
+  for (const e of errors) console.error(`  scout: ${e}`);
+  for (const l of leads) console.log(`  ${l.source}: ${l.title} (${l.note}) ${l.url}`);
+  console.log(`Scout: ${leads.length} new leads.`);
+  const desk = buttonDesk(ledger);
+  if (desk) await desk.bot.send(desk.chatId, scoutText(leads));
 }
 
 /** The paper engine, on Alpaca minute bars when the free data keys are set, else on daily bars. */
