@@ -2,8 +2,10 @@
 // logged against its alert in the ledger; after a pass the bot asks why, and your reply becomes the
 // note Coach reads. The kill switch stops all alerts until "resume" on the desk. Only taps and replies
 // from TELEGRAM_CHAT_ID count. Nothing here can trade: "Paper trade it" only records your choice.
+
 import type { Ledger } from "../core/db.ts";
 import type { Alert } from "../core/types.ts";
+import { realVsPaper, scorecardText } from "../report/scorecard.ts";
 import { type Buttons, CAPTION_MAX, type Telegram, type TgMessage, type TgUpdate } from "./telegram.ts";
 
 /** The alert ID the test alert's buttons point at. Taps on it are answered but change nothing. */
@@ -148,6 +150,14 @@ async function handleTap(
       ledger.addUserAction(alertId, "paper_trade");
       await bot.setButtons(chatId, message.message_id, [["✓ Paper traded", "done"], KILL]);
       await bot.answerTap(tap.id, `Logged: you paper traded ${symbol}. Nothing is ordered.`);
+      {
+        const ask = await bot.send(
+          chatId,
+          `Logged ${symbol}. If you placed it yourself, reply to this message with your fill price, and your exit once you're out: "101.25", or "101.25 104.10". Optional, and private: it never goes on the dashboard.`,
+          { askReply: "Your fill" },
+        );
+        ledger.addAlertMessage(chatId, ask, alertId, "fill");
+      }
       return `you paper traded ${symbol}`;
     case "pass": {
       if (test) {
@@ -197,14 +207,42 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
     await bot.send(chatId, 'KILL SWITCH ON. No alerts until you run "npm run desk -- resume" on the desk.');
     return "KILL SWITCH ON from your phone (/kill)";
   }
+  if (/^\/scorecard(@\w+)?$/i.test(text)) {
+    await bot.send(chatId, scorecardText(realVsPaper(ledger.myFills(), ledger.tickets())));
+    return "sent your real vs paper scorecard";
+  }
   const replyTo = m.reply_to_message?.message_id;
   const found = replyTo === undefined ? null : ledger.alertMessage(chatId, replyTo);
+  if (found?.kind === "fill" && text) {
+    const fill = parseFill(text);
+    if (!fill) {
+      await bot.send(
+        chatId,
+        'I could not read that. Reply with a price like "101.25", or entry and exit like "101.25 104.10".',
+      );
+      return null;
+    }
+    ledger.saveMyFill(found.alertId, fill.entry, fill.exit);
+    const out = fill.exit === null ? "" : `, out at $${fill.exit.toFixed(2)}`;
+    await bot.send(chatId, `Noted: in at $${fill.entry.toFixed(2)}${out}.`);
+    return `your fill on ${symbolOf(found.alertId)} noted`;
+  }
   if (found?.kind === "why" && text) {
     const note = text.slice(0, 500);
     if (ledger.notePass(found.alertId, note)) {
       await bot.send(chatId, "Noted.");
-      return `why you passed on ${symbolOf(found.alertId)}: ${note}`;
+      return `why you passed on ${symbolOf(found.alertId)} noted`;
     }
   }
   return null;
+}
+
+/** Reads "101.25", "$101.25", or an entry and exit like "101.25 104.10" or "101.25 -> 104.10". */
+export function parseFill(text: string): { entry: number; exit: number | null } | null {
+  const m = /^\$?(\d+(?:\.\d+)?)(?:\s*(?:,|\/|to|->|→|-|\s)\s*\$?(\d+(?:\.\d+)?))?$/i.exec(text.trim());
+  if (!m) return null;
+  const entry = Number(m[1]);
+  const exit = m[2] === undefined ? null : Number(m[2]);
+  if (!(entry > 0) || (exit !== null && !(exit > 0))) return null;
+  return { entry, exit };
 }

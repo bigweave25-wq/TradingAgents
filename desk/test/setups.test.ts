@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { ricoPropose } from "../src/agents/rico.ts";
 import { loadConfig, loadRecipes, recipeId } from "../src/core/config.ts";
@@ -94,4 +97,29 @@ test("the repository's config and recipes load and agree with the blueprint's li
   assert.ok(recipes.some((r) => r.status === "champion"));
   for (const r of recipes)
     assert.ok(r.genes.target1R >= config.risk.minRewardRisk, `${r.name} target 1 under the minimum`);
+});
+
+test("an open-anchored recipe draws its levels from the close in ATRs and marks the plan", () => {
+  const bars = series(80, (i) => 50 + i * 0.5);
+  const base = recipe("long");
+  const genes = { ...base.genes, entryBufferAtr: 0, entryRangeAtr: 0, stopAtr: 1, target1R: 2, target2R: 2 };
+  const idea = runSetup("UP", bars, { ...base, genes: { ...genes, anchor: "open" as const } });
+  const last = bars.at(-1);
+  assert.ok(idea && last);
+  assert.equal(idea.anchor, "open");
+  assert.equal(idea.entryLow, idea.entryHigh);
+  assert.ok(Math.abs(idea.entryLow - last.close) < 0.01);
+  assert.ok(Math.abs(idea.entryLow - idea.stop - idea.atr) < 0.02);
+  assert.ok(Math.abs(idea.target1 - idea.entryLow - 2 * idea.atr) < 0.03);
+  assert.equal(runSetup("UP", bars, { ...base, genes })?.anchor, undefined);
+});
+
+test("open-anchored recipes load as challengers and are refused as champions", () => {
+  const open = loadRecipes().filter((r) => r.genes.anchor === "open");
+  assert.equal(open.length, 2);
+  assert.ok(open.every((r) => r.status === "challenger"));
+  const dir = mkdtempSync(join(tmpdir(), "recipes-"));
+  const { id: _id, ...champion } = { ...open[0], status: "champion" };
+  writeFileSync(join(dir, "x.json"), JSON.stringify(champion));
+  assert.throws(() => loadRecipes(dir), /challenger only/);
 });

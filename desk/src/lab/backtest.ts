@@ -6,6 +6,7 @@ import type { Bar, DeskConfig, Outcome, Proposal, Recipe } from "../core/types.t
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { gradeDay } from "../engine/grade.ts";
 import { runSetup } from "../engine/setups.ts";
+import { regimeOn } from "../risk/regime.ts";
 import { type DeskState, rule } from "../risk/riskDesk.ts";
 import { groupBy, summarize } from "./stats.ts";
 
@@ -15,8 +16,8 @@ import { groupBy, summarize } from "./stats.ts";
  * idea is graded with the same function as the live journal. Every run goes into the trial ledger.
  *
  * Not yet replayed: the daily and weekly stops and the drawdown halt (they depend on the order of
- * trades within a day, which daily bars cannot show). Walk-forward tests, the random-entry baseline
- * and the sealed vault arrive in step 3.
+ * trades within a day, which daily bars cannot show). Walk-forward tests and the random-entry
+ * baseline are in walkforward.ts; the sealed vault is still to come.
  */
 
 export interface ReplayTrade {
@@ -42,14 +43,19 @@ function freshState(config: DeskConfig): DeskState {
   };
 }
 
-/** Replays one recipe. Pure: no network, no ledger. */
+/**
+ * Replays one recipe. Pure: no network, no ledger. Given the regime symbol's bars and a `regime`
+ * setting, longs are skipped on days the market-mood rule would have held them back, as live.
+ */
 export function replay(
   recipe: Recipe,
   series: ReadonlyMap<string, readonly Bar[]>,
   config: DeskConfig,
   from: string,
   to?: string,
+  regimeBars?: readonly Bar[] | null,
 ): ReplayTrade[] {
+  const mood = config.regime && regimeBars ? config.regime : null;
   // Each morning's ideas across the watch list, before the Risk Desk.
   const mornings = new Map<string, { proposal: Proposal; bar: Bar }[]>();
   for (const [symbol, bars] of series) {
@@ -58,6 +64,10 @@ export function replay(
       if (day.date < from || (to && day.date > to)) continue;
       const idea = runSetup(symbol, bars.slice(0, i), recipe);
       if (!idea) continue;
+      if (mood && idea.side === "long" && regimeBars) {
+        const r = regimeOn(mood.symbol, regimeBars, mood.days, idea.basedOn);
+        if (r?.trend === "down") continue;
+      }
       const proposal: Proposal = { ...idea, id: `${idea.basedOn}:${symbol}:${recipe.id}`, runId: "replay" };
       const list = mornings.get(day.date) ?? [];
       list.push({ proposal, bar: day });
@@ -98,23 +108,21 @@ export interface BacktestOptions {
 
 export async function backtest(opts: BacktestOptions): Promise<void> {
   const { config, recipes } = opts;
-  const need = Math.max(
-    ...recipes.map((r) => Math.max(r.genes.trendSlow, r.genes.atrPeriod + 1, r.genes.breakoutLookback, 20)),
-  );
-  const fetchStart = shiftDays(opts.from, -(Math.ceil(need * 1.6) + 15));
-
   console.log(
     `Backtest from ${opts.from} to ${opts.to ?? "the latest session"} on ${opts.symbols.join(", ")}`,
   );
-  const series = new Map<string, Bar[]>();
-  for (const symbol of opts.symbols) {
-    try {
-      series.set(symbol, completedBars(await opts.provider.dailyBars(symbol, fetchStart, opts.to)));
-    } catch (error) {
-      if (!(error instanceof DataError)) throw error;
-      console.error(`  ${symbol}: skipped (${error.message})`);
-    }
-  }
+  const { series, regimeBars } = await loadSeries(
+    opts.provider,
+    opts.symbols,
+    recipes,
+    config,
+    opts.from,
+    opts.to,
+  );
+  if (config.regime && regimeBars)
+    console.log(
+      `Market mood: longs skipped while ${config.regime.symbol} is under its ${config.regime.days}-day average`,
+    );
   const through =
     [...series.values()]
       .map((b) => b.at(-1)?.date ?? "")
@@ -128,7 +136,7 @@ export async function backtest(opts: BacktestOptions): Promise<void> {
   const rows: string[][] = [];
   const csv: string[] = [];
   for (const recipe of recipes) {
-    const trades = replay(recipe, series, config, opts.from, opts.to);
+    const trades = replay(recipe, series, config, opts.from, opts.to, regimeBars);
     const worst = summarize(trades.map((t) => t.worst));
     const best = summarize(trades.map((t) => t.best));
     opts.ledger.addTrial({
@@ -200,6 +208,44 @@ export async function backtest(opts: BacktestOptions): Promise<void> {
     "\nRead with care: graded on daily bars, with the stop taken first whenever a day touched it; the watch" +
       "\nlist is today's (survivorship); and a backtest is not proof. Nothing goes live on a backtest alone.",
   );
+}
+
+/** Each symbol's daily bars, with enough history before `from` for every recipe, plus the regime symbol's. */
+export async function loadSeries(
+  provider: DailyBarsProvider,
+  symbols: readonly string[],
+  recipes: readonly Recipe[],
+  config: DeskConfig,
+  from: string,
+  to?: string,
+): Promise<{ series: Map<string, Bar[]>; regimeBars: Bar[] | null }> {
+  const need = Math.max(
+    ...recipes.map((r) => Math.max(r.genes.trendSlow, r.genes.atrPeriod + 1, r.genes.breakoutLookback, 20)),
+    config.regime?.days ?? 0,
+  );
+  const fetchStart = shiftDays(from, -(Math.ceil(need * 1.6) + 15));
+  const series = new Map<string, Bar[]>();
+  for (const symbol of symbols) {
+    try {
+      series.set(symbol, completedBars(await provider.dailyBars(symbol, fetchStart, to)));
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      console.error(`  ${symbol}: skipped (${error.message})`);
+    }
+  }
+  let regimeBars: Bar[] | null = null;
+  if (config.regime) {
+    regimeBars = series.get(config.regime.symbol) ?? null;
+    if (!regimeBars) {
+      try {
+        regimeBars = completedBars(await provider.dailyBars(config.regime.symbol, fetchStart, to));
+      } catch (error) {
+        if (!(error instanceof DataError)) throw error;
+        console.error(`  ${config.regime.symbol}: no prices, so the market-mood rule is not replayed`);
+      }
+    }
+  }
+  return { series, regimeBars };
 }
 
 export function shiftDays(date: string, days: number): string {

@@ -1,3 +1,4 @@
+import { nextTradingDay, outByFor } from "../core/calendar.ts";
 import { clockLabel, dayLabel } from "../core/clock.ts";
 import type { DeskConfig, ExecutionSettings, Proposal, Side } from "../core/types.ts";
 
@@ -27,8 +28,11 @@ export interface OrderTicket {
   stop: number;
   /** Half the position at the first target, the rest at the second. */
   targets: { price: number; quantity: number }[];
-  /** Good for the one session after `after`, and flat by `outBy` in the desk's time zone. */
-  timeLimit: { after: string; outBy: string; timezone: string };
+  /**
+   * Good for the one session after `after` (`session`, when the market calendar knows it), and flat by
+   * `outBy` in the desk's time zone. On an early-close day `outBy` is 15 minutes before the close.
+   */
+  timeLimit: { after: string; session?: string; outBy: string; timezone: string };
   createdAt: string;
 }
 
@@ -84,6 +88,7 @@ export function buildTicket(
   createdAt: string,
 ): OrderTicket {
   const { quantity, sizing } = ticketQuantity(p, riskDeskShares, executionSettings(config));
+  const session = nextTradingDay(p.basedOn);
   const far = p.side === "long" ? p.entryHigh : p.entryLow;
   const half = Math.floor(quantity / 2);
   return {
@@ -102,7 +107,12 @@ export function buildTicket(
       { price: p.target1, quantity: half },
       { price: p.target2, quantity: quantity - half },
     ],
-    timeLimit: { after: p.basedOn, outBy: config.outBy, timezone: config.timezoneLabel },
+    timeLimit: {
+      after: p.basedOn,
+      session,
+      outBy: outByFor(session, config.outBy, config.timezone),
+      timezone: config.timezoneLabel,
+    },
     createdAt,
   };
 }
@@ -115,7 +125,38 @@ export function ticketLine(t: OrderTicket): string {
   return [
     `PAPER TICKET: ${verb} ${t.quantity} ${t.symbol} at the open inside ${usd(t.entry.low)}-${usd(t.entry.high)},`,
     `stop ${usd(t.stop)}, ${out} ${t1?.quantity} at ${usd(t1?.price ?? 0)} and ${t2?.quantity} at ${usd(t2?.price ?? 0)},`,
-    `flat by ${clockLabel(t.timeLimit.outBy)} ${t.timeLimit.timezone} on the session after ${dayLabel(t.timeLimit.after)}.`,
+    `flat by ${clockLabel(t.timeLimit.outBy)} ${t.timeLimit.timezone} on ${t.timeLimit.session ? dayLabel(t.timeLimit.session) : `the session after ${dayLabel(t.timeLimit.after)}`}.`,
     "The paper engine fills and scores it; no broker gets it.",
   ].join(" ");
+}
+
+/**
+ * The ticket as an order you can copy field by field into your own broker app. The entry is a
+ * stop-limit so a hand-placed order fills the way the paper engine does: at the open when it opens
+ * inside the range, when price reaches the near end if it opens short of it, and not at all if it opens
+ * past the far end. The desk sends it nowhere.
+ */
+export function copyTicket(t: OrderTicket): string {
+  const long = t.action === "buy";
+  const [t1, t2] = t.targets;
+  const near = long ? t.entry.low : t.entry.high;
+  const far = long ? t.entry.high : t.entry.low;
+  const exit = long ? "Sell" : "Buy to cover";
+  if (t.quantity < 1) {
+    return "ORDER TICKET: size is 0 shares at this account size and risk, so there is nothing to place.";
+  }
+  const targets =
+    t1 && t2 && t1.quantity > 0
+      ? `${exit} ${t1.quantity} at ${usd(t1.price)} and ${t2.quantity} at ${usd(t2.price)} (limit, Day)`
+      : `${exit} ${t.quantity} at ${usd(t2?.price ?? t1?.price ?? 0)} (limit, Day)`;
+  return [
+    "ORDER TICKET (copy it into your app yourself; the desk places nothing)",
+    `Symbol: ${t.symbol}`,
+    `Side: ${long ? "Buy" : "Sell short"}`,
+    `Quantity: ${t.quantity}`,
+    `Order type: Stop limit, Day. Stop ${usd(near)}, limit ${usd(far)}`,
+    `Stop loss: ${exit} ${t.quantity} at ${usd(t.stop)} (stop, Day)`,
+    `Target: ${targets}`,
+    `Out by: ${clockLabel(t.timeLimit.outBy)} ${t.timeLimit.timezone}. Cancel whatever is left and close the position.`,
+  ].join("\n");
 }

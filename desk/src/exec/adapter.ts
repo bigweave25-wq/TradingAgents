@@ -13,6 +13,8 @@ export interface TicketResult {
   r: number;
   /** Dollars, after costs, for the ticket's quantity. */
   pnl: number;
+  /** What it was played out on: minute bars (the real order of the day) or the daily bar. */
+  basis?: "minute" | "daily";
 }
 
 /**

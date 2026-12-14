@@ -1,0 +1,25 @@
+{
+  "name": "rico-open-atr-long",
+  "agent": "rico",
+  "status": "challenger",
+  "horizon": "day",
+  "description": "Challenger: the briefing routine's rule. Uptrend closing near its 20-day high: enter at the open, stop 1 ATR from the open, target 2 ATR from the open. Graded beside the champion in shadow; never alerts.",
+  "parent": "rico-breakout-long",
+  "genes": {
+    "setup": "trend-extreme",
+    "side": "long",
+    "trendFast": 20,
+    "trendSlow": 50,
+    "breakoutLookback": 20,
+    "nearExtremePct": 3,
+    "atrPeriod": 14,
+    "entryBufferAtr": 0,
+    "entryRangeAtr": 0,
+    "stopAtr": 1,
+    "target1R": 2,
+    "target2R": 2,
+    "minPrice": 5,
+    "minAvgVolume": 1000000,
+    "anchor": "open"
+  }
+}

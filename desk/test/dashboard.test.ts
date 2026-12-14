@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { OutcomeStatus } from "../src/core/types.ts";
@@ -129,4 +133,136 @@ test("the dashboard lists every idea and keeps taps and pass notes off the publi
 test("the dashboard still renders with no SPY prices and no ideas", () => {
   const html = buildDashboard(new Ledger(":memory:"), CONFIG, null);
   assert.match(html, /No ideas logged yet/);
+});
+
+test("an open-anchored shadow idea shows its levels as distances from the open, and survives the ledger", () => {
+  const ledger = new Ledger(":memory:");
+  const id = `${d(3)}:OPN:open@x`;
+  ledger.addProposal(
+    {
+      id,
+      runId: "r",
+      recipeId: "open@x",
+      agent: "rico",
+      symbol: "OPN",
+      side: "long",
+      basedOn: d(3),
+      entryLow: 50,
+      entryHigh: 50,
+      stop: 48.5,
+      target1: 53,
+      target2: 53,
+      atr: 1.5,
+      lastClose: 50,
+      avgVolume: 1e7,
+      score: 1,
+      why: "w",
+      anchor: "open",
+    },
+    10,
+    "shadow",
+  );
+  assert.equal(ledger.proposals()[0]?.anchor, "open");
+  const html = buildDashboard(ledger, CONFIG, SPY, new Date("2024-07-20T12:00:00Z"));
+  for (const text of ["At the open", "open − $1.50", "open + $3.00"])
+    assert.ok(html.includes(text), `page lacks "${text}"`);
+});
+
+test("a ledger made before the anchor column gains it on open", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "ledger-")), "old.db");
+  const old = new DatabaseSync(path);
+  old.exec("CREATE TABLE proposals (id TEXT PRIMARY KEY, recipe_id TEXT, symbol TEXT, based_on TEXT)");
+  old.close();
+  const ledger = new Ledger(path);
+  ledger.close();
+  const check = new DatabaseSync(path);
+  assert.ok(check.prepare("SELECT 1 FROM pragma_table_info('proposals') WHERE name = 'anchor'").get());
+  check.close();
+});
+
+test("the lessons page lists every lesson with its sources and links back", async () => {
+  const { lessonsHtml, loadLessons } = await import("../src/report/lessons.ts");
+  const lessons = loadLessons();
+  assert.ok(lessons.length >= 10);
+  for (const l of lessons) {
+    assert.ok(l.sources.length > 0, `${l.title} has a source`);
+    for (const s of l.sources) assert.match(s.url, /^https:\/\//);
+  }
+  const html = lessonsHtml(lessons);
+  assert.match(html, /<title>Desk lessons learned<\/title>/);
+  assert.match(html, /href="index\.html"/);
+  assert.equal((html.match(/<section class="card">/g) ?? []).length, lessons.length);
+  const ledger = new Ledger(":memory:");
+  assert.match(buildDashboard(ledger, CONFIG, null), /href="lessons\.html"/);
+});
+
+test("desk.json uses the feed's field names, paper only, with nothing private", async () => {
+  const { deskFeed } = await import("../src/report/feed.ts");
+  const { buildTicket } = await import("../src/exec/ticket.ts");
+  const ledger = new Ledger(":memory:");
+  const idea = {
+    id: "2024-07-01:ABC:r@x",
+    runId: "r",
+    recipeId: "r@x",
+    agent: "rico",
+    symbol: "ABC",
+    side: "long" as const,
+    basedOn: "2024-07-01",
+    entryLow: 100,
+    entryHigh: 101,
+    stop: 99,
+    target1: 105,
+    target2: 107,
+    atr: 1,
+    lastClose: 100,
+    avgVolume: 1e7,
+    score: 1,
+    why: "w",
+  };
+  const done = buildTicket(idea, 10, CONFIG, "2024-07-01T13:00:00Z");
+  const waiting = buildTicket(
+    { ...idea, id: "2024-07-02:XYZ:r@x", symbol: "XYZ", basedOn: "2024-07-02" },
+    5,
+    CONFIG,
+    "2024-07-02T13:00:00Z",
+  );
+  const rows = [
+    {
+      ticket: done,
+      adapter: "paper",
+      state: "settled" as const,
+      note: null,
+      result: {
+        ticketId: done.id,
+        tradeDate: "2024-07-02",
+        status: "target2" as const,
+        fill: 100.5,
+        exit: 106,
+        r: 2.5,
+        pnl: 55,
+      },
+    },
+    { ticket: waiting, adapter: "paper", state: "working" as const, note: null, result: null },
+  ];
+  ledger.saveMyFill(done.alertId, 100.7, 105);
+  const feed = deskFeed(rows, CONFIG, null, new Date("2024-07-03T00:00:00Z"));
+  assert.deepEqual(feed, {
+    updated_at: "2024-07-03T00:00:00.000Z",
+    paper: {
+      balance: CONFIG.account.size + 55,
+      open_positions: [{ symbol: "XYZ", side: "long", qty: 5, date: "2024-07-03" }],
+      closed_trades: [{ symbol: "ABC", side: "long", qty: 10, price: 100.5, pnl: 55, date: "2024-07-02" }],
+    },
+    gate: { done: 1, target: 50 },
+  });
+  assert.equal("real_trades" in feed, false, "your own fills stay private");
+  const withSpy = deskFeed(
+    rows,
+    CONFIG,
+    series(10, () => 400, "2024-06-25"),
+  );
+  assert.deepEqual(withSpy.vs_spy, {
+    desk_pct: Math.round((55 / CONFIG.account.size) * 10_000) / 100,
+    spy_pct: 0,
+  });
 });

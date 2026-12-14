@@ -10,8 +10,9 @@ import { gradeDay } from "../src/engine/grade.ts";
 import { type ExecutionAdapter, NotPaperError, requirePaper } from "../src/exec/adapter.ts";
 import { fileTicket, gateScore, settleTickets } from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
-import { buildTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
+import { buildTicket, copyTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
 import { morningScan } from "../src/flow/morning.ts";
+import { shiftDays } from "../src/lab/backtest.ts";
 import { dashboardHtml } from "../src/report/dashboard.ts";
 import { bar, CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -50,7 +51,12 @@ test("a ticket carries symbol, side, quantity, entry at open, stop, targets and 
     { price: 105, quantity: 12 },
     { price: 107, quantity: 13 },
   ]);
-  assert.deepEqual(t.timeLimit, { after: "2024-07-01", outBy: "13:45", timezone: "MT" });
+  assert.deepEqual(t.timeLimit, {
+    after: "2024-07-01",
+    session: "2024-07-02",
+    outBy: "13:45",
+    timezone: "MT",
+  });
   assert.equal(t.riskDollars, 50, "25 shares x $2 from the far end to the stop");
   assert.match(
     ticketLine(t),
@@ -60,6 +66,28 @@ test("a ticket carries symbol, side, quantity, entry at open, stop, targets and 
   const short = buildTicket({ ...IDEA, side: "short" }, 10, CONFIG, T0);
   assert.equal(short.action, "sell_short");
   assert.match(ticketLine(short), /SELL SHORT 10 ABC .* cover 5 at/);
+});
+
+test("the copy-ready ticket lists symbol, side, size, stop-limit entry, stop and targets", () => {
+  const t = buildTicket(IDEA, 25, CONFIG, T0);
+  assert.equal(
+    copyTicket(t),
+    [
+      "ORDER TICKET (copy it into your app yourself; the desk places nothing)",
+      "Symbol: ABC",
+      "Side: Buy",
+      "Quantity: 25",
+      "Order type: Stop limit, Day. Stop $100.00, limit $101.00",
+      "Stop loss: Sell 25 at $99.00 (stop, Day)",
+      "Target: Sell 12 at $105.00 and 13 at $107.00 (limit, Day)",
+      "Out by: 1:45 PM MT. Cancel whatever is left and close the position.",
+    ].join("\n"),
+  );
+  const short = copyTicket(buildTicket({ ...IDEA, side: "short" }, 10, CONFIG, T0));
+  assert.match(short, /Side: Sell short\n.*\nOrder type: Stop limit, Day\. Stop \$101\.00, limit \$100\.00/);
+  assert.match(short, /Buy to cover 5 at/);
+  assert.match(copyTicket(buildTicket(IDEA, 0, CONFIG, T0)), /size is 0 shares/);
+  assert.equal(copyTicket(buildTicket(IDEA, 1, CONFIG, T0)).includes("Sell 1 at $107.00"), true);
 });
 
 test("the position-size setting sizes tickets, never above the Risk Desk", () => {
@@ -170,7 +198,7 @@ test("the engine settles working tickets into the ledger, and the kill switch ca
 
 function settledRow(i: number, r: number, pnl: number, fill: number | null = 100): TicketRow {
   const ticket: OrderTicket = buildTicket(
-    { ...IDEA, id: `d${i}:ABC:x`, basedOn: `2024-01-${String(i).padStart(2, "0")}` },
+    { ...IDEA, id: `d${i}:ABC:x`, basedOn: shiftDays("2024-01-01", i) },
     10,
     CONFIG,
     T0,
@@ -192,25 +220,37 @@ function settledRow(i: number, r: number, pnl: number, fill: number | null = 100
   };
 }
 
-test("the money gate needs 50 filled paper trades, positive R and a small drawdown", () => {
+test("the money gate needs 50 filled paper trades, positive R, a small drawdown and to beat SPY", () => {
   const empty = gateScore([], CONFIG);
   assert.equal(empty.needed, 50);
   assert.equal(empty.passed, false);
-  assert.deepEqual(empty.missing, ["50 more filled paper trades", "a positive average R after costs"]);
+  assert.deepEqual(empty.missing, [
+    "50 more filled paper trades",
+    "a positive average R after costs",
+    "a return above SPY's (no SPY prices to compare yet)",
+  ]);
+  const flatSpy = series(120, () => 400);
+  const risingSpy = series(120, (i) => 400 + i * 0.5);
 
   const rows = Array.from({ length: 50 }, (_, i) => settledRow(i + 1, i % 2 ? 0.5 : -0.2, i % 2 ? 25 : -10));
   rows.push(settledRow(60, 0, 0, null));
-  const passed = gateScore(rows, CONFIG);
+  const passed = gateScore(rows, CONFIG, flatSpy);
   assert.equal(passed.trades, 50);
   assert.equal(passed.unfilled, 1, "a ticket that never filled is not a trade");
   assert.ok(Math.abs((passed.avgR ?? 0) - 0.15) < 1e-9);
   assert.equal(passed.pnl, 375);
   assert.equal(passed.winRate, 0.5);
   assert.equal(passed.passed, true);
+  assert.equal(passed.returnPct, 3.75);
+  assert.equal(passed.spyReturnPct, 0);
+  const beaten = gateScore(rows, CONFIG, risingSpy);
+  assert.equal(beaten.passed, false, "3.75% is not enough while SPY rose more");
+  assert.match(beaten.missing.join(), /a return above SPY's \d+\.\d\d% over the same days/);
+  assert.ok(gateScore(rows, CONFIG).missing.some((m) => /no SPY prices/.test(m)));
 
-  const short = gateScore(rows.slice(0, 30), CONFIG);
+  const short = gateScore(rows.slice(0, 30), CONFIG, flatSpy);
   assert.deepEqual(short.missing, ["20 more filled paper trades"]);
-  const deep = gateScore([...rows, settledRow(99, -5, -900)], CONFIG);
+  const deep = gateScore([...rows, settledRow(99, -5, -900)], CONFIG, flatSpy);
   assert.ok(deep.missing.includes("drawdown under 8%"), JSON.stringify(deep));
   assert.equal(
     gateScore(rows, withConfig({ sizing: "risk", gateTrades: 100 })).missing[0],
@@ -251,7 +291,13 @@ test("each alert files a paper ticket, shown on the alert, and the next scan sco
     data
       .get("UP1")
       ?.push(
-        bar(day, ticket.entry.low + 0.01, ticket.targets[1]?.price ?? 0, ticket.entry.low, ticket.entry.high),
+        bar(
+          day,
+          ticket.entry.low + 0.01,
+          (ticket.targets[1]?.price ?? 0) + 0.01,
+          ticket.entry.low,
+          ticket.entry.high,
+        ),
       );
     const second = await morningScan({
       ledger,
@@ -287,4 +333,21 @@ test("the dashboard shows the money gate and every ticket, and nothing private",
   assert.match(html, /\+\$25\.00|\$25\.00/);
   assert.match(html, /Working/);
   assert.doesNotMatch(html, /chat|token/i);
+});
+
+test("the gate wants an edge that is not luck and survives doubled costs", () => {
+  const flatSpy = series(120, () => 400);
+  // Mostly small losses and two big wins: positive on average, but a resample easily drops the wins.
+  const lucky = Array.from({ length: 50 }, (_, i) =>
+    settledRow(i + 1, i < 2 ? 20 : -0.5, i < 2 ? 1000 : -10),
+  );
+  const g = gateScore(lucky, CONFIG, flatSpy);
+  assert.ok((g.avgR ?? 0) > 0);
+  assert.ok((g.avgRFloor ?? 1) <= 0);
+  assert.ok(g.missing.some((m) => /cautious floor/.test(m)));
+  // A thin edge: risk is $2 a share (101 to 99), costs on $100 at 5 bps a side are $0.10, so 0.05R.
+  const thin = Array.from({ length: 50 }, (_, i) => settledRow(i + 1, 0.03, 30));
+  const t = gateScore(thin, { ...CONFIG, costs: { slippageBps: 5, commissionPerShare: 0 } }, flatSpy);
+  assert.ok(Math.abs((t.avgRDoubleCost ?? 0) - -0.02) < 1e-9);
+  assert.ok(t.missing.includes("a positive average R even with costs doubled"));
 });

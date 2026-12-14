@@ -36,6 +36,12 @@ export interface Genes {
   target2R: number;
   minPrice: number;
   minAvgVolume: number;
+  /**
+   * "range" (the default): enter in a range set from yesterday's high or low. "open": enter at the open,
+   * whatever it is, with the stop and targets measured from the open in ATRs (the briefing routine's
+   * rule). An open-anchored plan's levels are drawn from yesterday's close and move with the open.
+   */
+  anchor?: "range" | "open";
 }
 
 export type RecipeStatus = "champion" | "challenger" | "retired";
@@ -75,6 +81,8 @@ export interface Proposal {
   /** Strength of the setup; ranks proposals. */
   score: number;
   why: string;
+  /** "open": the levels are drawn from yesterday's close and shift with the next open. */
+  anchor?: "open";
 }
 
 export type VerdictKind = "approve" | "veto" | "comment";
@@ -151,6 +159,10 @@ export interface DeskConfig {
   watchlist: string[];
   /** How paper tickets are sized and how many settled trades the money gate needs. Optional. */
   execution?: ExecutionSettings;
+  /** Hank's market-mood rule: no new champion longs while this symbol closes below its average. */
+  regime?: { symbol: string; days: number };
+  /** Ivan's case against, an AI second opinion on each alert. Runs only when ANTHROPIC_API_KEY is set. */
+  caseAgainst?: { model: string };
 }
 
 /**

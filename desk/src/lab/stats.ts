@@ -73,3 +73,37 @@ export function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<s
   }
   return groups;
 }
+
+/** A small seeded random number generator, so a baseline run can be repeated exactly. */
+export function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+/**
+ * A cautious floor for the mean: the given lower percentile (5% by default) of the means of many
+ * resamples drawn with replacement. Seeded, so the same numbers always give the same floor.
+ */
+export function bootstrapLowerMean(
+  xs: readonly number[],
+  lower = 0.05,
+  runs = 2000,
+  seed = 1,
+): number | null {
+  if (xs.length < 2) return null;
+  const rand = seeded(seed);
+  const means: number[] = [];
+  for (let k = 0; k < runs; k++) {
+    let sum = 0;
+    for (let i = 0; i < xs.length; i++) sum += xs[Math.floor(rand() * xs.length)] as number;
+    means.push(sum / xs.length);
+  }
+  means.sort((a, b) => a - b);
+  return means[Math.floor(lower * runs)] ?? null;
+}

@@ -73,6 +73,18 @@ Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `con
 | One entry per stock per day, no re-entry after a stop-out    | always                                                     |
 | Kill switch                                                  | `npm run desk -- kill`                                     |
 
+Two more checks sit beside the Risk Desk:
+
+- **Market mood (Hank)**, `src/risk/regime.ts`: while SPY closes under its 200-day average
+  (`regime` in `config/desk.json`), champion longs are turned down and logged as Hank's veto. Shorts
+  are unaffected. The backtest and walk-forward replay the same rule. Each alert says where SPY stands.
+- **The case against (Ivan)**, `src/agents/ivan.ts`: with `ANTHROPIC_API_KEY` set, each alert is
+  first shown to Claude (`caseAgainst.model`, default `claude-opus-5-5`) with its levels and the last
+  15 daily bars, and asked for the strongest reason not to take it. The answer (nothing material,
+  caution, or would pass) goes on the alert as `CASE AGAINST (Ivan, advisory)` and in the ledger.
+  It is advisory: it never stops an alert. Without the key, or if the call fails, the alert goes out
+  as before. About one short call per alert, at most three a day.
+
 A veto cannot be outvoted. Note: the blueprint's example alert (62 shares of a $42 stock on $10,000)
 is over its own 25% cap, so the Risk Desk sizes that trade at 59 shares.
 
@@ -87,6 +99,9 @@ daily bars:
   stands in for the out-by time; a daily bar cannot see 1:45 PM).
 - A daily bar does not show whether the high or the low came first, so each idea is graded twice: the
   **worst case** (stop first) counts, and the **best case** is shown beside it.
+- Paper tickets are played out on **minute bars** instead when the Alpaca keys are set (see below):
+  `src/engine/gradeMinutes.ts` walks the session from the 9:30 ET open to the out-by time, so the
+  order of stop and target is known except inside a single minute, where the stop still goes first.
 - R is measured against the planned risk, from the far end of the entry range to the stop.
   Slippage is 0.05% a side.
 
@@ -102,13 +117,17 @@ The groundwork for automation later, paper only:
   Desk's size, the default), `"shares"` with `"shares": 50`, or `"dollars"` with `"dollars": 2500`.
   A fixed size can be smaller than the Risk Desk's, never larger.
 - **The paper engine** (`src/exec/paper.ts`, `src/exec/engine.ts`) plays each working ticket against
-  the real daily bar of its session with the grader's rules and costs, worst case first, and records
-  the fill, exit, R and P&L. It runs at every `scan` and `review`. A ticket whose session starts after
+  its session's real minute bars (Alpaca keys set) or its daily bar (worst case first), with the
+  grader's rules and costs, and records the fill, exit, R, P&L and which bars it used. It runs at every `scan` and `review`. A ticket whose session starts after
   the kill switch went on is cancelled.
 - **The money gate** is scored from those tickets: `execution.gateTrades` filled paper trades (50),
-  a positive average R after costs, and a drawdown under the Risk Desk's halt (8%). `status`, `tickets`
+  a positive average R after costs, a drawdown under the Risk Desk's halt (8%), and a return above
+  SPY's over the same days (from the close before the first ticket's session to the last trade). `status`, `tickets`
   and the dashboard show where it stands. Passing it changes nothing by itself; real money stays a
   person's decision, placed by hand.
+- **Your own fills.** After you tap Paper trade it, the bot asks you to reply with your own fill, and
+  your exit once you're out (`101.25`, or `101.25 104.10`). They're kept in the ledger's `my_fills`
+  table and shown beside the paper engine's in `npm run desk -- tickets`, never on the dashboard.
 - **Adapters** (`src/exec/adapter.ts`). `ExecutionAdapter` is the one place a venue would plug in:
   `accept`, `settle` and `cancel` a ticket. The paper adapter is the only one. The desk refuses any
   adapter that is not paper (`requirePaper`), and `test/guard.test.ts` fails the build if another
@@ -127,6 +146,8 @@ votes.
 | `rico-breakout-long`       | champion                  | −0.07R a trade over 638 trades (best case −0.04R) |
 | `rico-breakdown-short`     | champion                  | −0.07R over 177 trades (best case −0.02R)         |
 | `rico-breakout-long-tight` | challenger (stop 0.5 ATR) | −0.29R over 638 trades (best case −0.03R)         |
+| `rico-open-atr-long`       | challenger (at the open)  | not yet run: run `npm run desk -- backtest`       |
+| `rico-open-atr-short`      | challenger (at the open)  | not yet run                                       |
 
 **None of these has an edge.** They are placeholders that let the plumbing run while the lab looks for
 something better. The champions use a 1 ATR stop because the tighter stop did worse in this backtest;
@@ -135,15 +156,30 @@ starting point, not a finding. One more lesson from the run: with stops sized in
 target is more than two normal days' moves away, so day trades almost never reach it (1 in 638). Real
 day-trade setups need intraday levels and minute bars, which is step 4.
 
+**Walk-forward and the random baseline.** `npm run desk -- walkforward` (options `--train 12`,
+`--test 3`, `--runs 200`, `--years 3`) picks the best recipe on each 12-month window and grades it
+only on the 3 months after, rolling forward, so every graded trade is one the pick never saw. It then
+plays the same days, sides and stop/target geometry on random stocks from the watch list, 200 times,
+and reports how often chance did as well. A setup earns attention only when the out-of-sample average
+is positive and random entries rarely match it. Each run goes in the trial ledger.
+
+**The briefing routine's rule, graded here.** The two `rico-open-atr-*` challengers use the rule from the
+Claude pre-market briefing: enter at the open, stop 1 ATR from the open, target 2 ATR from the open
+(gene `"anchor": "open"`). Their levels are drawn from the close and move with the next open when graded,
+so they never miss or expire. They run in shadow beside the champions, in the same ledger, so this repo's
+ledger is the one record the 50-idea gate counts. An open-anchored recipe can't be a champion yet: an
+alert quotes a price range, and the loader refuses `"anchor": "open"` on a champion.
+
 ## The paper-only guard
 
 The desk cannot place an order:
 
-- Every network request goes through `dataFetch` in `src/core/guard.ts`, which allows only `GET`
-  requests to market data hosts (`api.tauric.ai`, `data.alpaca.markets`), or `alertFetch`, which
-  allows only the bot calls phone alerts need on `api.telegram.org` (`getMe`, `getUpdates`,
-  `sendMessage`, `sendPhoto`, `answerCallbackQuery`, `editMessageReplyMarkup`; only `sendPhoto` may
-  `POST`, to upload the chart card). No broker trading host is on either list.
+- Every network request goes through `src/core/guard.ts`: `dataFetch` allows only `GET` requests to
+  market data hosts (`api.tauric.ai`, `data.alpaca.markets`); `alertFetch` allows only the bot calls
+  phone alerts need on `api.telegram.org` (`getMe`, `getUpdates`, `sendMessage`, `sendPhoto`,
+  `answerCallbackQuery`, `editMessageReplyMarkup`; only `sendPhoto` may `POST`, to upload the chart
+  card); and `aiFetch`, handed to the Anthropic SDK, allows only a `POST` to
+  `api.anthropic.com/v1/messages` for the case against. No broker trading host is on any list.
 - Order tickets go only to the paper adapter; see above.
 - `test/guard.test.ts` fails the build if any desk code calls `fetch` directly or mentions an order
   endpoint, Alpaca's trading API or Webull, or if any execution adapter other than paper exists.
@@ -162,6 +198,7 @@ failed send is reported and never stops the scan.
 | -------------- | ------------------------------------------------------------------------------------------------- |
 | Paper trade it | Logs that you paper traded the alert. Nothing is ordered                                          |
 | Pass           | Logs that you passed, then asks why; reply with a few words ("in a meeting") and Coach reads them |
+|                | (Paper trade it also asks for your own fill by reply; see "Your own fills" above)                 |
 | Kill switch    | Turns the kill switch on: no alerts until you run `npm run desk -- resume` on the desk            |
 
 Each alert arrives as a chart card: the last 60 daily candles with the entry range in blue, the stop
@@ -186,7 +223,14 @@ to log your taps. It also checks taps at 02:47 UTC every night and 14:47 UTC at 
 waits longer than Telegram's one-day limit. The Actions tab's "Run workflow" button runs `telegram test`, `telegram check`,
 `scan`, `status` or `telegram chat-id --send` by hand; the last has the bot send you your chat ID in
 Telegram, so you can set up from a phone and the ID stays out of the public run log. It needs three repository secrets (Settings > Secrets and variables >
-Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Four more are optional, and
+the desk runs without each: `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` (minute-bar paper fills),
+`ANTHROPIC_API_KEY` (the case against) and `LEDGER_BACKUP_PASSPHRASE` (the ledger backup, below).
+
+No alerts are made on market holidays or weekends (`src/core/calendar.ts` knows the NYSE calendar,
+and early closes move the out-by time to 15 minutes before a 1 PM ET close); grading still runs. A
+weekday job also re-enables the workflow, since GitHub turns scheduled workflows off after 60 days
+without repository activity.
 
 After each run on `main` the workflow rebuilds the dashboard (`npm run desk -- dashboard`) and
 publishes it with GitHub Pages: every logged idea with its levels and status (Open, Hit target, Hit
@@ -197,17 +241,34 @@ Pages workflow (`pages.yml`, the project site) publishes to the same address whe
 changes; the next desk run puts the dashboard back.
 
 The ledger carries over between runs in the Actions cache, separate from any ledger on your own
-machine. GitHub drops a cache after 7 days without a run, so a week with no runs starts a new ledger;
-the run says so with a warning. Don't run `telegram listen` elsewhere at the same time: whichever
+machine. GitHub drops a cache after 7 days without a run. With `LEDGER_BACKUP_PASSPHRASE` set, each scan on
+`main` also saves the ledger as an encrypted artifact (AES-256, kept 90 days; artifacts of a public
+repository can be downloaded by signed-in users, hence the encryption), and a run that finds no cache
+restores the latest backup. Without either, the run starts a new ledger and says so with a warning. Don't run `telegram listen` elsewhere at the same time: whichever
 reads a tap first logs it in its own ledger.
 
 ## Alpaca
 
 The repository registers Alpaca's MCP server in `../.mcp.json` with only its stock data and news tools
 (`ALPACA_TOOLSETS=stock-data,news`, 18 read-only tools), and `../.claude/settings.json` blocks its order
-tools by name in case that setting is ever removed. It reads `ALPACA_API_KEY` and `ALPACA_SECRET_KEY`
-from the environment; use **paper** keys. The desk's own code starts reading Alpaca's minute bars in
-step 4.
+tools by name in case that setting is ever removed. It reads `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`
+from the environment. The desk's own code reads the same two names for minute bars
+(`src/data/alpaca.ts`, `data.alpaca.markets` only, SIP feed first, then the free IEX feed). A free
+Alpaca account's market-data key is enough; the desk never calls Alpaca's trading API.
+
+## Your own trades, the self-review and the lessons page
+
+- **Copy-ready order.** Every alert ends with an order ticket to copy into your own app by hand: symbol, side, quantity, a stop-limit entry (stop at the near end of the range, limit at the far end, so it fills the way the paper engine does), the stop, and both targets. The desk places, changes and cancels nothing, anywhere.
+- **Real vs paper.** After you tap Paper trade it, reply to the "Your fill" question with your entry and exit. Send `/scorecard` to the bot for your results beside the paper results on the same alerts. It stays in your chat: Actions logs show only how many taps and replies were handled. Broker API keys for individual accounts can trade as well as read, so the desk holds none and the log is by hand.
+- **Self-review.** After each grading the desk checks its own record. A champion whose last 20 graded ideas average below zero is benched (its ideas are graded in shadow, never alerted) until that average is back above zero. A champion more than two standard errors below its backtest is flagged. A challenger with 30+ graded ideas, a cautious floor above zero and a better record than the champion is suggested for promotion. Promotion is never automatic. Each change goes to Telegram once.
+- **Lessons learned.** `desk/lessons.json` lists what has gone wrong for other trading bots and backtests, with sources, and what the desk does about each. The dashboard publishes it as `lessons.html`.
+
+## The strategy league, Monte Carlo and the research scout
+
+- **Monte Carlo.** `lab/montecarlo.ts` reshuffles each symbol's real days, in blocks of five, into synthetic price histories and replays a recipe on each. A recipe that only worked because of the exact order of the past shows a weak middle and a wide spread.
+- **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, and has a forward record no worse than the champion's. Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
+- **The research scout** (`npm run desk -- scout`, and on Saturdays). It searches GitHub and arXiv for active trading repositories and new papers, then lists the new ones on the league page and in Telegram for you to look at. It never adds code or recipes by itself. The guard lets it read only those two search endpoints.
+- **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
 
 ## Tests
 
@@ -217,14 +278,16 @@ npm run test:desk
 
 ## Build plan
 
-| Step    | Agent or part                                                             | State |
-| ------- | ------------------------------------------------------------------------- | ----- |
-| 0       | Foundation: ledger, recipes, trial ledger, Risk Desk, paper-only guard    | done  |
-| 1       | Rico v0: morning scan, blueprint-format alerts, paper journal             | done  |
-| 2       | Phone alerts: Telegram bot with Paper trade it, Pass and Kill switch      | done  |
-| 2b      | Chart cards, public dashboard, paper tickets and engine, money gate score | done  |
-| 3       | Theo: walk-forward tests, random-entry baseline, sealed vault             |       |
-| 4       | Alpaca minute bars, then Rico v1: opening range, VWAP reclaim, trend days |       |
-| 5 to 11 | Dex, Hank, Sam, Ivan, Marcus, Coach, Zoe                                  |       |
+| Step    | Agent or part                                                                          | State |
+| ------- | -------------------------------------------------------------------------------------- | ----- |
+| 0       | Foundation: ledger, recipes, trial ledger, Risk Desk, paper-only guard                 | done  |
+| 1       | Rico v0: morning scan, blueprint-format alerts, paper journal                          | done  |
+| 2       | Phone alerts: Telegram bot with Paper trade it, Pass and Kill switch                   | done  |
+| 2b      | Chart cards, public dashboard, paper tickets and engine, money gate score              | done  |
+| 2c      | Holiday calendar, encrypted ledger backup, workflow keep-alive                         | done  |
+| 2d      | The briefing routine's open-anchored rule as a graded challenger                       | done  |
+| 3       | Theo: walk-forward tests and random-entry baseline (sealed vault to come)              | done  |
+| 4       | Alpaca minute bars for paper fills (done); Rico v1 intraday setups                     | part  |
+| 5 to 11 | Dex, Hank v0 (SPY regime, done), Sam, Ivan v0 (case against, done), Marcus, Coach, Zoe |       |
 
 This is research and education, not financial advice.

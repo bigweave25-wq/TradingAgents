@@ -63,3 +63,58 @@ export function alertFetch(url: string, init: { method?: string; body?: FormData
   checkAlertRequest(url, method);
   return fetch(url, init.body ? { method, body: init.body } : { method });
 }
+
+/**
+ * The one AI call the desk makes: a second opinion ("the case against") before an alert goes out.
+ * POST to the Messages endpoint only. It can read text and write text; it cannot reach a broker.
+ */
+export const AI_HOST = "api.anthropic.com";
+export const AI_PATH = "/v1/messages";
+
+/** Throws unless the request is a POST to the Messages endpoint. */
+export function checkAiRequest(url: string, method = "GET"): URL {
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:" || parsed.host !== AI_HOST || parsed.pathname !== AI_PATH) {
+    throw new GuardError(
+      `paper-only guard: ${parsed.host}${parsed.pathname} is not the AI call the desk may make`,
+    );
+  }
+  if (method.toUpperCase() !== "POST") throw new GuardError(`paper-only guard: ${method} ${AI_PATH} refused`);
+  return parsed;
+}
+
+/** `fetch` for the AI client: the Messages endpoint only. Passed to the SDK so every call is checked. */
+export const aiFetch: typeof fetch = (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+  checkAiRequest(url, method);
+  return fetch(input, init);
+};
+
+/**
+ * The research scout's reads: GitHub's repository search and arXiv's paper search. GET only, and only
+ * these two paths: the scout lists ideas for a person to read, it changes nothing anywhere.
+ */
+export const SCOUT_ENDPOINTS: ReadonlyMap<string, string> = new Map([
+  ["api.github.com", "/search/repositories"],
+  ["export.arxiv.org", "/api/query"],
+]);
+
+/** Throws unless the request is a GET to one of the scout's two search endpoints. */
+export function checkScoutRequest(url: string, method = "GET"): URL {
+  const parsed = new URL(url);
+  if (method.toUpperCase() !== "GET")
+    throw new GuardError(`paper-only guard: ${method} ${parsed.host} refused`);
+  if (parsed.protocol !== "https:" || SCOUT_ENDPOINTS.get(parsed.host) !== parsed.pathname) {
+    throw new GuardError(
+      `paper-only guard: ${parsed.host}${parsed.pathname} is not a search the scout may read`,
+    );
+  }
+  return parsed;
+}
+
+/** `fetch` for the scout: GET, the two search endpoints only. */
+export function scoutFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
+  checkScoutRequest(url, "GET");
+  return fetch(url, { method: "GET", headers });
+}

@@ -72,8 +72,12 @@ export function levels(
 ): Idea {
   const g: Genes = recipe.genes;
   const dir = g.side === "long" ? 1 : -1;
-  const start = round((g.side === "long" ? last.high : last.low) + dir * g.entryBufferAtr * range);
-  const far = round(start + dir * g.entryRangeAtr * range);
+  const open = g.anchor === "open";
+  // Open-anchored: drawn from the close, standing in for the open; grading shifts them to the real open.
+  const start = open
+    ? round(last.close)
+    : round((g.side === "long" ? last.high : last.low) + dir * g.entryBufferAtr * range);
+  const far = open ? start : round(start + dir * g.entryRangeAtr * range);
   const stop = round(start - dir * g.stopAtr * range);
   const risk = Math.abs(far - stop);
   return {
@@ -91,7 +95,10 @@ export function levels(
     lastClose: last.close,
     avgVolume: Math.round(avgVolume),
     score: Math.round(score * 100) / 100,
-    why: text.why,
+    why: open
+      ? `${text.why}; enter at the open, stop ${g.stopAtr} ATR, target ${g.target1R * g.stopAtr} ATR`
+      : text.why,
+    ...(open ? { anchor: "open" as const } : {}),
   };
 }
 

@@ -1,0 +1,104 @@
+[
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Market holiday calendar, encrypted daily ledger backup, workflow keep-alive",
+    "why": "No runs on market holidays, no lost history, and no schedule paused by GitHub after 60 quiet days."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Open-anchored challengers (rico-open-atr-long, rico-open-atr-short)",
+    "why": "The morning briefing's rule (entry at the open, 1 ATR stop, 2 ATR target) is graded side by side with the champions instead of in a separate log."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Alpaca minute-bar fills for paper tickets",
+    "why": "The real order of the day, instead of guessing whether the stop or the target came first."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Market-mood check (Hank): no longs while SPY is under its 200-day average",
+    "why": "Breakout longs tend to fail in falling markets; backtests apply the same rule."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Case against each alert (Ivan)",
+    "why": "A second opinion on every alert; advisory only, so it never blocks or changes one."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "The money gate must also beat SPY",
+    "why": "Holding the index over the same days is the bar to clear."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Walk-forward testing with a random-entry baseline",
+    "why": "Picking the best recipe on one stretch of history and judging it on the next shows whether it was skill or luck."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Copy-ready order ticket on every alert",
+    "why": "The plan goes into your app whole, with the stop and targets, so nothing is left to memory."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Private real vs paper scorecard (/scorecard in Telegram)",
+    "why": "Measures how your own fills compare with the rules on the same alerts."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "removed",
+    "what": "Phone replies in the public Actions logs",
+    "why": "Pass notes and taps were printed in logs anyone can read; now only counts are."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "Targets need price to trade through; gapped stops fill at the gapped price",
+    "why": "Lessons from other bots: touching a limit is not a fill, and a stop is a trigger, not a price."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "The money gate needs a cautious floor for average R above zero, and a positive average with costs doubled",
+    "why": "Fifty trades is a small sample, and cost guesses can be too kind."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Self-review: bench a losing champion, flag drift, suggest promotions",
+    "why": "Edges decay; the desk should notice before you do."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Monte Carlo testing on synthetic price histories",
+    "why": "A recipe should hold up when the past is reshuffled, not only on the one history that happened."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Strategy league, weekly on Saturdays",
+    "why": "Variants compete with the champions on the newest unseen months and on synthetic histories; only a clear winner is promoted, and weak challengers are retired."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Research scout, weekly",
+    "why": "New trading repositories and papers listed for you to look at; nothing is added without your say-so."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "desk.json feed for Life City (paper results only)",
+    "why": "You asked to keep it in. Paper results only; your real trades are never in it."
+  }
+]

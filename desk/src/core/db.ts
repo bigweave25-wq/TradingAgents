@@ -58,7 +58,22 @@ CREATE TABLE IF NOT EXISTS tickets (
   trade_date TEXT, result TEXT, fill REAL, exit REAL, r REAL, pnl REAL, note TEXT,
   created_at TEXT NOT NULL, settled_at TEXT
 );
+-- your own fills, replied from your phone: private, never on the public dashboard
+CREATE TABLE IF NOT EXISTS my_fills (
+  alert_id TEXT PRIMARY KEY, entry REAL NOT NULL, exit REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 `;
+
+/** A Telegram message the desk sent: the alert itself, or a question you can reply to. */
+export type MessageKind = "alert" | "why" | "fill";
+
+/** Your own fill on an alert, as you replied it. */
+export interface MyFill {
+  alertId: string;
+  entry: number;
+  exit: number | null;
+  createdAt: string;
+}
 
 export type TicketState = "working" | "settled" | "cancelled";
 
@@ -117,6 +132,15 @@ export class Ledger {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /** Columns added after the first ledgers were made; older ledgers get them here. */
+  private migrate(): void {
+    const has = (table: string, column: string) =>
+      this.db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !== undefined;
+    if (!has("proposals", "anchor")) this.db.exec("ALTER TABLE proposals ADD COLUMN anchor TEXT");
+    if (!has("tickets", "basis")) this.db.exec("ALTER TABLE tickets ADD COLUMN basis TEXT");
   }
 
   close(): void {
@@ -149,8 +173,8 @@ export class Ledger {
     this.db
       .prepare(
         `INSERT INTO proposals (id, run_id, recipe_id, agent, symbol, side, based_on, entry_low, entry_high, stop,
-          target1, target2, atr, last_close, avg_volume, score, why, shares, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          target1, target2, atr, last_close, avg_volume, score, why, shares, status, created_at, anchor)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         p.id,
@@ -173,6 +197,7 @@ export class Ledger {
         shares,
         status,
         now(),
+        p.anchor ?? null,
       );
   }
 
@@ -314,8 +339,8 @@ export class Ledger {
     return row ? toAlert(row) : null;
   }
 
-  /** Ties a sent Telegram message to its alert. kind "alert" is the alert; "why" asks why you passed. */
-  addAlertMessage(chatId: string, messageId: number, alertId: string, kind: "alert" | "why"): void {
+  /** Ties a sent Telegram message to its alert: the alert, "why" you passed, or your "fill". */
+  addAlertMessage(chatId: string, messageId: number, alertId: string, kind: MessageKind): void {
     this.db
       .prepare(
         "INSERT OR REPLACE INTO alert_messages (chat_id, message_id, alert_id, kind, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -323,11 +348,34 @@ export class Ledger {
       .run(chatId, messageId, alertId, kind, now());
   }
 
-  alertMessage(chatId: string, messageId: number): { alertId: string; kind: "alert" | "why" } | null {
+  alertMessage(chatId: string, messageId: number): { alertId: string; kind: MessageKind } | null {
     const row = this.db
       .prepare("SELECT alert_id, kind FROM alert_messages WHERE chat_id = ? AND message_id = ?")
       .get(chatId, messageId);
-    return row ? { alertId: String(row.alert_id), kind: row.kind as "alert" | "why" } : null;
+    return row ? { alertId: String(row.alert_id), kind: row.kind as MessageKind } : null;
+  }
+
+  /** Saves your fill on an alert. A later reply replaces it, e.g. to add the exit. */
+  saveMyFill(alertId: string, entry: number, exit: number | null): void {
+    this.db
+      .prepare(
+        `INSERT INTO my_fills (alert_id, entry, exit, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (alert_id) DO UPDATE SET entry = excluded.entry, exit = excluded.exit,
+           updated_at = excluded.updated_at`,
+      )
+      .run(alertId, entry, exit, now(), now());
+  }
+
+  myFills(): MyFill[] {
+    return this.db
+      .prepare("SELECT * FROM my_fills ORDER BY created_at")
+      .all()
+      .map((r) => ({
+        alertId: String(r.alert_id),
+        entry: Number(r.entry),
+        exit: r.exit == null ? null : Number(r.exit),
+        createdAt: String(r.created_at),
+      }));
   }
 
   addUserAction(alertId: string, action: UserActionKind, note: string | null = null): void {
@@ -400,9 +448,9 @@ export class Ledger {
     this.db
       .prepare(
         `UPDATE tickets SET status = 'settled', trade_date = ?, result = ?, fill = ?, exit = ?, r = ?, pnl = ?,
-           settled_at = ? WHERE id = ? AND status = 'working'`,
+           basis = ?, settled_at = ? WHERE id = ? AND status = 'working'`,
       )
-      .run(r.tradeDate, r.status, r.fill, r.exit, r.r, r.pnl, now(), r.ticketId);
+      .run(r.tradeDate, r.status, r.fill, r.exit, r.r, r.pnl, r.basis ?? "daily", now(), r.ticketId);
   }
 
   cancelTicket(id: string, note: string): void {
@@ -455,6 +503,7 @@ function toProposal(row: Row): ProposalRow {
     shares: Number(row.shares),
     status: row.status as ProposalRow["status"],
     createdAt: String(row.created_at),
+    ...(row.anchor === "open" ? { anchor: "open" as const } : {}),
   };
 }
 
@@ -501,6 +550,7 @@ function toTicketRow(row: Row): TicketRow {
             exit: num(row.exit),
             r: Number(row.r),
             pnl: Number(row.pnl),
+            basis: row.basis === "minute" ? "minute" : "daily",
           }
         : null,
     note: row.note == null ? null : String(row.note),

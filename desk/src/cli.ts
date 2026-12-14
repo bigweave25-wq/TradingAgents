@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
-// lab. It never trades: you place every order yourself.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { lastScout, scout, scoutText } from "./agents/scout.ts";
 import { dayLabel } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
-import { Ledger } from "./core/db.ts";
+import { Ledger, type TicketRow } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
-import type { DeskConfig, Outcome, Recipe } from "./core/types.ts";
+import type { Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
+import { alpacaKeys, alpacaMinutes } from "./data/alpaca.ts";
+import { DataError } from "./data/provider.ts";
 import { tauric } from "./data/tauric.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
@@ -16,13 +17,21 @@ import { PaperAdapter } from "./exec/paper.ts";
 import { morningScan } from "./flow/morning.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { review } from "./flow/review.ts";
+import { selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
-import { backtest, shiftDays } from "./lab/backtest.ts";
+import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
+import { lastLeagueTable, leagueChanges, leagueLine, leagueRecipes, runLeague } from "./lab/league.ts";
 import { summarize } from "./lab/stats.ts";
+import { walkForwardReport } from "./lab/walkforward.ts";
 import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } from "./notify/buttons.ts";
 import { alertCard, cardPng } from "./notify/card.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
 import { buildDashboard } from "./report/dashboard.ts";
+import { deskFeed } from "./report/feed.ts";
+import { leagueHtml, loadChangelog } from "./report/league.ts";
+// The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
+// lab. It never trades: you place every order yourself.
+import { lessonsHtml } from "./report/lessons.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
@@ -37,6 +46,7 @@ Paper journal:
 Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
   backtest    replay recipes over past prices and record each run in the trial ledger
+  walkforward pick on a training window, grade on the months after, and compare with random entries
 Phone alerts (Telegram):
   telegram chat-id   find your chat ID: message your bot first, then run this
                      (--send: the bot sends it to you in Telegram instead of printing it)
@@ -57,8 +67,13 @@ Options:
   --from, --to <date>  backtest: a window instead of --years
   --symbols <A,B>      backtest: other symbols than the watch list
   --trades <file.csv>  backtest: write every graded trade
+  --train <months>     walkforward: training window (default 12)
+  --test <months>      walkforward: test window after it (default 3)
+  --runs <n>           walkforward: random-entry baseline runs (default 200)
 
-Needs TAURIC_API_KEY; phone alerts need TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. The desk only reads market data; it has no way to place an order.`;
+Needs TAURIC_API_KEY; phone alerts need TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Optional:
+ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY (free market data: minute-bar paper fills) and ANTHROPIC_API_KEY
+(the case against each alert). The desk only reads market data; it has no way to place an order.`;
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -72,6 +87,9 @@ async function main(): Promise<number> {
       to: { type: "string" },
       symbols: { type: "string" },
       trades: { type: "string" },
+      train: { type: "string" },
+      test: { type: "string" },
+      runs: { type: "string" },
       out: { type: "string" },
       send: { type: "boolean" },
       help: { type: "boolean", short: "h" },
@@ -85,8 +103,9 @@ async function main(): Promise<number> {
   if (command === "telegram" && positionals[1] === "chat-id")
     return telegramChatIdCommand(values.send ?? false);
   const config = loadConfig();
-  const recipes = loadRecipes();
   const ledger = new Ledger(values.db ?? join(DESK_ROOT, "data", "desk.db"));
+  // The recipe files, plus the league's variants and its promote, demote and retire calls.
+  const recipes = leagueRecipes(loadRecipes(), ledger);
   try {
     switch (command) {
       case "scan":
@@ -99,10 +118,10 @@ async function main(): Promise<number> {
         journal(ledger, config, Number(values.days ?? 10));
         return 0;
       case "tickets":
-        listTickets(ledger, config);
+        listTickets(ledger, config, await spyBars(config));
         return 0;
       case "status":
-        status(ledger, config);
+        status(ledger, config, await spyBars(config));
         return 0;
       case "recipes":
         listRecipes(ledger, recipes);
@@ -129,6 +148,47 @@ async function main(): Promise<number> {
         });
         return 0;
       }
+      case "league":
+        await league(ledger, config, loadRecipes());
+        return 0;
+      case "scout":
+        await runScout(ledger);
+        return 0;
+      case "weekly":
+        await league(ledger, config, loadRecipes());
+        await runScout(ledger);
+        return 0;
+      case "walkforward": {
+        const chosen = values.recipe
+          ? recipes.filter((r) => r.name === values.recipe)
+          : recipes.filter((r) => r.status !== "retired");
+        if (chosen.length === 0) throw new ConfigError(`no recipe named "${values.recipe}"`);
+        const whole = (v: string | undefined, d: number, what: string) => {
+          const n = Number(v ?? d);
+          if (!(Number.isInteger(n) && n > 0))
+            throw new ConfigError(`--${what} must be a whole number above 0`);
+          return n;
+        };
+        const years = Number(values.years ?? 3);
+        if (!(years > 0)) throw new ConfigError("--years must be a positive number");
+        const today = new Date().toISOString().slice(0, 10);
+        await walkForwardReport({
+          recipes: chosen,
+          config,
+          provider: tauric,
+          ledger,
+          symbols: values.symbols
+            ? values.symbols.split(",").map((s) => s.trim().toUpperCase())
+            : config.watchlist,
+          from: values.from ?? shiftDays(today, -Math.round(years * 365.25)),
+          to: values.to ?? today,
+          trainMonths: whole(values.train, 12, "train"),
+          testMonths: whole(values.test, 3, "test"),
+          minTrades: 20,
+          runs: whole(values.runs, 200, "runs"),
+        });
+        return 0;
+      }
       case "dashboard": {
         const dir = values.out ?? join(DESK_ROOT, "data", "site");
         let spy: Awaited<ReturnType<typeof tauric.dailyBars>> | null = null;
@@ -139,6 +199,21 @@ async function main(): Promise<number> {
         }
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "index.html"), buildDashboard(ledger, config, spy));
+        writeFileSync(join(dir, "lessons.html"), lessonsHtml());
+        writeFileSync(
+          join(dir, "league.html"),
+          leagueHtml({
+            table: lastLeagueTable(ledger),
+            changes: leagueChanges(ledger),
+            scout: lastScout(ledger),
+            changelog: loadChangelog(),
+          }),
+        );
+        // Paper results only, for other apps to read. Your own fills are never in it.
+        writeFileSync(
+          join(dir, "desk.json"),
+          `${JSON.stringify(deskFeed(ledger.tickets(), config, spy), null, 2)}\n`,
+        );
         console.log(`Dashboard written to ${join(dir, "index.html")}`);
         return 0;
       }
@@ -166,7 +241,9 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   if (desk) {
     // Taps made while "telegram listen" wasn't running, a kill switch above all, count before the scan.
     try {
-      for (const line of await handleUpdates(desk)) console.log(`Phone: ${line}`);
+      const lines = await handleUpdates(desk);
+      if (process.env.GITHUB_ACTIONS) console.log(`Phone: handled ${lines.length} taps and replies.`);
+      else for (const line of lines) console.log(`Phone: ${line}`);
     } catch (error) {
       console.error(`  telegram: ${(error as Error).message}`);
     }
@@ -180,6 +257,8 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     recipes,
     provider: tauric,
     alertsDir: join(DESK_ROOT, "data", "alerts"),
+    ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined },
+    adapter: paperAdapter(config),
   });
   printGraded(
     result.review.graded.map((g) => ({
@@ -195,17 +274,23 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
       `\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high. Run "resume" after a review.`,
     );
   for (const e of result.dataErrors) console.error(`  data: ${e}`);
+  if (result.closed) {
+    console.log(`\nMarket closed today (${result.closed}): graded what finished, no new alerts.`);
+    return;
+  }
   if (!result.session) {
     console.log("\nNo market data, so no scan.");
     return;
   }
   console.log(`\nSession after ${dayLabel(result.session)}:`);
+  if (config.caseAgainst && !process.env.ANTHROPIC_API_KEY)
+    console.log("Ivan (case against) is off: set ANTHROPIC_API_KEY to turn him on.");
   if (result.watchOnly)
     console.log(`WATCH-ONLY: ${result.watchOnly}. Ideas are logged and graded, but none is sent.`);
   for (const alert of result.alerts) console.log(`\n${alert.text}`);
   if (result.alerts.length === 0 && !result.watchOnly) console.log("No alerts this morning.");
   if (result.vetoed.length) {
-    console.log("\nTurned down by the Risk Desk:");
+    console.log("\nTurned down by the Risk Desk or the market-mood check:");
     for (const v of result.vetoed)
       console.log(`  ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
   }
@@ -214,6 +299,15 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     result.repeats ? `${result.repeats} ideas already logged by an earlier scan` : "",
   ].filter(Boolean);
   if (notes.length) console.log(`\n${notes.join("; ")}.`);
+  const reviewLines = result.selfReview.map(selfReviewLine);
+  for (const line of reviewLines) console.log(line);
+  if (reviewLines.length && desk) {
+    try {
+      await desk.bot.send(desk.chatId, reviewLines.join("\n"));
+    } catch (error) {
+      console.error(`  telegram: ${(error as Error).message}`);
+    }
+  }
   if (result.alertFile) console.log(`Alerts saved to ${result.alertFile}`);
   if (result.alerts.length === 0) return;
   if (!desk) {
@@ -227,6 +321,57 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   });
   for (const e of errors) console.error(`  telegram: ${e}`);
   console.log(`Sent ${sent} of ${result.alerts.length} alerts to Telegram.`);
+}
+
+/** One league round on the last three years of the watch list, with its changes sent to your phone. */
+async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  const from = shiftDays(today, -Math.round(3 * 365.25));
+  const active = leagueRecipes(base, ledger).filter((r) => r.status !== "retired");
+  console.log(
+    `League: ${active.length} recipes on ${config.watchlist.length} symbols, ${from} to ${today}...`,
+  );
+  const { series, regimeBars } = await loadSeries(tauric, config.watchlist, active, config, from, today);
+  if (series.size === 0) {
+    console.log("No market data, so no league run.");
+    return;
+  }
+  const { table: board, changes } = runLeague({ base, ledger, series, regimeBars, config, from, to: today });
+  table(
+    ["Recipe", "Status", "Side", "Hold-out R", "Trades", "MC median", "MC positive", "Forward R", "Graded"],
+    board.rows.map((x) => [
+      x.name,
+      x.status,
+      x.side,
+      fmtR(x.holdout.avgR),
+      String(x.holdout.trades),
+      fmtR(x.mc.medianAvgR),
+      x.mc.positiveShare === null ? "-" : `${Math.round(x.mc.positiveShare * 100)}%`,
+      fmtR(x.forward.avgR),
+      String(x.forward.graded),
+    ]),
+  );
+  const lines = changes.map(leagueLine);
+  console.log(lines.length ? lines.join("\n") : "No changes this round.");
+  const desk = buttonDesk(ledger);
+  if (desk && lines.length) await desk.bot.send(desk.chatId, lines.join("\n"));
+}
+
+/** The weekly research scout: new repositories and papers, listed for you, never added by itself. */
+async function runScout(ledger: Ledger): Promise<void> {
+  const token = process.env.GITHUB_TOKEN;
+  const { leads, errors } = await scout(ledger, token ? { token } : {});
+  for (const e of errors) console.error(`  scout: ${e}`);
+  for (const l of leads) console.log(`  ${l.source}: ${l.title} (${l.note}) ${l.url}`);
+  console.log(`Scout: ${leads.length} new leads.`);
+  const desk = buttonDesk(ledger);
+  if (desk) await desk.bot.send(desk.chatId, scoutText(leads));
+}
+
+/** The paper engine, on Alpaca minute bars when the free data keys are set, else on daily bars. */
+function paperAdapter(config: DeskConfig): PaperAdapter {
+  const keys = alpacaKeys();
+  return PaperAdapter.fromConfig(config, keys ? alpacaMinutes(keys) : null);
 }
 
 /** The bot and your chat, or null when phone alerts aren't set up. */
@@ -326,7 +471,8 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
   }
   if (sub === "check") {
     const lines = await handleUpdates(desk);
-    for (const line of lines) console.log(line);
+    // Actions logs are public: there, say how many and nothing about what.
+    if (!process.env.GITHUB_ACTIONS) for (const line of lines) console.log(line);
     console.log(lines.length ? `Handled ${lines.length} taps and replies.` : "No taps waiting.");
     return 0;
   }
@@ -350,7 +496,7 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
 async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
   const result = await review(ledger, config, tauric);
   for (const e of result.skipped) console.error(`  data: ${e}`);
-  const execution = await settleTickets(ledger, PaperAdapter.fromConfig(config), tauric);
+  const execution = await settleTickets(ledger, paperAdapter(config), tauric);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
   if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
   printSettled(execution);
@@ -444,7 +590,17 @@ function yourTap(ledger: Ledger, proposalId: string): string {
   return tap.note ? `passed: ${tap.note}` : "passed";
 }
 
-function status(ledger: Ledger, config: DeskConfig): void {
+/** The benchmark's daily bars for the money gate, or null when they can't be fetched. */
+async function spyBars(config: DeskConfig): Promise<Bar[] | null> {
+  try {
+    return await tauric.dailyBars(config.regime?.symbol ?? "SPY");
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error;
+    return null;
+  }
+}
+
+function status(ledger: Ledger, config: DeskConfig, spy: Bar[] | null): void {
   const st = deskState(ledger, config, "");
   const stop = deskStop(st, config);
   const r = config.risk;
@@ -458,7 +614,7 @@ function status(ledger: Ledger, config: DeskConfig): void {
       `${r.maxAlertsPerDay} alerts a day, ${r.drawdownHaltPct}% drawdown halt`,
   );
   console.log(stop ? `Desk is WATCH-ONLY: ${stop}` : "Desk is live (paper alerts only).");
-  console.log(gateLine(gateScore(ledger.tickets(), config)));
+  console.log(gateLine(gateScore(ledger.tickets(), config, spy)));
 }
 
 const RESULT_WORDS: Record<TicketResult["status"], string> = {
@@ -481,13 +637,17 @@ function printSettled(execution: SettleResult): void {
 }
 
 function gateLine(g: GateScore): string {
-  const head = `Money gate: ${g.trades} of ${g.needed} filled paper trades, average ${fmtR(g.avgR)}, P&L ${fmtMoney(g.pnl)}, drawdown ${g.maxDrawdownPct}%`;
+  const vs =
+    g.returnPct === null
+      ? ""
+      : `, return ${g.returnPct}% vs SPY ${g.spyReturnPct === null ? "unknown" : `${g.spyReturnPct}%`}`;
+  const head = `Money gate: ${g.trades} of ${g.needed} filled paper trades, average ${fmtR(g.avgR)}, P&L ${fmtMoney(g.pnl)}, drawdown ${g.maxDrawdownPct}%${vs}`;
   return g.passed
     ? `${head}. PASSED: ready to talk about small real money, placed by hand.`
     : `${head}. Still needs: ${g.missing.join("; ")}.`;
 }
 
-function listTickets(ledger: Ledger, config: DeskConfig): void {
+function listTickets(ledger: Ledger, config: DeskConfig, spy: Bar[] | null): void {
   const rows = ledger.tickets();
   if (rows.length === 0) console.log("No paper tickets yet. Each alert files one.");
   else
@@ -526,9 +686,41 @@ function listTickets(ledger: Ledger, config: DeskConfig): void {
       ]),
       2,
     );
-  console.log(`\n${gateLine(gateScore(rows, config))}`);
+  console.log(`\n${gateLine(gateScore(rows, config, spy))}`);
   console.log(
-    "Tickets are paper only: the paper engine fills them at the open against real prices. No broker gets them.",
+    "Tickets are paper only: the paper engine fills them against real prices. No broker gets them.",
+  );
+  printMyFills(ledger, rows);
+}
+
+/** Your own fills beside the paper engine's, per share. Here only: never on the public dashboard. */
+function printMyFills(ledger: Ledger, rows: readonly TicketRow[]): void {
+  const fills = ledger.myFills();
+  if (fills.length === 0) return;
+  const byAlert = new Map(rows.map((r) => [r.ticket.alertId, r]));
+  const px = (x: number | null | undefined) => (x == null ? "-" : x.toFixed(2));
+  console.log("\nYour own fills (private), against the paper engine's:");
+  table(
+    ["Symbol", "Side", "Paper in", "You in", "Paper out", "You out", "You vs paper, a share"],
+    fills.map((f) => {
+      const row = byAlert.get(f.alertId);
+      const dir = row?.ticket.side === "short" ? -1 : 1;
+      const paper = row?.result;
+      const diff =
+        paper?.fill != null && paper.exit != null && f.exit !== null
+          ? dir * (f.exit - f.entry) - dir * (paper.exit - paper.fill)
+          : null;
+      return [
+        row?.ticket.symbol ?? f.alertId,
+        row?.ticket.side ?? "-",
+        px(paper?.fill),
+        px(f.entry),
+        px(paper?.exit),
+        px(f.exit),
+        diff === null ? "-" : `${diff >= 0 ? "+" : "-"}$${Math.abs(diff).toFixed(2)}`,
+      ];
+    }),
+    2,
   );
 }
 

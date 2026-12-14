@@ -1,0 +1,115 @@
+import type { Outcome, OutcomeStatus } from "../core/types.ts";
+import type { Costs, GradePlan } from "./grade.ts";
+
+/** One minute of trading. `t` is the minute's start, as an ISO instant. */
+export interface MinuteBar {
+  t: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+/**
+ * Grades a day trade minute by minute, from the opening bell to the out-by time: the order things
+ * happened in is known, so the stop-first guess the daily grader has to make shrinks to one minute.
+ * Within a minute that reached both the stop and a target it still assumes the stop came first.
+ * Same entry rule, slippage and half-and-half exits as engine/grade.ts.
+ */
+export function gradeMinutes(
+  proposalId: string,
+  plan: GradePlan,
+  minutes: readonly MinuteBar[],
+  outBy: Date,
+  costs: Costs,
+): Outcome | null {
+  const day = minutes.filter((m) => new Date(m.t).getTime() < outBy.getTime());
+  const first = day[0];
+  if (!first) return null;
+  const tradeDate = first.t.slice(0, 10);
+  const dir = plan.side === "long" ? 1 : -1;
+  const anchored = plan.anchor === "open";
+  const shift = anchored ? first.open - plan.entryLow : 0;
+  const stop = plan.stop + shift;
+  const target1 = plan.target1 + shift;
+  const target2 = plan.target2 + shift;
+  const near = anchored ? first.open : plan.side === "long" ? plan.entryLow : plan.entryHigh;
+  const far = anchored ? first.open : plan.side === "long" ? plan.entryHigh : plan.entryLow;
+  const risk = Math.abs(far - stop);
+  const none = (status: OutcomeStatus): Outcome => ({
+    proposalId,
+    order: "worst",
+    tradeDate,
+    status,
+    fill: null,
+    exit: null,
+    r: 0,
+    pnl: 0,
+  });
+  const past = (price: number, level: number) => dir * (price - level);
+  const reached = (m: MinuteBar, level: number) => (plan.side === "long" ? m.high >= level : m.low <= level);
+  const against = (m: MinuteBar, level: number) => (plan.side === "long" ? m.low <= level : m.high >= level);
+  // A target is a resting limit order: touching it is not enough, price has to trade through it.
+  const through = (m: MinuteBar, level: number) => (plan.side === "long" ? m.high > level : m.low < level);
+
+  if (risk <= 0) return none("no_fill");
+  if (past(first.open, far) > 0) return none("expired");
+
+  const slip = costs.slippageBps / 10_000;
+  let fill: number | null = null;
+  let firstExit: number | null = null; // the first half
+  let restExit: number | null = null; // the rest
+  let status: OutcomeStatus = "close";
+  for (let i = 0; i < day.length; i++) {
+    const m = day[i] as MinuteBar;
+    if (fill === null) {
+      if (i === 0 && (anchored || past(m.open, near) > 0)) fill = m.open * (1 + dir * slip);
+      else if (reached(m, near)) fill = near * (1 + dir * slip);
+      else continue;
+    }
+    if (against(m, stop)) {
+      // A stop is a trigger, not a price: a minute that opens past it fills at that open.
+      const trigger = dir * (m.open - stop) < 0 ? m.open : stop;
+      const out = trigger * (1 - dir * slip);
+      if (firstExit === null) {
+        firstExit = out;
+        status = "stop";
+      }
+      restExit = out;
+      break;
+    }
+    if (firstExit === null && through(m, target1)) {
+      firstExit = target1;
+      status = "target1";
+    }
+    if (firstExit !== null && through(m, target2)) {
+      restExit = target2;
+      status = "target2";
+      break;
+    }
+  }
+  if (fill === null) return none("no_fill");
+  const last = day[day.length - 1] as MinuteBar;
+  const closeOut = last.close * (1 - dir * slip);
+  const a = firstExit ?? closeOut;
+  const b = restExit ?? closeOut;
+  const exit = (a + b) / 2;
+  const half = Math.floor(plan.shares / 2);
+  const pnl =
+    half * (dir * (a - fill)) +
+    (plan.shares - half) * (dir * (b - fill)) -
+    2 * costs.commissionPerShare * plan.shares;
+  const perShare = dir * (exit - fill) - 2 * costs.commissionPerShare;
+  return {
+    proposalId,
+    order: "worst",
+    tradeDate,
+    status,
+    fill: round4(fill),
+    exit: round4(exit),
+    r: Math.round((perShare / risk) * 1000) / 1000,
+    pnl: Math.round(pnl * 100) / 100,
+  };
+}
+
+const round4 = (x: number) => Math.round(x * 10_000) / 10_000;

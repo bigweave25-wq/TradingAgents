@@ -1,7 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type CaseAgainst, caseAgainst, caseLine, type IvanOptions } from "../agents/ivan.ts";
 import { ricoPropose } from "../agents/rico.ts";
-import { completedBars, dayLabel } from "../core/clock.ts";
+import { holidayName, isTradingDay } from "../core/calendar.ts";
+import { completedBars, dayLabel, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
@@ -9,10 +11,12 @@ import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts";
 import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
+import { type Regime, regimeLine, regimeOn, regimeVeto } from "../risk/regime.ts";
 import { rule } from "../risk/riskDesk.ts";
 import { formatAlert } from "./alert.ts";
 import { recipeRecord } from "./record.ts";
 import { type ReviewResult, review } from "./review.ts";
+import { isBenched, type SelfReviewNote, selfReview } from "./selfReview.ts";
 import { deskState } from "./state.ts";
 
 export interface ScanResult {
@@ -32,6 +36,14 @@ export interface ScanResult {
   dataErrors: string[];
   watchOnly: string | null;
   alertFile: string | null;
+  /** Why no scan ran today: the market is closed (a holiday's name, or "weekend"). */
+  closed: string | null;
+  /** Hank's market mood this run, when it could be checked. */
+  regime: Regime | null;
+  /** Ivan's case against each alert, in the same order as `alerts` (null where he didn't run). */
+  cases: (CaseAgainst | null)[];
+  /** What the self-review changed or flagged this run (benched, reinstated, drifting, promotion). */
+  selfReview: SelfReviewNote[];
 }
 
 /**
@@ -47,6 +59,8 @@ export async function morningScan(opts: {
   now?: Date;
   /** Where tickets go. Paper only; defaults to the paper adapter. */
   adapter?: ExecutionAdapter;
+  /** Ivan's API key (or a stand-in for tests). Without one, alerts go out without the case against. */
+  ai?: Pick<IvanOptions, "apiKey" | "create">;
 }): Promise<ScanResult> {
   const { ledger, config, recipes } = opts;
   const now = opts.now ?? new Date();
@@ -55,8 +69,30 @@ export async function morningScan(opts: {
   const reviewed = await review(ledger, config, provider, now);
   const execution = await settleTickets(ledger, adapter, provider, now);
 
-  const bars = new Map<string, Bar[]>();
   const dataErrors = [...new Set([...reviewed.skipped, ...execution.skipped])];
+  const today = newYorkNow(now).date;
+  if (!isTradingDay(today)) {
+    // Grading and the paper engine still run; no plans are made for a day the market is shut.
+    return {
+      review: reviewed,
+      execution,
+      session: null,
+      alerts: [],
+      tickets: [],
+      vetoed: [],
+      shadow: 0,
+      repeats: 0,
+      dataErrors,
+      watchOnly: null,
+      alertFile: null,
+      closed: holidayName(today) ?? "weekend",
+      regime: null,
+      cases: [],
+      selfReview: [],
+    };
+  }
+
+  const bars = new Map<string, Bar[]>();
   for (const symbol of config.watchlist) {
     try {
       bars.set(symbol, completedBars(await provider.dailyBars(symbol), now));
@@ -91,8 +127,26 @@ export async function morningScan(opts: {
     dataErrors,
     watchOnly: null,
     alertFile: null,
+    closed: null,
+    regime: null,
+    cases: [],
+    selfReview: [],
   };
   if (!session) return result;
+  result.selfReview = selfReview(ledger, recipes);
+
+  if (config.regime) {
+    const { symbol, days } = config.regime;
+    try {
+      const spy = bars.get(symbol) ?? completedBars(await provider.dailyBars(symbol), now);
+      result.regime = regimeOn(symbol, spy, days, session);
+      if (!result.regime) dataErrors.push(`${symbol}: under ${days} days of prices, market mood not checked`);
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      dataErrors.push(`${symbol}: ${error.message}; market mood not checked`);
+    }
+  }
+  const regime = result.regime;
 
   const runId = ledger.startRun("scan", `session after ${session}`);
   const state = deskState(ledger, config, session, now);
@@ -111,31 +165,44 @@ export async function morningScan(opts: {
     const ruling = rule(proposal, state, config);
     result.watchOnly ??= ruling.watchOnly;
 
-    if (idea.recipeStatus !== "champion") {
+    const benched = idea.recipeStatus === "champion" && isBenched(ledger, idea.recipeId);
+    if (idea.recipeStatus !== "champion" || benched) {
       ledger.addProposal(proposal, ruling.shares, "shadow");
       ledger.addVerdict({
         proposalId: proposal.id,
         by: "desk",
         kind: "comment",
-        reason: "challenger idea: graded in shadow, never alerted",
+        reason: benched
+          ? "champion benched by the self-review: graded in shadow, never alerted"
+          : "challenger idea: graded in shadow, never alerted",
       });
       result.shadow++;
       continue;
     }
-    if (!ruling.approved) {
+    const mood = regime ? regimeVeto(proposal.side, regime) : null;
+    if (!ruling.approved || mood) {
       ledger.addProposal(proposal, ruling.shares, "vetoed");
-      ledger.addVerdict({
-        proposalId: proposal.id,
-        by: "risk-desk",
-        kind: "veto",
-        reason: ruling.vetoes.join("; "),
-      });
-      result.vetoed.push({ proposal, reasons: ruling.vetoes });
+      if (ruling.vetoes.length)
+        ledger.addVerdict({
+          proposalId: proposal.id,
+          by: "risk-desk",
+          kind: "veto",
+          reason: ruling.vetoes.join("; "),
+        });
+      if (mood) ledger.addVerdict({ proposalId: proposal.id, by: "hank", kind: "veto", reason: mood });
+      result.vetoed.push({ proposal, reasons: [...ruling.vetoes, ...(mood ? [mood] : [])] });
       continue;
     }
 
     const recipe = byId.get(proposal.recipeId);
     const ticket = buildTicket(proposal, ruling.shares, config, now.toISOString());
+    const against =
+      config.caseAgainst && opts.ai
+        ? await caseAgainst(proposal, bars.get(proposal.symbol) ?? [], regime ? regimeLine(regime) : null, {
+            ...opts.ai,
+            model: config.caseAgainst.model,
+          })
+        : null;
     const text = formatAlert(
       proposal,
       ruling,
@@ -144,6 +211,10 @@ export async function morningScan(opts: {
       recipeRecord(ledger, proposal.recipeId),
       "Rico",
       ticket,
+      {
+        ...(regime ? { market: regimeLine(regime) } : {}),
+        ...(against ? { caseAgainst: caseLine(against) } : {}),
+      },
     );
     const alert: Alert = {
       id: `alert:${proposal.id}`,
@@ -161,10 +232,18 @@ export async function morningScan(opts: {
       kind: "approve",
       reason: `${ruling.shares} shares, $${ruling.riskDollars.toFixed(2)} at risk (${recipe?.name ?? proposal.recipeId})`,
     });
+    if (against)
+      ledger.addVerdict({
+        proposalId: proposal.id,
+        by: "ivan",
+        kind: "comment",
+        reason: `${against.verdict}: ${against.case}`,
+      });
     ledger.addAlert(alert);
     await fileTicket(ledger, adapter, ticket);
     result.alerts.push(alert);
     result.tickets.push(ticket);
+    result.cases.push(against);
     state.alertsToday++;
     (state.symbolsToday as Set<string>).add(proposal.symbol);
   }

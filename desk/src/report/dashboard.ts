@@ -127,8 +127,8 @@ const RESULT_LABEL: Record<OutcomeStatus, string> = {
 };
 
 /** The money gate's progress and every paper ticket. */
-function ticketsSection(tickets: TicketRow[], config: DeskConfig): string {
-  const g = gateScore(tickets, config);
+function ticketsSection(tickets: TicketRow[], config: DeskConfig, spy: Bar[] | null): string {
+  const g = gateScore(tickets, config, spy);
   const share = Math.min(1, g.trades / g.needed);
   const toneOf = (v: number | null) => (v === null ? "" : v >= 0 ? "pos" : "neg");
   const rows = [...tickets]
@@ -194,6 +194,16 @@ export function dashboardHtml({
   const tone = (v: number | null | undefined) =>
     v === null || v === undefined ? "" : v >= 0 ? "pos" : "neg";
 
+  // An open-anchored plan's levels move with the open, so show them as distances from it.
+  const levelCells = (p: ProposalRow) => {
+    if (p.anchor !== "open")
+      return `<td class="num">${px(p.entryLow)}–${px(p.entryHigh)}</td><td class="num">${px(p.stop)}</td>
+<td class="num">${px(p.target1)} / ${px(p.target2)}</td>`;
+    const off = (x: number) => Math.abs(x - p.entryLow).toFixed(2);
+    const [down, up] = p.side === "long" ? ["−", "+"] : ["+", "−"];
+    return `<td class="num">At the open</td><td class="num">open ${down} $${off(p.stop)}</td>
+<td class="num">open ${up} $${off(p.target1)}</td>`;
+  };
   const kind = { alerted: "Alert", vetoed: "Turned down", shadow: "Shadow" } as const;
   const rows = [...ideas]
     .sort((a, b) =>
@@ -209,8 +219,7 @@ export function dashboardHtml({
 <td><span class="status ${cls}">${status}</span></td>
 <td class="num ${rCell ? tone(g?.worst.r) : ""}">${rCell}</td>
 <td>${p.side === "long" ? "Long" : "Short"}</td>
-<td class="num">${px(p.entryLow)}–${px(p.entryHigh)}</td><td class="num">${px(p.stop)}</td>
-<td class="num">${px(p.target1)} / ${px(p.target2)}</td>
+${levelCells(p)}
 <td>${kind[p.status]}</td><td>${esc(p.agent.charAt(0).toUpperCase() + p.agent.slice(1))}</td>
 </tr>`;
     });
@@ -269,6 +278,7 @@ footer { color:var(--muted); font-size:13px; margin-top:28px; }
 <main>
 <h1>Desk paper journal</h1>
 <p class="sub">Every idea the desk has logged. Paper only: no orders are placed. Updated ${esc(generatedAt.toISOString().slice(0, 16).replace("T", " "))} UTC.</p>
+<p class="sub"><a href="league.html" style="color:var(--entry)">Strategy league, research scout and changelog →</a> · <a href="lessons.html" style="color:var(--entry)">Lessons learned →</a></p>
 
 <div class="tiles">
 ${tile("Paper account", last ? pct(last.desk) : "–", tone(last?.desk))}
@@ -284,7 +294,7 @@ ${chartSvg(points)}
 <div class="legend"><span><i style="background:var(--pos)"></i>Paper account</span><span><i style="background:var(--spy)"></i>SPY</span></div>
 </div>
 
-${ticketsSection(tickets, config)}
+${ticketsSection(tickets, config, spy)}
 
 <h2>Every logged idea</h2>
 ${
