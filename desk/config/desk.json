@@ -18,6 +18,8 @@
     "maxLossesPerDay": 2
   },
   "execution": { "sizing": "risk", "gateTrades": 50 },
+  "regime": { "symbol": "SPY", "days": 200 },
+  "caseAgainst": { "model": "claude-opus-5-5" },
   "costs": { "slippageBps": 5, "commissionPerShare": 0 },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"]
 }

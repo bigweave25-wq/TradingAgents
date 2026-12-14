@@ -159,6 +159,10 @@ export interface DeskConfig {
   watchlist: string[];
   /** How paper tickets are sized and how many settled trades the money gate needs. Optional. */
   execution?: ExecutionSettings;
+  /** Hank's market-mood rule: no new champion longs while this symbol closes below its average. */
+  regime?: { symbol: string; days: number };
+  /** Ivan's case against, an AI second opinion on each alert. Runs only when ANTHROPIC_API_KEY is set. */
+  caseAgainst?: { model: string };
 }
 
 /**

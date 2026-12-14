@@ -127,7 +127,7 @@ votes.
 | `rico-breakout-long`       | champion                  | −0.07R a trade over 638 trades (best case −0.04R) |
 | `rico-breakdown-short`     | champion                  | −0.07R over 177 trades (best case −0.02R)         |
 | `rico-breakout-long-tight` | challenger (stop 0.5 ATR) | −0.29R over 638 trades (best case −0.03R)         |
-| `rico-open-atr-long`       | challenger (at the open)  | not yet run: run `npm run desk -- backtest`        |
+| `rico-open-atr-long`       | challenger (at the open)  | not yet run: run `npm run desk -- backtest`       |
 | `rico-open-atr-short`      | challenger (at the open)  | not yet run                                       |
 
 **None of these has an edge.** They are placeholders that let the plumbing run while the lab looks for

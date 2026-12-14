@@ -63,3 +63,30 @@ export function alertFetch(url: string, init: { method?: string; body?: FormData
   checkAlertRequest(url, method);
   return fetch(url, init.body ? { method, body: init.body } : { method });
 }
+
+/**
+ * The one AI call the desk makes: a second opinion ("the case against") before an alert goes out.
+ * POST to the Messages endpoint only. It can read text and write text; it cannot reach a broker.
+ */
+export const AI_HOST = "api.anthropic.com";
+export const AI_PATH = "/v1/messages";
+
+/** Throws unless the request is a POST to the Messages endpoint. */
+export function checkAiRequest(url: string, method = "GET"): URL {
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:" || parsed.host !== AI_HOST || parsed.pathname !== AI_PATH) {
+    throw new GuardError(
+      `paper-only guard: ${parsed.host}${parsed.pathname} is not the AI call the desk may make`,
+    );
+  }
+  if (method.toUpperCase() !== "POST") throw new GuardError(`paper-only guard: ${method} ${AI_PATH} refused`);
+  return parsed;
+}
+
+/** `fetch` for the AI client: the Messages endpoint only. Passed to the SDK so every call is checked. */
+export const aiFetch: typeof fetch = (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+  checkAiRequest(url, method);
+  return fetch(input, init);
+};

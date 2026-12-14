@@ -180,6 +180,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     recipes,
     provider: tauric,
     alertsDir: join(DESK_ROOT, "data", "alerts"),
+    ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined },
   });
   printGraded(
     result.review.graded.map((g) => ({
@@ -204,12 +205,14 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     return;
   }
   console.log(`\nSession after ${dayLabel(result.session)}:`);
+  if (config.caseAgainst && !process.env.ANTHROPIC_API_KEY)
+    console.log("Ivan (case against) is off: set ANTHROPIC_API_KEY to turn him on.");
   if (result.watchOnly)
     console.log(`WATCH-ONLY: ${result.watchOnly}. Ideas are logged and graded, but none is sent.`);
   for (const alert of result.alerts) console.log(`\n${alert.text}`);
   if (result.alerts.length === 0 && !result.watchOnly) console.log("No alerts this morning.");
   if (result.vetoed.length) {
-    console.log("\nTurned down by the Risk Desk:");
+    console.log("\nTurned down by the Risk Desk or the market-mood check:");
     for (const v of result.vetoed)
       console.log(`  ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
   }

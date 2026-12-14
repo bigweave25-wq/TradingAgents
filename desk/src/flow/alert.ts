@@ -17,6 +17,14 @@ export const NOT_YET_CHECKED = [
   "Dex (in play)",
 ];
 
+/** Checks that ran on this alert: each one drops off the not-yet-checked list. */
+export interface AlertChecks {
+  /** Hank's market-mood line. */
+  market?: string;
+  /** Ivan's case-against line. */
+  caseAgainst?: string;
+}
+
 /** The alert in the blueprint's phone format: what to do, in plain words. */
 export function formatAlert(
   p: Proposal,
@@ -26,7 +34,11 @@ export function formatAlert(
   record: SetupRecord,
   agents: string,
   ticket?: OrderTicket,
+  checks: AlertChecks = {},
 ): string {
+  const notChecked = NOT_YET_CHECKED.filter(
+    (name) => !(name.startsWith("Hank") && checks.market) && !(name.startsWith("Ivan") && checks.caseAgainst),
+  );
   const long = p.side === "long";
   const tz = config.timezoneLabel;
   const session = nextTradingDay(p.basedOn);
@@ -51,7 +63,9 @@ export function formatAlert(
       : `SIZE: ${ruling.shares} shares = ${usd(ruling.riskDollars)} at risk (${config.risk.riskPerTradePct}% of ${whole(equity)})`,
     `CONFIDENCE: ${confidence}${backtest}`,
     `WHY: ${p.why}`,
-    `NOT YET CHECKED: ${NOT_YET_CHECKED.join(", ")}`,
+    ...(checks.market ? [`MARKET (Hank): ${checks.market}`] : []),
+    ...(checks.caseAgainst ? [checks.caseAgainst] : []),
+    `NOT YET CHECKED: ${notChecked.join(", ")}`,
     ...(ticket ? [ticketLine(ticket)] : []),
     `For ${dayLabel(session)} only (planned from ${dayLabel(p.basedOn)}'s close). If it opens past ${usd(long ? p.entryHigh : p.entryLow)}, this alert has expired. Paper only: nothing is ordered.`,
   ].join("\n");

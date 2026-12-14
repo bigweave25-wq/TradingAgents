@@ -61,6 +61,13 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (!(Number.isInteger(ex.gateTrades) && ex.gateTrades > 0))
       fail('"execution.gateTrades" must be a whole number above 0');
   }
+  if (config.regime !== undefined) {
+    if (!/^[A-Za-z.]+$/.test(config.regime.symbol ?? "")) fail('"regime.symbol" must be a ticker');
+    if (!(Number.isInteger(config.regime.days) && config.regime.days >= 20))
+      fail('"regime.days" must be a whole number of at least 20');
+  }
+  if (config.caseAgainst !== undefined && !/^claude-[a-z0-9-]+$/.test(config.caseAgainst.model ?? ""))
+    fail('"caseAgainst.model" must be a Claude model id');
   config.watchlist = config.watchlist.map((s) => s.toUpperCase());
   return config;
 }
