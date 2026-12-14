@@ -22,6 +22,10 @@ on:
     - cron: "8 13 * * 1-5"
     # Taps and pass notes, hourly through the session.
     - cron: "17 14-22 * * 1-5"
+    # And overnight and at weekends: Telegram keeps a tap only 24 hours, so a kill switch tapped on a
+    # Friday evening would otherwise be gone before Monday's scan.
+    - cron: "47 2 * * *"
+    - cron: "47 14 * * 0,6"
   workflow_dispatch:
     inputs:
       command:
