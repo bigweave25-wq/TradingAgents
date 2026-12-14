@@ -84,6 +84,68 @@ export interface LiveQuote {
  * Today's bars so far for many symbols in one call (Alpaca's snapshots). The free plan's live data is
  * the IEX feed: one exchange's trades, so the day's high and low can sit inside the whole market's.
  */
+/**
+ * Today's pre-market bar so far, for many symbols at once: Alpaca's 5-minute bars (IEX feed) from
+ * 4:00 AM New York time, rolled into one bar. Pre-market trading is thin, so this is a rough picture.
+ */
+export async function alpacaPreMarket(
+  keys: AlpacaKeys,
+  symbols: readonly string[],
+  date: string,
+  get: typeof dataFetch = dataFetch,
+): Promise<Map<string, LiveQuote>> {
+  const out = new Map<string, LiveQuote>();
+  if (symbols.length === 0) return out;
+  const headers = { "APCA-API-KEY-ID": keys.keyId, "APCA-API-SECRET-KEY": keys.secret };
+  const start = zonedInstant(date, "04:00", "America/New_York").toISOString();
+  type Raw = { t: string; o: number; h: number; l: number; c: number; v: number };
+  const bars = new Map<string, Raw[]>();
+  for (let i = 0; i < symbols.length; i += 100) {
+    const chunk = symbols.slice(i, i + 100);
+    let token: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const q = new URLSearchParams({
+        symbols: chunk.join(","),
+        timeframe: "5Min",
+        start,
+        feed: "iex",
+        limit: "10000",
+        sort: "asc",
+      });
+      if (token) q.set("page_token", token);
+      const res = await get(`${BASE}/bars?${q}`, headers);
+      if (!res.ok) throw new DataError(`Alpaca answered ${res.status} for pre-market bars`);
+      const body = (await res.json()) as {
+        bars?: Record<string, Raw[] | null> | null;
+        next_page_token?: string | null;
+      };
+      for (const [symbol, list] of Object.entries(body.bars ?? {}))
+        bars.set(symbol, [...(bars.get(symbol) ?? []), ...(list ?? [])]);
+      token = body.next_page_token ?? undefined;
+      if (!token) break;
+    }
+  }
+  for (const [symbol, list] of bars) {
+    const first = list[0];
+    const last = list.at(-1);
+    if (!first || !last) continue;
+    out.set(symbol, {
+      symbol,
+      today: {
+        date,
+        open: first.o,
+        high: Math.max(...list.map((b) => b.h)),
+        low: Math.min(...list.map((b) => b.l)),
+        close: last.c,
+        volume: list.reduce((sum, b) => sum + b.v, 0),
+      },
+      last: last.c,
+      at: last.t,
+    });
+  }
+  return out;
+}
+
 export async function alpacaSnapshots(
   keys: AlpacaKeys,
   symbols: readonly string[],

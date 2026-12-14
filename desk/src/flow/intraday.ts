@@ -19,6 +19,11 @@ import { deskState } from "./state.ts";
 
 /** A quote older than this is not used: the free feed can go quiet on a thin name. */
 const STALE_MINUTES = 30;
+/** Before the open, trades are sparse, so a quote may be older. */
+const STALE_PRE_MARKET_MINUTES = 60;
+
+/** Before the open (thin prices, a plan for the regular session) or during the session. */
+export type IntradayPhase = "pre-market" | "session";
 
 export interface IntradayResult {
   /** Why nothing was scanned (closed, outside the window, switched off), or null when it ran. */
@@ -48,8 +53,8 @@ export async function intradayScan(opts: {
   config: DeskConfig;
   recipes: readonly Recipe[];
   provider: DailyBarsProvider;
-  /** Today's bars so far, for many symbols at once (Alpaca's snapshots). */
-  live: (symbols: readonly string[]) => Promise<Map<string, LiveQuote>>;
+  /** Today's bars so far, for many symbols at once (Alpaca's snapshots, or pre-market bars before the open). */
+  live: (symbols: readonly string[], phase: IntradayPhase) => Promise<Map<string, LiveQuote>>;
   now?: Date;
   adapter?: ExecutionAdapter;
   ai?: Pick<IvanOptions, "apiKey" | "create">;
@@ -74,17 +79,22 @@ export async function intradayScan(opts: {
   if (!settings) return { ...result, skipped: "the intraday scan is off (no intraday settings)" };
   const today = newYorkNow(now).date;
   if (!isTradingDay(today)) return { ...result, skipped: "the market is closed today" };
-  const start = new Date(
-    zonedInstant(today, "09:30", "America/New_York").getTime() + settings.startAfterOpenMinutes * 60_000,
-  );
-  const outBy = zonedInstant(today, outByFor(today, config.outBy, config.timezone), config.timezone);
-  const end = new Date(outBy.getTime() - settings.stopBeforeOutByMinutes * 60_000);
   const tz = config.timezone;
-  if (now < start || now > end)
+  const open = zonedInstant(today, "09:30", "America/New_York");
+  const start = new Date(open.getTime() + settings.startAfterOpenMinutes * 60_000);
+  const outBy = zonedInstant(today, outByFor(today, config.outBy, tz), tz);
+  const end = new Date(outBy.getTime() - settings.stopBeforeOutByMinutes * 60_000);
+  const preStart = settings.preMarketStart ? zonedInstant(today, settings.preMarketStart, tz) : null;
+  let phase: IntradayPhase;
+  if (preStart && now >= preStart && now < open) phase = "pre-market";
+  else if (now >= start && now <= end) phase = "session";
+  else
     return {
       ...result,
-      skipped: `outside the intraday window (${wallClock(start, tz)} to ${wallClock(end, tz)} ${config.timezoneLabel})`,
+      skipped: `outside the intraday window (${preStart ? `pre-market from ${wallClock(preStart, tz)}, then ` : ""}${wallClock(start, tz)} to ${wallClock(end, tz)} ${config.timezoneLabel})`,
     };
+  const preMarket = phase === "pre-market";
+  const staleMinutes = preMarket ? STALE_PRE_MARKET_MINUTES : STALE_MINUTES;
 
   const adapter = opts.adapter ?? PaperAdapter.fromConfig(config);
   const provider = memoProvider(opts.provider);
@@ -116,7 +126,7 @@ export async function intradayScan(opts: {
 
   let quotes: Map<string, LiveQuote>;
   try {
-    quotes = await opts.live(symbols);
+    quotes = await opts.live(symbols, phase);
   } catch (error) {
     if (!(error instanceof DataError)) throw error;
     return { ...result, skipped: `no live prices: ${error.message}` };
@@ -127,7 +137,7 @@ export async function intradayScan(opts: {
     result.regime = spy ? regimeOn(config.regime.symbol, spy, config.regime.days, session) : null;
   }
   const state = deskState(ledger, config, session, now);
-  const runId = ledger.startRun("intraday", `session after ${session}`);
+  const runId = ledger.startRun("intraday", `${phase} after ${session}`);
   const spottedAt = wallClock(now, tz);
 
   const plans: { recipe: Recipe; symbols: readonly string[]; moonshot: boolean }[] = [
@@ -143,7 +153,7 @@ export async function intradayScan(opts: {
       const quote = quotes.get(symbol);
       if (!series || series.at(-1)?.date !== session || !quote) continue;
       if (quote.today.date !== today) continue;
-      if (now.getTime() - new Date(quote.at).getTime() > STALE_MINUTES * 60_000) {
+      if (now.getTime() - new Date(quote.at).getTime() > staleMinutes * 60_000) {
         result.dataErrors.push(
           `${symbol}: last trade at ${wallClock(new Date(quote.at), tz)}, too old to use`,
         );
@@ -168,7 +178,9 @@ export async function intradayScan(opts: {
           recipeId: id,
           basedOn: session,
           lastClose: quote.last,
-          why: `spotted during the session on today's bar so far: ${idea.why}`,
+          why: preMarket
+            ? `spotted before the open on thin pre-market prices: ${idea.why}`
+            : `spotted during the session on today's bar so far: ${idea.why}`,
           id: `${session}:${symbol}:${id}`,
           runId,
         },
@@ -216,10 +228,11 @@ export async function intradayScan(opts: {
       ruling,
       c.bars,
       {
-        recipeName: `${c.recipe.name}, intraday`,
+        recipeName: `${c.recipe.name}, ${preMarket ? "pre-market" : "intraday"}`,
         agents: c.moonshot ? "Mo" : "Rico",
         bucket: c.moonshot ? "moonshot" : "intraday",
         spottedAt,
+        ...(preMarket ? { preMarket: true } : {}),
       },
     );
     if (c.moonshot) state.moonshotsToday = (state.moonshotsToday ?? 0) + 1;

@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { lastMoonshots, moonshotRecipe, scoutMoonshots } from "./agents/moonshot.ts";
 import { lastScout, scout, scoutText } from "./agents/scout.ts";
-import { dayLabel } from "./core/clock.ts";
+import { dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { Ledger, type TicketRow } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
-import { alpacaKeys, alpacaMinutes, alpacaSnapshots } from "./data/alpaca.ts";
+import { alpacaKeys, alpacaMinutes, alpacaPreMarket, alpacaSnapshots } from "./data/alpaca.ts";
 import { DataError } from "./data/provider.ts";
 import { tauric } from "./data/tauric.ts";
 import type { TicketResult } from "./exec/adapter.ts";
@@ -390,7 +390,10 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
     config,
     recipes,
     provider: tauric,
-    live: (symbols) => alpacaSnapshots(keys, symbols),
+    live: (symbols, phase) =>
+      phase === "pre-market"
+        ? alpacaPreMarket(keys, symbols, newYorkNow().date)
+        : alpacaSnapshots(keys, symbols),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined },
     adapter: paperAdapter(config),
     ...(config.moonshot && moonList

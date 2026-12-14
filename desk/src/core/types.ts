@@ -176,6 +176,11 @@ export interface IntradaySettings {
   startAfterOpenMinutes: number;
   /** No new intraday idea this many minutes before the out-by time: too little day left. */
   stopBeforeOutByMinutes: number;
+  /**
+   * When pre-market scans start, "HH:MM" in the desk's time zone. Pre-market ideas are for the regular
+   * session and are labeled as such: pre-market prices are thin. Absent: no pre-market scans.
+   */
+  preMarketStart?: string;
 }
 
 export interface MoonshotSettings {

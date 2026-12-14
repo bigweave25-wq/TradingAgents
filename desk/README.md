@@ -220,9 +220,10 @@ meantime still stops that scan's alerts. Telegram keeps waiting taps for about a
 ### Running it on GitHub Actions
 
 `.github/workflows/desk.yml` runs the desk without a server. Weekdays at 13:08 UTC (6:08 AM MT in
-winter, 7:08 in summer) it runs `scan`. Every 15 minutes from 13:30 to 19:45 UTC it runs `intraday`,
-which logs your taps and, while the market is open, scans again (below); hourly from 20:17 to 22:17
-UTC it runs `telegram check` to log your taps. It also checks taps at 02:47 UTC every night and 14:47 UTC at weekends, so no tap
+winter, 7:08 in summer) it runs `scan`. Every 15 minutes from 12:00 to 20:45 UTC (except 13:00 and
+13:15, around the morning scan) it runs `intraday`, which logs your taps and, before the open and while
+the market is open, scans again (below); hourly at 21:17 and 22:17 UTC it runs `telegram check` to log
+your taps. It also checks taps at 02:47 UTC every night and 14:47 UTC at weekends, so no tap
 waits longer than Telegram's one-day limit. The Actions tab's "Run workflow" button runs `telegram test`, `telegram check`,
 `scan`, `intraday`, `status` or `telegram chat-id --send` by hand; the last has the bot send you your chat ID in
 Telegram, so you can set up from a phone and the ID stays out of the public run log. It needs three repository secrets (Settings > Secrets and variables >
@@ -276,7 +277,7 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 ## The intraday scan and moonshots
 
 - **Intraday** (`npm run desk -- intraday`, every 15 minutes in Actions). From 15 minutes after the open
-  to an hour before the out-by time (7:45 AM to 12:45 PM MT), on trading days only, it adds today's bar
+  to 30 minutes before the out-by time (7:45 AM to 1:15 PM MT), on trading days only, it adds today's bar
   so far (Alpaca's free snapshot, IEX prices) to each stock's daily bars and runs the champion rules
   again. A rule that fires now plans an entry past today's high (or low) so far, for the rest of today.
   Each stock and rule gets one idea a day at most, ideas the morning already made are skipped, and the
@@ -284,6 +285,13 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   ideas. It needs `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`; without them it only logs taps. An
   intraday idea's paper ticket counts only minutes from its alert on. Intraday ideas keep their own
   record, outside the money gate, until they show one: the backtests never tested mid-session entries.
+- **Pre-market** (the same command, from 6:00 AM MT to the open). Before the bell it rolls Alpaca's
+  5-minute pre-market bars (IEX feed) into today's bar so far and runs the same rules. Its alerts say
+  PRE-MARKET IDEA, are for the regular session only, and are skipped if the stock opens past the range.
+  Pre-market prices are thin: few trades, wide spreads, and a gap can fade at the bell. A moonshot needs
+  a volume surge, which pre-market volume rarely shows, so moonshots mostly come after the open. The
+  morning scan skips anything a pre-market run already sent. After 1:15 PM MT the runs only log taps:
+  every trade is out by 1:45, so a new idea that late has no room to work.
 - **Moonshots** (Mo, `src/agents/moonshot.ts`, in each morning scan). Mo reads which stocks Reddit is
   talking about (ApeWisdom's free API: mentions across r/wallstreetbets, r/stocks and others, and how
   fast they are rising) and which are heavily sold short (FINRA's free twice-monthly short-interest
@@ -291,8 +299,9 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   breakout with volume at least 1.5 times its 20-day average. Moonshots are long only, risk 0.25% of the
   account (half a normal alert), have their own budget of 1 alert a day, and never count toward the
   money gate. Their alerts say HIGH RISK at the top. The intraday scan checks Mo's list too.
-- **Settings.** `intraday` and `moonshot` in `config/desk.json`; remove either to switch it off.
-- **Free limits.** About 26 intraday runs a weekday, a minute or two each. Actions minutes are free for
+- **Settings.** `intraday` and `moonshot` in `config/desk.json`; remove either to switch it off, or
+  remove `intraday.preMarketStart` to stop the pre-market scans.
+- **Free limits.** About 34 intraday runs a weekday, a minute or two each. Actions minutes are free for
   a public repository. GitHub can start scheduled runs late, or skip one when it is busy.
 
 ## Tests

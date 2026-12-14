@@ -112,5 +112,11 @@
     "change": "added",
     "what": "Mo, the moonshot scout (Reddit buzz and short interest)",
     "why": "You asked for moonshots. Free sources only (ApeWisdom, FINRA). Small size, long only, one a day, HIGH RISK on every alert, never in the money gate."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Pre-market scans from 6:00 AM MT, and intraday runs through the close",
+    "why": "You asked for pre-market too. Pre-market ideas are labeled as such (thin prices) and are for the regular session only. New session ideas now run to 1:15 PM MT, 30 minutes before the out-by time; later runs only log taps."
   }
 ]

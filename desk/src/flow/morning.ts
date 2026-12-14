@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CaseAgainst, caseAgainst, caseLine, type IvanOptions } from "../agents/ivan.ts";
 import { ricoPropose } from "../agents/rico.ts";
-import type { Bucket } from "../core/buckets.ts";
+import { type Bucket, INTRADAY_SUFFIX } from "../core/buckets.ts";
 import { holidayName, isTradingDay } from "../core/calendar.ts";
 import { completedBars, dayLabel, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
@@ -54,6 +54,17 @@ export interface ScanResult {
  * The morning run: grade what finished, then Rico proposes, the Risk Desk rules, and approved champion
  * ideas become alerts. Every idea is logged, whatever happens to it. Nothing is ever ordered.
  */
+/** Planned already for this session: by an earlier scan, or by a pre-market run of the intraday scan. */
+function alreadyPlanned(
+  ledger: Ledger,
+  idea: { recipeId: string; symbol: string; basedOn: string },
+): boolean {
+  return (
+    ledger.hasProposal(idea.recipeId, idea.symbol, idea.basedOn) ||
+    ledger.hasProposal(`${idea.recipeId}${INTRADAY_SUFFIX}`, idea.symbol, idea.basedOn)
+  );
+}
+
 export async function morningScan(opts: {
   ledger: Ledger;
   config: DeskConfig;
@@ -161,7 +172,7 @@ export async function morningScan(opts: {
   const byId = new Map(recipes.map((r) => [r.id, r]));
 
   for (const idea of ricoPropose(bars, recipes)) {
-    if (ledger.hasProposal(idea.recipeId, idea.symbol, idea.basedOn)) {
+    if (alreadyPlanned(ledger, idea)) {
       result.repeats++;
       continue;
     }
@@ -234,7 +245,7 @@ export async function morningScan(opts: {
     const notes = new Map(opts.moonshot.notes ?? []);
     for (const idea of ideas) {
       result.moonshotIdeas++;
-      if (ledger.hasProposal(idea.recipeId, idea.symbol, idea.basedOn)) {
+      if (alreadyPlanned(ledger, idea)) {
         result.repeats++;
         continue;
       }
@@ -298,7 +309,7 @@ export async function issueAlert(
   proposal: Proposal,
   ruling: RiskRuling,
   bars: readonly Bar[],
-  how: { recipeName: string; agents: string; bucket?: Bucket; spottedAt?: string },
+  how: { recipeName: string; agents: string; bucket?: Bucket; spottedAt?: string; preMarket?: boolean },
 ): Promise<Alert> {
   const { ledger, config, adapter, now, state, regime, result } = ctx;
   const ticket = buildTicket(proposal, ruling.shares, config, now.toISOString());
@@ -322,6 +333,7 @@ export async function issueAlert(
       ...(against ? { caseAgainst: caseLine(against) } : {}),
       ...(how.bucket ? { bucket: how.bucket } : {}),
       ...(how.spottedAt ? { spottedAt: how.spottedAt } : {}),
+      ...(how.preMarket ? { preMarket: true } : {}),
     },
   );
   const alert: Alert = {

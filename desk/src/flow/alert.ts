@@ -27,6 +27,8 @@ export interface AlertChecks {
   /** The idea's bucket, when it isn't a morning plan, and for an intraday idea the time it was spotted. */
   bucket?: Bucket;
   spottedAt?: string;
+  /** Spotted before the open, on thin pre-market prices: the plan is for the regular session. */
+  preMarket?: boolean;
 }
 
 /** The alert in the blueprint's phone format: what to do, in plain words. */
@@ -57,9 +59,13 @@ export function formatAlert(
     ? `; backtest ${t.avgR === null ? "n/a" : signedR(t.avgR)} a trade over ${t.trades} trades, ${t.dateFrom} to ${t.dateTo}`
     : "";
   const far = usd(long ? p.entryHigh : p.entryLow);
-  const spotted = checks.spottedAt
-    ? [`Spotted during the session at ${clockLabel(checks.spottedAt)} ${tz}, on today's prices so far.`]
-    : [];
+  const spotted = !checks.spottedAt
+    ? []
+    : checks.preMarket
+      ? [
+          `Spotted before the open at ${clockLabel(checks.spottedAt)} ${tz}, on thin pre-market prices: few trades, and a pre-market move can fade at the bell.`,
+        ]
+      : [`Spotted during the session at ${clockLabel(checks.spottedAt)} ${tz}, on today's prices so far.`];
   const header =
     checks.bucket === "moonshot"
       ? [
@@ -67,18 +73,22 @@ export function formatAlert(
           "HIGH RISK: small size on purpose. These can run hard or collapse fast.",
           ...spotted,
         ]
-      : checks.spottedAt
-        ? [`INTRADAY IDEA (paper) from ${agents}`, ...spotted]
-        : [`DAY TRADE (paper) from ${agents}`];
+      : checks.preMarket
+        ? [`PRE-MARKET IDEA (paper) from ${agents}`, ...spotted]
+        : checks.spottedAt
+          ? [`INTRADAY IDEA (paper) from ${agents}`, ...spotted]
+          : [`DAY TRADE (paper) from ${agents}`];
   const gateNote =
     checks.bucket === "moonshot"
       ? " Moonshots never count toward the money gate."
       : checks.spottedAt
         ? " Kept apart from the money gate until intraday ideas show a record."
         : "";
-  const footer = checks.spottedAt
-    ? `For today only, until the out-by time. Enter only if it trades ${long ? "up" : "down"} into the range from here; if it is already past ${far}, skip it.${gateNote} Paper only: nothing is ordered.`
-    : `For ${dayLabel(session)} only (planned from ${dayLabel(p.basedOn)}'s close). If it opens past ${far}, this alert has expired.${gateNote} Paper only: nothing is ordered.`;
+  const footer = checks.preMarket
+    ? `For today's regular session only, from the opening bell until the out-by time. Enter only if it trades ${long ? "up" : "down"} into the range after the open; if it opens past ${far}, skip it.${gateNote} Paper only: nothing is ordered.`
+    : checks.spottedAt
+      ? `For today only, until the out-by time. Enter only if it trades ${long ? "up" : "down"} into the range from here; if it is already past ${far}, skip it.${gateNote} Paper only: nothing is ordered.`
+      : `For ${dayLabel(session)} only (planned from ${dayLabel(p.basedOn)}'s close). If it opens past ${far}, this alert has expired.${gateNote} Paper only: nothing is ordered.`;
   return [
     ...header,
     `${long ? "BUY" : "SELL SHORT"} ${p.symbol} between ${usd(p.entryLow)} and ${usd(p.entryHigh)}`,
