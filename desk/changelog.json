@@ -97,8 +97,8 @@
   },
   {
     "date": "2026-12-14",
-    "change": "removed",
-    "what": "desk.json feed for Life City",
-    "why": "On hold at your request; it can come back when you want it."
+    "change": "added",
+    "what": "desk.json feed for Life City (paper results only)",
+    "why": "You asked to keep it in. Paper results only; your real trades are never in it."
   }
 ]

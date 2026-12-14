@@ -27,6 +27,7 @@ import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } 
 import { alertCard, cardPng } from "./notify/card.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
 import { buildDashboard } from "./report/dashboard.ts";
+import { deskFeed } from "./report/feed.ts";
 import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. It never trades: you place every order yourself.
@@ -207,6 +208,11 @@ async function main(): Promise<number> {
             scout: lastScout(ledger),
             changelog: loadChangelog(),
           }),
+        );
+        // Paper results only, for other apps to read. Your own fills are never in it.
+        writeFileSync(
+          join(dir, "desk.json"),
+          `${JSON.stringify(deskFeed(ledger.tickets(), config, spy), null, 2)}\n`,
         );
         console.log(`Dashboard written to ${join(dir, "index.html")}`);
         return 0;

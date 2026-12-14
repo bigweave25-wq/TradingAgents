@@ -195,3 +195,74 @@ test("the lessons page lists every lesson with its sources and links back", asyn
   const ledger = new Ledger(":memory:");
   assert.match(buildDashboard(ledger, CONFIG, null), /href="lessons\.html"/);
 });
+
+test("desk.json uses the feed's field names, paper only, with nothing private", async () => {
+  const { deskFeed } = await import("../src/report/feed.ts");
+  const { buildTicket } = await import("../src/exec/ticket.ts");
+  const ledger = new Ledger(":memory:");
+  const idea = {
+    id: "2024-07-01:ABC:r@x",
+    runId: "r",
+    recipeId: "r@x",
+    agent: "rico",
+    symbol: "ABC",
+    side: "long" as const,
+    basedOn: "2024-07-01",
+    entryLow: 100,
+    entryHigh: 101,
+    stop: 99,
+    target1: 105,
+    target2: 107,
+    atr: 1,
+    lastClose: 100,
+    avgVolume: 1e7,
+    score: 1,
+    why: "w",
+  };
+  const done = buildTicket(idea, 10, CONFIG, "2024-07-01T13:00:00Z");
+  const waiting = buildTicket(
+    { ...idea, id: "2024-07-02:XYZ:r@x", symbol: "XYZ", basedOn: "2024-07-02" },
+    5,
+    CONFIG,
+    "2024-07-02T13:00:00Z",
+  );
+  const rows = [
+    {
+      ticket: done,
+      adapter: "paper",
+      state: "settled" as const,
+      note: null,
+      result: {
+        ticketId: done.id,
+        tradeDate: "2024-07-02",
+        status: "target2" as const,
+        fill: 100.5,
+        exit: 106,
+        r: 2.5,
+        pnl: 55,
+      },
+    },
+    { ticket: waiting, adapter: "paper", state: "working" as const, note: null, result: null },
+  ];
+  ledger.saveMyFill(done.alertId, 100.7, 105);
+  const feed = deskFeed(rows, CONFIG, null, new Date("2024-07-03T00:00:00Z"));
+  assert.deepEqual(feed, {
+    updated_at: "2024-07-03T00:00:00.000Z",
+    paper: {
+      balance: CONFIG.account.size + 55,
+      open_positions: [{ symbol: "XYZ", side: "long", qty: 5, date: "2024-07-03" }],
+      closed_trades: [{ symbol: "ABC", side: "long", qty: 10, price: 100.5, pnl: 55, date: "2024-07-02" }],
+    },
+    gate: { done: 1, target: 50 },
+  });
+  assert.equal("real_trades" in feed, false, "your own fills stay private");
+  const withSpy = deskFeed(
+    rows,
+    CONFIG,
+    series(10, () => 400, "2024-06-25"),
+  );
+  assert.deepEqual(withSpy.vs_spy, {
+    desk_pct: Math.round((55 / CONFIG.account.size) * 10_000) / 100,
+    spy_pct: 0,
+  });
+});
