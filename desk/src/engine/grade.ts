@@ -8,6 +8,8 @@ export interface GradePlan {
   target1: number;
   target2: number;
   shares: number;
+  /** "open": enter at the open; the stop and targets move with it (see Genes.anchor). */
+  anchor?: "open" | undefined;
 }
 
 export interface Costs {
@@ -38,9 +40,13 @@ export function gradeDay(
   order: GradeOrder = "worst",
 ): Outcome {
   const dir = plan.side === "long" ? 1 : -1;
-  const near = plan.side === "long" ? plan.entryLow : plan.entryHigh;
-  const far = plan.side === "long" ? plan.entryHigh : plan.entryLow;
-  const risk = Math.abs(far - plan.stop);
+  const anchored = plan.anchor === "open";
+  // An open-anchored plan was drawn from yesterday's close: every level moves by the gap to the open.
+  const shift = anchored ? bar.open - plan.entryLow : 0;
+  const level = { stop: plan.stop + shift, target1: plan.target1 + shift, target2: plan.target2 + shift };
+  const near = anchored ? bar.open : plan.side === "long" ? plan.entryLow : plan.entryHigh;
+  const far = anchored ? bar.open : plan.side === "long" ? plan.entryHigh : plan.entryLow;
+  const risk = Math.abs(far - level.stop);
   const none = (status: OutcomeStatus): Outcome => ({
     proposalId,
     order,
@@ -61,27 +67,27 @@ export function gradeDay(
   if (past(bar.open, far) > 0) return none("expired");
 
   const slip = costs.slippageBps / 10_000;
-  const gappedIn = past(bar.open, near) > 0;
+  const gappedIn = anchored || past(bar.open, near) > 0;
   const fill = (gappedIn ? bar.open : near) * (1 + dir * slip);
-  const stopExit = plan.stop * (1 - dir * slip);
+  const stopExit = level.stop * (1 - dir * slip);
   const closeExit = bar.close * (1 - dir * slip);
-  const hitStop = reachedAgainst(plan.stop);
-  const hitT1 = reached(plan.target1);
-  const hitT2 = reached(plan.target2);
-  const closedPastStop = past(bar.close, plan.stop) <= 0;
+  const hitStop = reachedAgainst(level.stop);
+  const hitT1 = reached(level.target1);
+  const hitT2 = reached(level.target2);
+  const closedPastStop = past(bar.close, level.stop) <= 0;
 
   let status: OutcomeStatus;
   let first: number; // exit of the first half
   let rest: number; // exit of the second half
   if (order === "worst") {
     if (hitStop) [status, first, rest] = ["stop", stopExit, stopExit];
-    else if (hitT2) [status, first, rest] = ["target2", plan.target1, plan.target2];
-    else if (hitT1) [status, first, rest] = ["target1", plan.target1, closeExit];
+    else if (hitT2) [status, first, rest] = ["target2", level.target1, level.target2];
+    else if (hitT1) [status, first, rest] = ["target1", level.target1, closeExit];
     else [status, first, rest] = ["close", closeExit, closeExit];
   } else if (hitT1) {
     status = hitT2 ? "target2" : "target1";
-    first = plan.target1;
-    rest = hitT2 ? plan.target2 : closedPastStop ? stopExit : closeExit;
+    first = level.target1;
+    rest = hitT2 ? level.target2 : closedPastStop ? stopExit : closeExit;
   } else if (hitStop && (gappedIn || closedPastStop)) {
     [status, first, rest] = ["stop", stopExit, stopExit];
   } else {

@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { OutcomeStatus } from "../src/core/types.ts";
@@ -129,4 +133,49 @@ test("the dashboard lists every idea and keeps taps and pass notes off the publi
 test("the dashboard still renders with no SPY prices and no ideas", () => {
   const html = buildDashboard(new Ledger(":memory:"), CONFIG, null);
   assert.match(html, /No ideas logged yet/);
+});
+
+test("an open-anchored shadow idea shows its levels as distances from the open, and survives the ledger", () => {
+  const ledger = new Ledger(":memory:");
+  const id = `${d(3)}:OPN:open@x`;
+  ledger.addProposal(
+    {
+      id,
+      runId: "r",
+      recipeId: "open@x",
+      agent: "rico",
+      symbol: "OPN",
+      side: "long",
+      basedOn: d(3),
+      entryLow: 50,
+      entryHigh: 50,
+      stop: 48.5,
+      target1: 53,
+      target2: 53,
+      atr: 1.5,
+      lastClose: 50,
+      avgVolume: 1e7,
+      score: 1,
+      why: "w",
+      anchor: "open",
+    },
+    10,
+    "shadow",
+  );
+  assert.equal(ledger.proposals()[0]?.anchor, "open");
+  const html = buildDashboard(ledger, CONFIG, SPY, new Date("2024-07-20T12:00:00Z"));
+  for (const text of ["At the open", "open − $1.50", "open + $3.00"])
+    assert.ok(html.includes(text), `page lacks "${text}"`);
+});
+
+test("a ledger made before the anchor column gains it on open", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "ledger-")), "old.db");
+  const old = new DatabaseSync(path);
+  old.exec("CREATE TABLE proposals (id TEXT PRIMARY KEY, recipe_id TEXT, symbol TEXT, based_on TEXT)");
+  old.close();
+  const ledger = new Ledger(path);
+  ledger.close();
+  const check = new DatabaseSync(path);
+  assert.ok(check.prepare("SELECT 1 FROM pragma_table_info('proposals') WHERE name = 'anchor'").get());
+  check.close();
 });

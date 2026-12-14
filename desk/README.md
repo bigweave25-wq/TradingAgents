@@ -127,6 +127,8 @@ votes.
 | `rico-breakout-long`       | champion                  | −0.07R a trade over 638 trades (best case −0.04R) |
 | `rico-breakdown-short`     | champion                  | −0.07R over 177 trades (best case −0.02R)         |
 | `rico-breakout-long-tight` | challenger (stop 0.5 ATR) | −0.29R over 638 trades (best case −0.03R)         |
+| `rico-open-atr-long`       | challenger (at the open)  | not yet run: run `npm run desk -- backtest`        |
+| `rico-open-atr-short`      | challenger (at the open)  | not yet run                                       |
 
 **None of these has an edge.** They are placeholders that let the plumbing run while the lab looks for
 something better. The champions use a 1 ATR stop because the tighter stop did worse in this backtest;
@@ -134,6 +136,13 @@ picking settings from the same history they are tested on is how backtests flatt
 starting point, not a finding. One more lesson from the run: with stops sized in daily ATRs, a 2R
 target is more than two normal days' moves away, so day trades almost never reach it (1 in 638). Real
 day-trade setups need intraday levels and minute bars, which is step 4.
+
+**The briefing routine's rule, graded here.** The two `rico-open-atr-*` challengers use the rule from the
+Claude pre-market briefing: enter at the open, stop 1 ATR from the open, target 2 ATR from the open
+(gene `"anchor": "open"`). Their levels are drawn from the close and move with the next open when graded,
+so they never miss or expire. They run in shadow beside the champions, in the same ledger, so this repo's
+ledger is the one record the 50-idea gate counts. An open-anchored recipe can't be a champion yet: an
+alert quotes a price range, and the loader refuses `"anchor": "open"` on a champion.
 
 ## The paper-only guard
 

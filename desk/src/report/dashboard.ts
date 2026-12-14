@@ -194,6 +194,16 @@ export function dashboardHtml({
   const tone = (v: number | null | undefined) =>
     v === null || v === undefined ? "" : v >= 0 ? "pos" : "neg";
 
+  // An open-anchored plan's levels move with the open, so show them as distances from it.
+  const levelCells = (p: ProposalRow) => {
+    if (p.anchor !== "open")
+      return `<td class="num">${px(p.entryLow)}–${px(p.entryHigh)}</td><td class="num">${px(p.stop)}</td>
+<td class="num">${px(p.target1)} / ${px(p.target2)}</td>`;
+    const off = (x: number) => Math.abs(x - p.entryLow).toFixed(2);
+    const [down, up] = p.side === "long" ? ["−", "+"] : ["+", "−"];
+    return `<td class="num">At the open</td><td class="num">open ${down} $${off(p.stop)}</td>
+<td class="num">open ${up} $${off(p.target1)}</td>`;
+  };
   const kind = { alerted: "Alert", vetoed: "Turned down", shadow: "Shadow" } as const;
   const rows = [...ideas]
     .sort((a, b) =>
@@ -209,8 +219,7 @@ export function dashboardHtml({
 <td><span class="status ${cls}">${status}</span></td>
 <td class="num ${rCell ? tone(g?.worst.r) : ""}">${rCell}</td>
 <td>${p.side === "long" ? "Long" : "Short"}</td>
-<td class="num">${px(p.entryLow)}–${px(p.entryHigh)}</td><td class="num">${px(p.stop)}</td>
-<td class="num">${px(p.target1)} / ${px(p.target2)}</td>
+${levelCells(p)}
 <td>${kind[p.status]}</td><td>${esc(p.agent.charAt(0).toUpperCase() + p.agent.slice(1))}</td>
 </tr>`;
     });

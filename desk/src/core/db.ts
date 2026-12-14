@@ -117,6 +117,14 @@ export class Ledger {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /** Columns added after the first ledgers were made; older ledgers get them here. */
+  private migrate(): void {
+    const has = (table: string, column: string) =>
+      this.db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !== undefined;
+    if (!has("proposals", "anchor")) this.db.exec("ALTER TABLE proposals ADD COLUMN anchor TEXT");
   }
 
   close(): void {
@@ -149,8 +157,8 @@ export class Ledger {
     this.db
       .prepare(
         `INSERT INTO proposals (id, run_id, recipe_id, agent, symbol, side, based_on, entry_low, entry_high, stop,
-          target1, target2, atr, last_close, avg_volume, score, why, shares, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          target1, target2, atr, last_close, avg_volume, score, why, shares, status, created_at, anchor)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         p.id,
@@ -173,6 +181,7 @@ export class Ledger {
         shares,
         status,
         now(),
+        p.anchor ?? null,
       );
   }
 
@@ -455,6 +464,7 @@ function toProposal(row: Row): ProposalRow {
     shares: Number(row.shares),
     status: row.status as ProposalRow["status"],
     createdAt: String(row.created_at),
+    ...(row.anchor === "open" ? { anchor: "open" as const } : {}),
   };
 }
 

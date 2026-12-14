@@ -73,3 +73,30 @@ test("slippage and commissions lower the result", () => {
   assert.ok(costly.r < free.r);
   assert.ok(costly.pnl < free.pnl);
 });
+
+// Open-anchored (the briefing routine's rule): drawn from a 100 close with ATR 2, so stop 98 and target 104.
+const OPEN_LONG: GradePlan = {
+  side: "long",
+  entryLow: 100,
+  entryHigh: 100,
+  stop: 98,
+  target1: 104,
+  target2: 104,
+  shares: 10,
+  anchor: "open",
+};
+
+test("an open-anchored plan fills at any open and moves its levels with it", () => {
+  // Gaps up to 103: enters at 103, stop 101, target 107. A range plan would have expired.
+  const up = g(OPEN_LONG, bar("d", 103, 107.5, 102, 106));
+  assert.equal(up.fill, 103);
+  assert.equal(up.status, "target2");
+  assert.equal(up.r, 2);
+  // Gaps down to 97: enters at 97, stop 95. The 96 low is above it, so it holds to the close.
+  const down = g(OPEN_LONG, bar("d", 97, 98, 96, 97.5));
+  assert.equal(down.fill, 97);
+  assert.equal(down.status, "close");
+  assert.equal(down.r, 0.25);
+  // Opens at 100 and trades to 97.9: out at the 98 stop for -1R.
+  assert.equal(g(OPEN_LONG, bar("d", 100, 101, 97.9, 99)).r, -1);
+});

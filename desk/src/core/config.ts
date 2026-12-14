@@ -85,6 +85,11 @@ export function loadRecipes(dir = join(DESK_ROOT, "recipes")): Recipe[] {
         fail(`genes.${key} must be a number`);
     }
     if (raw.genes.target2R < raw.genes.target1R) fail("genes.target2R must be at least target1R");
+    const anchor = raw.genes.anchor;
+    if (anchor !== undefined && anchor !== "range" && anchor !== "open")
+      fail('"genes.anchor" must be range or open');
+    if (anchor === "open" && raw.status === "champion")
+      fail('"genes.anchor": "open" runs as a challenger only: alerts quote a price range, not "at the open"');
     recipes.push({ ...raw, id: recipeId(raw.name, raw.genes) });
   }
   const names = new Set<string>();
