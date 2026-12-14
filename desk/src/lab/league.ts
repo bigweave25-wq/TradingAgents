@@ -1,6 +1,7 @@
 import { recipeId } from "../core/config.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Genes, Recipe, RecipeStatus } from "../core/types.ts";
+import { startProbation } from "../flow/probation.ts";
 import { replay } from "./backtest.ts";
 import { type MonteCarloResult, monteCarlo } from "./montecarlo.ts";
 import { seeded } from "./stats.ts";
@@ -32,7 +33,19 @@ export const LEAGUE = {
   maxVariantsEver: 40,
   newVariantsPerRun: 2,
   mcRuns: 50,
+  /** Once the desk passes its money gate, the league may grow toward 30 to 50 bots. */
+  afterGate: { maxActiveChallengers: 40, maxVariantsEver: 160 },
+  /** A School variant must earn this many graded ideas of its own, after it was bred, to be promoted. */
+  schoolForwardMin: 20,
 } as const;
+
+/** A course: the Doctor's one change for a benched champion, bred as its own variant. */
+export interface Course {
+  parentId: string;
+  genes: Genes;
+  change: string;
+  diagnosedTo: string;
+}
 
 export interface LeagueChange {
   at: string;
@@ -86,6 +99,21 @@ export function leagueRecipes(base: readonly Recipe[], ledger: Ledger): Recipe[]
     // A file marked retired stays retired: the league can't bring back what a person switched off.
     return s && r.status !== "retired" ? { ...r, status: s } : r;
   });
+}
+
+/** Retires a recipe outside a league round (a failed probation), logged like a league call. */
+export function retireByReview(ledger: Ledger, recipe: Recipe, reason: string, now = new Date()): void {
+  const status = readJson<Record<string, RecipeStatus>>(ledger, STATUS, {});
+  status[recipe.id] = "retired";
+  ledger.setState(STATUS, JSON.stringify(status));
+  const change: LeagueChange = {
+    at: now.toISOString(),
+    recipeId: recipe.id,
+    name: recipe.name,
+    action: "retired",
+    reason,
+  };
+  ledger.setState(CHANGES, JSON.stringify([...leagueChanges(ledger), change]));
 }
 
 export function leagueChanges(ledger: Ledger): LeagueChange[] {
@@ -148,6 +176,10 @@ export function runLeague(opts: {
   to: string;
   now?: Date;
   seed?: number;
+  /** The Doctor's courses for benched champions (lab/doctor.ts). */
+  courses?: readonly Course[];
+  /** Past the money gate: the bigger caps in LEAGUE.afterGate. */
+  gatePassed?: boolean;
 }): { table: LeagueTable; changes: LeagueChange[] } {
   const { ledger, series, regimeBars, config, from, to } = opts;
   const at = (opts.now ?? new Date()).toISOString();
@@ -161,9 +193,33 @@ export function runLeague(opts: {
   let recipes = leagueRecipes(opts.base, ledger);
   const rand = seeded(opts.seed ?? variants.length + 1);
   const active = () => recipes.filter((r) => r.status === "challenger").length;
+  const maxActive = opts.gatePassed ? LEAGUE.afterGate.maxActiveChallengers : LEAGUE.maxActiveChallengers;
+  const maxEver = opts.gatePassed ? LEAGUE.afterGate.maxVariantsEver : LEAGUE.maxVariantsEver;
+  // School first: each benched champion's diagnosed change becomes one variant, within the same caps.
+  for (const course of opts.courses ?? []) {
+    if (active() >= maxActive || variants.length >= maxEver) break;
+    const parent = recipes.find((r) => r.id === course.parentId);
+    if (!parent) continue;
+    const name = `${parent.name.replace(/-(v|school)\d+$/, "")}-school${variants.length + 1}`;
+    const v: Recipe = {
+      id: recipeId(name, course.genes),
+      name,
+      agent: parent.agent,
+      status: "challenger",
+      horizon: parent.horizon,
+      description: `School variant of ${parent.name}: ${course.change}, from the Doctor's diagnosis.`,
+      genes: course.genes,
+      parent: parent.id,
+      school: { change: course.change, diagnosedTo: course.diagnosedTo, bredAt: at },
+    };
+    if (recipes.some((r) => r.genes && JSON.stringify(r.genes) === JSON.stringify(v.genes))) continue;
+    variants.push(v);
+    recipes = [...recipes, v];
+    log(v, "added", `School: ${course.change} for benched ${parent.name}; must prove it on new data`);
+  }
   for (const champ of recipes.filter((r) => r.status === "champion")) {
     for (let k = 0; k < LEAGUE.newVariantsPerRun; k++) {
-      if (active() >= LEAGUE.maxActiveChallengers || variants.length >= LEAGUE.maxVariantsEver) break;
+      if (active() >= maxActive || variants.length >= maxEver) break;
       const v = mutate(champ, rand, variants.length + 1);
       if (recipes.some((r) => r.id === v.id)) continue;
       variants.push(v);
@@ -231,7 +287,7 @@ export function runLeague(opts: {
     const ranked = challengers
       // An open-anchored recipe is graded only: alerts and tickets are drawn from an entry range.
       .filter((c) => c.status === "challenger" && byId.get(c.recipeId)?.genes.anchor !== "open")
-      .filter((c) => beats(c, champRow))
+      .filter((c) => beats(c, champRow, byId.get(c.recipeId)))
       .sort((a, b) => (b.holdout.avgR ?? 0) - (a.holdout.avgR ?? 0));
     const winner = ranked[0];
     if (winner) {
@@ -249,6 +305,9 @@ export function runLeague(opts: {
         "demoted",
         `replaced by ${winner.name}; still graded as a challenger`,
       );
+      // A School graduate comes back on probation: half size for its next few graded ideas.
+      if (byId.get(winner.recipeId)?.school)
+        startProbation(ledger, winner.recipeId, winner.forward.graded, "School graduate", opts.now);
     }
   }
 
@@ -261,7 +320,14 @@ export function runLeague(opts: {
 }
 
 /** A challenger beats the champion only by a clear margin on unseen months, on synthetic histories too. */
-function beats(c: LeagueRow, champ: LeagueRow): boolean {
+function beats(c: LeagueRow, champ: LeagueRow, recipe?: Recipe): boolean {
+  // A School variant was shaped on its parent's recent weeks, which the hold-out also covers. Its final
+  // test is its own forward record: ideas graded after it was bred, on data it never saw.
+  if (recipe?.school) {
+    if (c.forward.graded < LEAGUE.schoolForwardMin || (c.forward.avgR ?? 0) <= 0) return false;
+    if (c.forward.avgR !== null && champ.forward.avgR !== null && c.forward.avgR < champ.forward.avgR)
+      return false;
+  }
   if (c.holdout.trades < LEAGUE.minHoldoutTrades || c.holdout.avgR === null) return false;
   if (c.holdout.avgR < (champ.holdout.avgR ?? 0) + LEAGUE.promoteMarginR) return false;
   if ((c.mc.positiveShare ?? 0) < LEAGUE.promoteMcShare) return false;

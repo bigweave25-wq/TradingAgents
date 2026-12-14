@@ -1,4 +1,5 @@
 import type { DeskConfig, Proposal } from "../core/types.ts";
+import { PROBATION } from "../flow/probation.ts";
 
 /**
  * The Risk Desk: plain code that no agent can talk past. It sizes every trade and vetoes anything that
@@ -29,6 +30,8 @@ export interface DeskState {
   pause?: string | null;
   /** Stocks reporting earnings around the session, each with why (see data/earnings.ts). */
   earnings?: ReadonlyMap<string, string>;
+  /** Recipes on probation (flow/probation.ts): their alerts are sized at half. */
+  probation?: ReadonlySet<string>;
   killSwitch: boolean;
   /** Set when the account fell `drawdownHaltPct` from its high; only `desk resume` clears it. */
   halted: boolean;
@@ -111,6 +114,7 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig): RiskRul
     const byRisk = Math.floor((state.equity * r.riskPerTradePct) / 100 / riskPerShare);
     const byPosition = Math.floor((state.equity * r.maxPositionPct) / 100 / far);
     shares = Math.max(0, Math.min(byRisk, byPosition));
+    if (state.probation?.has(p.recipeId)) shares = Math.floor(shares * PROBATION.sizeFactor);
     if (shares === 0) vetoes.push("the account is too small for even one share at this risk");
   }
   return {

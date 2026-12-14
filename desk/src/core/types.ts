@@ -60,6 +60,8 @@ export interface Recipe {
   description: string;
   genes: Genes;
   parent?: string;
+  /** A School variant: the one change the Doctor named for its parent, and the last date it saw. */
+  school?: { change: string; diagnosedTo: string; bredAt: string };
 }
 
 /** A trade idea from a scout, before any check. Every proposal is logged, taken or not. */
@@ -165,6 +167,13 @@ export interface DeskConfig {
   regime?: { symbol: string; days: number };
   /** Ivan's case against, an AI second opinion on each alert. Runs only when ANTHROPIC_API_KEY is set. */
   caseAgainst?: { model: string };
+  /**
+   * The eight AI seats (agents/seats.ts): model, prices and a monthly cap. All off without
+   * ANTHROPIC_API_KEY. Optional; defaults apply when absent.
+   */
+  ai?: AiSettings;
+  /** SEC filings for alerted stocks (data/sec.ts). Needs SEC_CONTACT_EMAIL. Optional. */
+  filings?: { lookbackDays: number };
   /** The scan during market hours. Needs Alpaca's free data keys. Optional; off when absent. */
   intraday?: IntradaySettings;
   /** The moonshot scout and its small, separate paper bucket. Optional; off when absent. */
@@ -246,4 +255,17 @@ export interface ExecutionSettings {
   dollars?: number;
   /** Filled paper trades the money gate needs before real money is even discussed. */
   gateTrades: number;
+}
+
+export interface AiSettings {
+  /** The Claude model every seat uses. */
+  model: string;
+  /** The seats go quiet for the rest of the month once this much is spent. */
+  monthlyBudgetUsd: number;
+  /** Dollars per million tokens, for the spend record and the estimate. */
+  prices: { inputPerMTok: number; outputPerMTok: number };
+  /** Switch single seats off (true or absent means on, once the key is set). */
+  seats?: Partial<
+    Record<"ivan" | "hank" | "filings" | "recap" | "doctor" | "coach" | "scout" | "chief", boolean>
+  >;
 }

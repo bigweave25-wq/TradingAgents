@@ -202,3 +202,37 @@ export function moonshotFetch(url: string, headers: Record<string, string> = {})
   checkMoonshotRequest(url, "GET");
   return fetch(url, { method: "GET", headers });
 }
+
+/**
+ * SEC EDGAR, free public filings (data/sec.ts): the ticker list, a company's filing history and a
+ * filing's own document. GET only, on these paths only. The SEC asks every automated reader to say who
+ * it is, so each request carries the contact in SEC_CONTACT_EMAIL; without it the desk never calls.
+ */
+export const SEC_HOSTS = ["www.sec.gov", "data.sec.gov"] as const;
+
+/** Throws unless the request is a GET for the ticker list, a filing history or a filed document. */
+export function checkSecRequest(url: string, method = "GET"): URL {
+  const parsed = new URL(url);
+  if (method.toUpperCase() !== "GET")
+    throw new GuardError(`paper-only guard: ${method} ${parsed.host} refused`);
+  const ok =
+    parsed.protocol === "https:" &&
+    ((parsed.host === "www.sec.gov" &&
+      (parsed.pathname === "/files/company_tickers.json" ||
+        /^\/Archives\/edgar\/data\/\d+\/\d+\/[\w.-]+$/.test(parsed.pathname))) ||
+      (parsed.host === "data.sec.gov" && /^\/submissions\/CIK\d{10}\.json$/.test(parsed.pathname)));
+  if (!ok)
+    throw new GuardError(
+      `paper-only guard: ${parsed.host}${parsed.pathname} is not an SEC filing the desk may read`,
+    );
+  return parsed;
+}
+
+/** `fetch` for SEC filings: GET, the paths above only, with the contact the SEC asks for. */
+export function secFetch(url: string, contact: string): Promise<Response> {
+  checkSecRequest(url, "GET");
+  return fetch(url, {
+    method: "GET",
+    headers: { "User-Agent": `TradingAgents paper desk ${contact}`, Accept: "application/json, text/html" },
+  });
+}

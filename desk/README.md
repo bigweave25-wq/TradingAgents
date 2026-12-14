@@ -340,6 +340,57 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   above or below its 200-day average), so a recipe that only works in one kind of market shows it.
 - **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
 
+## The desk team: the Chief, the learning loop and eight AI seats
+
+The desk is two layers. The code bots (the recipes, the Risk Desk, the grader, the league) make every
+decision and run free. The AI seats write notes on top, in plain words, labeled "AI draft". None of them
+can place, change or approve a trade, and every one is off until you add a key.
+
+- **The Chief** (code, always on). After every run it checks that the morning scan (by 9:00 New York)
+  and the after-close review (by 6:30 PM) ran, and that the 15-minute scan hasn't gone quiet for 45
+  minutes in the session. Each missed run is sent to your phone once. Its health report (runs, gate,
+  benched and probation recipes, kill switch, AI spend) goes into `desk.json` beside the dashboard, with
+  `nextUpdateBy`: a reader such as Claude Duet who finds the feed older than that knows the desk itself
+  stopped. `status` prints the same check.
+- **The learning loop** (code, always on; borrowed from Life City's garage, doctor and school). A
+  champion that slips is benched (no alerts). On Saturdays the Doctor replays its last 40 graded ideas
+  as they were and with one setting changed at a time, and keeps the change that helped most. That is
+  in-sample, so it proves nothing yet: the School breeds it as a challenger, and it replaces the champion
+  only after beating it on 20 or more new forward ideas, plus the league's usual tests. A recipe coming
+  back (reinstated, or a School graduate) is on probation: half size for its next 10 graded ideas. If
+  those average above zero it's back to full size; if not, it is retired (or benched again when it is
+  the only champion on its side).
+- **More code bots after the gate.** Until the 50-trade gate is passed the league keeps 8 active
+  challengers (40 ever); after it, 40 active (160 ever), so roughly 10 bots now and 30 to 50 later.
+- **SEC filings** (free, optional). With a `SEC_CONTACT_EMAIL` secret (any address the SEC can reach;
+  it asks for one in each request), each stock alert gets a line on its 8-Ks and insider Form 4s from
+  the last 3 days. The guard allows only the SEC's ticker list, filing histories and filed documents.
+
+The eight AI seats (`npm run desk -- team` lists them, whether each is on, and the month's spend):
+
+| Seat           | What it writes                                                         | When                       |
+| -------------- | ---------------------------------------------------------------------- | -------------------------- |
+| Ivan           | the strongest reason not to take each alert                            | each alert                 |
+| Hank           | two sentences on the market's mood, under the morning list             | each morning list          |
+| Filings reader | one sentence on a fresh 8-K, from the filing itself                    | an alert with a recent 8-K |
+| Daily recap    | a short note on the day's graded ideas                                 | after the close            |
+| Doctor         | a paragraph explaining a benched recipe's diagnosis                    | Saturdays                  |
+| Coach          | a private note on your taps against how the ideas did (phone only)     | Saturdays                  |
+| Scout writer   | a plain summary of the week's new repositories and papers              | Saturdays                  |
+| Chief's memo   | a one-page weekly memo: health, gate progress, changes, what needs you | Saturdays                  |
+
+**Cost.** At Claude Opus 5.5 prices ($4 a million input tokens, $20 output) the estimate is about $7 a
+month; long notes could take it toward $15. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at
+$25: once the month's spend reaches the cap every seat goes quiet until the 1st, and the Chief says so.
+Turn one seat off with `"ai": { "seats": { "coach": false } }`.
+
+**To turn them on:** add the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables >
+Actions). Nothing else changes; without it the desk runs exactly as before.
+
+**Market-trend skills.** The free claude-trading-skills pack (tradermonty/claude-trading-skills on
+GitHub) is a set of Claude skills for reading market trends in your own Claude sessions. It isn't
+copied into this repository: install it in Claude following its own README.
+
 ## The intraday scan and moonshots
 
 - **Intraday** (`npm run desk -- intraday`, every 15 minutes in Actions). From 15 minutes after the open

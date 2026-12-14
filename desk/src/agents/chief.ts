@@ -1,0 +1,209 @@
+import { isTradingDay, zonedInstant } from "../core/calendar.ts";
+import { newYorkNow } from "../core/clock.ts";
+import type { Ledger, TicketRow } from "../core/db.ts";
+import type { Bar, DeskConfig, Recipe } from "../core/types.ts";
+import { earningsStatus } from "../data/earnings.ts";
+import { gateScore } from "../exec/engine.ts";
+import { probations } from "../flow/probation.ts";
+import { isBenched } from "../flow/selfReview.ts";
+import { type AiDesk, monthSpend, SEAT_NAMES } from "./seats.ts";
+
+/**
+ * The Chief, the desk's overseer (the team plan's layer 1). Plain code: after each run it checks that the
+ * scheduled runs fired, keeps the record, and writes one health report into the public feed (desk.json),
+ * where Claude Duet or any other reader can see it. A missed run is also sent to your phone, once.
+ *
+ * It can only speak when something runs. If GitHub stops running the desk entirely, the Chief is silent
+ * too; that is what `nextUpdateBy` is for: a reader who finds the feed older than that knows the desk
+ * itself has stopped.
+ */
+
+const NY = "America/New_York";
+
+/** Each scheduled job, by New York time: when its window opens, and when it counts as missed. */
+const EXPECTED = [
+  { kind: "scan", label: "morning scan", from: "07:00", by: "09:00" },
+  { kind: "review", label: "after-close review", from: "16:00", by: "18:30" },
+] as const;
+/** During the session the 15-minute scan should never go quiet for longer than this. */
+const INTRADAY_GAP_MINUTES = 45;
+const INTRADAY_WINDOW = { from: "10:15", to: "15:15" } as const;
+
+export interface RunHealth {
+  kind: string;
+  label: string;
+  last: string | null;
+  note: string;
+  /** Why it counts as missed, or null. */
+  missed: string | null;
+}
+
+export interface Health {
+  checkedAt: string;
+  ok: boolean;
+  /** Plain sentences, worst first. Empty when all is well. */
+  problems: string[];
+  runs: RunHealth[];
+  gate: { done: number; target: number };
+  graded: { total: number; lastTradeDate: string | null };
+  benched: string[];
+  probation: string[];
+  killSwitch: boolean;
+  halted: boolean;
+  earnings: string;
+  ai: { key: boolean; seats: number; spentThisMonthUsd: number; budgetUsd: number };
+  /** If the feed is older than this, the desk itself has stopped running. */
+  nextUpdateBy: string;
+}
+
+function shiftDate(date: string, days: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** The latest trading day, on or before `now`, whose `hhmm` (New York) has passed. */
+function latestDayPast(now: Date, hhmm: string): string | null {
+  let date = newYorkNow(now).date;
+  for (let i = 0; i < 10; i++) {
+    if (isTradingDay(date) && zonedInstant(date, hhmm, NY) <= now) return date;
+    date = shiftDate(date, -1);
+  }
+  return null;
+}
+
+const nice = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+
+/**
+ * Which scheduled runs should have happened by now and didn't. A run due before the ledger's first run
+ * is never counted missed: the desk wasn't there yet.
+ */
+export function runHealth(ledger: Ledger, now = new Date()): RunHealth[] {
+  const last = new Map(ledger.lastRuns().map((r) => [r.kind, r]));
+  const born = ledger.firstRunAt();
+  const out: RunHealth[] = [];
+  for (const e of EXPECTED) {
+    const run = last.get(e.kind);
+    const day = latestDayPast(now, e.by);
+    let missed: string | null = null;
+    if (day && born) {
+      const due = zonedInstant(day, e.from, NY).toISOString();
+      if (born < due && (!run || run.startedAt < due)) missed = `the ${e.label} for ${nice(day)} didn't run`;
+    }
+    out.push({ kind: e.kind, label: e.label, last: run?.startedAt ?? null, note: run?.note ?? "", missed });
+  }
+  const today = newYorkNow(now).date;
+  const run = last.get("intraday");
+  let missed: string | null = null;
+  const start = zonedInstant(today, INTRADAY_WINDOW.from, NY);
+  const end = zonedInstant(today, INTRADAY_WINDOW.to, NY);
+  if (isTradingDay(today) && now >= start && now <= end && born && born < start.toISOString()) {
+    const quietSince = new Date(now.getTime() - INTRADAY_GAP_MINUTES * 60_000).toISOString();
+    if (!run || run.startedAt < quietSince)
+      missed = `the 15-minute scan has been quiet for over ${INTRADAY_GAP_MINUTES} minutes`;
+  }
+  out.push({
+    kind: "intraday",
+    label: "15-minute scan",
+    last: run?.startedAt ?? null,
+    note: run?.note ?? "",
+    missed,
+  });
+  return out;
+}
+
+/** When the desk should next have run: the coming trading day's morning scan, plus its slack. */
+function nextUpdateBy(now: Date): string {
+  let date = newYorkNow(now).date;
+  for (let i = 0; i < 10; i++) {
+    const by = zonedInstant(date, "09:00", NY);
+    if (isTradingDay(date) && by > now) return by.toISOString();
+    date = shiftDate(date, 1);
+  }
+  return new Date(now.getTime() + 4 * 86_400_000).toISOString();
+}
+
+export function chiefHealth(opts: {
+  ledger: Ledger;
+  config: DeskConfig;
+  recipes: readonly Recipe[];
+  tickets: readonly TicketRow[];
+  spy: readonly Bar[] | null;
+  ai: AiDesk;
+  now?: Date;
+}): Health {
+  const { ledger, config, recipes, ai } = opts;
+  const now = opts.now ?? new Date();
+  const runs = runHealth(ledger, now);
+  const gate = gateScore(opts.tickets, config, opts.spy);
+  const graded = ledger.graded({});
+  const benched = recipes
+    .filter((r) => r.status === "champion" && isBenched(ledger, r.id))
+    .map((r) => r.name);
+  const onProbation = Object.keys(probations(ledger)).map(
+    (id) => recipes.find((r) => r.id === id)?.name ?? id,
+  );
+  const killSwitch = ledger.getState("kill_switch") === "on";
+  const halted = ledger.getState("halted") === "on";
+  const spend = monthSpend(ledger, now);
+  const problems = [
+    ...(killSwitch ? ["the kill switch is on: no alerts until you resume"] : []),
+    ...(halted ? [`the paper account is halted after a ${config.risk.drawdownHaltPct}% drawdown`] : []),
+    ...runs.flatMap((r) => (r.missed ? [r.missed] : [])),
+    ...(benched.length ? [`benched: ${benched.join(", ")}`] : []),
+    ...(ai.hasKey && ai.overBudget()
+      ? [`the AI seats reached this month's $${ai.settings.monthlyBudgetUsd} budget and are quiet`]
+      : []),
+  ];
+  return {
+    checkedAt: now.toISOString(),
+    ok: problems.length === 0,
+    problems,
+    runs,
+    gate: { done: gate.trades, target: gate.needed },
+    graded: { total: graded.length, lastTradeDate: graded.at(-1)?.worst.tradeDate ?? null },
+    benched,
+    probation: onProbation,
+    killSwitch,
+    halted,
+    earnings: earningsStatus(ledger, now).note,
+    ai: {
+      key: ai.hasKey,
+      seats: SEAT_NAMES.filter((s) => ai.seatOn(s)).length,
+      spentThisMonthUsd: Math.round(spend.total * 100) / 100,
+      budgetUsd: ai.settings.monthlyBudgetUsd,
+    },
+    nextUpdateBy: nextUpdateBy(now),
+  };
+}
+
+/** One line for the phone or the log. */
+export function healthLine(h: Health): string {
+  const head = h.ok
+    ? "CHIEF: all clear."
+    : `CHIEF: ${h.problems.length} to look at: ${h.problems.join("; ")}.`;
+  return `${head} Gate: ${h.gate.done} of ${h.gate.target} paper trades; ${h.graded.total} ideas graded.`;
+}
+
+/**
+ * The warnings not sent yet: each problem goes to the phone once while it lasts, and again only if it
+ * clears and comes back. Returns the lines to send and remembers what is current.
+ */
+export function newWarnings(ledger: Ledger, h: Health): string[] {
+  const key = "chief:warned";
+  let sent: string[] = [];
+  try {
+    sent = JSON.parse(ledger.getState(key) ?? "[]") as string[];
+  } catch {
+    sent = [];
+  }
+  const fresh = h.problems.filter((p) => !sent.includes(p));
+  ledger.setState(key, JSON.stringify(h.problems));
+  return fresh.map((p) => `CHIEF: ${p}.`);
+}

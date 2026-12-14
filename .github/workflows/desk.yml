@@ -14,7 +14,9 @@ name: Desk alerts
 #                        here and the bot sends you the ID in Telegram (kept out of this public log)
 # Optional; the desk runs without each and says what it skipped:
 #   ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY   a free Alpaca market-data key: minute bars for paper fills
-#   ANTHROPIC_API_KEY    the "case against" check on each alert (paid per call, cents a day)
+#   ANTHROPIC_API_KEY    turns on the eight AI seats (Ivan, Hank, filings, recap, Doctor, Coach, scout,
+#                        Chief): about $7 a month at the estimate, capped at $25 by ai.monthlyBudgetUsd
+#   SEC_CONTACT_EMAIL    an email the SEC can reach: it asks for one in each request to its free filings data
 #   LEDGER_BACKUP_PASSPHRASE   any long random phrase: encrypts the daily ledger backup
 #
 # Pages: Settings > Pages > Source: GitHub Actions. The dashboard shows only what the desk computes from
@@ -151,6 +153,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # Free Alpha Vantage key, for the earnings blackout (read-only calendar). Optional.
           ALPHAVANTAGE_API_KEY: ${{ secrets.ALPHAVANTAGE_API_KEY }}
+          # Any email the SEC can reach (its fair-access rule): free 8-K and Form 4 lookups. Optional.
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
           # Read-only, for the scout's GitHub search rate limit.
           GITHUB_TOKEN: ${{ github.token }}
         run: |

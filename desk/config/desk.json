@@ -20,6 +20,12 @@
   "execution": { "sizing": "risk", "gateTrades": 50 },
   "regime": { "symbol": "SPY", "days": 200 },
   "caseAgainst": { "model": "claude-opus-5-5" },
+  "ai": {
+    "model": "claude-opus-5-5",
+    "monthlyBudgetUsd": 25,
+    "prices": { "inputPerMTok": 4, "outputPerMTok": 20 }
+  },
+  "filings": { "lookbackDays": 3 },
   "costs": { "slippageBps": 5, "commissionPerShare": 0 },
   "protections": { "cooldownDays": 3, "streakPause": 4 },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"],

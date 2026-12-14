@@ -178,6 +178,14 @@ export class Ledger {
       }));
   }
 
+  /** When the ledger's first run started, or null for a new ledger. */
+  firstRunAt(): string | null {
+    const row = this.db.prepare("SELECT MIN(started_at) AS first FROM runs").get() as
+      | { first: string | null }
+      | undefined;
+    return row?.first ?? null;
+  }
+
   hasProposal(recipeId: string, symbol: string, basedOn: string): boolean {
     return (
       this.db

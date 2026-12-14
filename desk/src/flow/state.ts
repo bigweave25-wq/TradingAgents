@@ -5,6 +5,7 @@ import type { DeskConfig } from "../core/types.ts";
 import { earningsBlackout } from "../data/earnings.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import type { DeskState } from "../risk/riskDesk.ts";
+import { onProbation } from "./probation.ts";
 
 /**
  * The paper account and today's limits, read from the ledger. Only alerted ideas count toward the
@@ -65,6 +66,7 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
     coolingOff: guard.coolingOff,
     pause: guard.pause,
     earnings: earningsBlackout(ledger, session, now),
+    probation: onProbation(ledger),
     killSwitch: ledger.getState("kill_switch") === "on",
     halted: ledger.getState("halted") === "on",
   };
