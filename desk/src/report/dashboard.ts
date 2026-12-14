@@ -7,6 +7,7 @@ import { nextTradingDay } from "../core/calendar.ts";
 import { dayLabel } from "../core/clock.ts";
 import type { GradedRow, Ledger, ProposalRow, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome, OutcomeStatus, Verdict } from "../core/types.ts";
+import { type EarningsStatus, earningsStatus } from "../data/earnings.ts";
 import { type BucketRecord, bucketRecord, gateScore } from "../exec/engine.ts";
 import { ivanScore, ivanSection } from "./ivan.ts";
 
@@ -124,6 +125,8 @@ export interface DashboardInput {
   moonshots?: MoonshotScan | null;
   /** Ivan's verdicts on alerts, to score his calls. */
   ivan?: Verdict[];
+  /** Whether the earnings blackout is working, in one line. */
+  earnings?: EarningsStatus | null;
   /** The latest run of each kind, so a quiet day shows as quiet and a stopped schedule shows as stopped. */
   runs?: readonly DeskRun[];
 }
@@ -241,6 +244,7 @@ export function dashboardHtml({
   moonshots = null,
   runs = [],
   ivan = [],
+  earnings = null,
 }: DashboardInput): string {
   const byId = new Map(graded.map((g) => [g.proposal.id, g]));
   const points = scoreSeries(graded, config, spy);
@@ -311,7 +315,7 @@ h2 { font-size:18px; margin:32px 0 12px; }
 .tile { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
 .label { color:var(--muted); font-size:13px; }
 .value { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
-.pos { color:var(--pos); } .neg { color:var(--neg); }
+.pos { color:var(--pos); } .neg { color:var(--neg); } .warn { color:var(--warn); }
 .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
 svg { width:100%; height:auto; display:block; }
 .grid { stroke:var(--line); } .zero { stroke:#374151; stroke-dasharray:4 4; }
@@ -362,6 +366,7 @@ ${chartSvg(points)}
 </div>
 
 ${activitySection(runs, generatedAt)}
+${earnings ? `<p class="sub">Earnings blackout: <span class="${earnings.on ? "" : "warn"}">${esc(earnings.note)}</span>. A stock reporting around a session gets no new idea for it.</p>` : ""}
 
 ${ticketsSection(tickets, config, spy)}
 
@@ -406,6 +411,7 @@ export function buildDashboard(
     moonshots: lastMoonshots(ledger),
     runs: ledger.lastRuns(),
     ivan: ledger.verdictsBy("ivan"),
+    earnings: earningsStatus(ledger),
   });
 }
 

@@ -148,6 +148,8 @@ jobs:
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Free Alpha Vantage key, for the earnings blackout (read-only calendar). Optional.
+          ALPHAVANTAGE_API_KEY: ${{ secrets.ALPHAVANTAGE_API_KEY }}
           # Read-only, for the scout's GitHub search rate limit.
           GITHUB_TOKEN: ${{ github.token }}
         run: |

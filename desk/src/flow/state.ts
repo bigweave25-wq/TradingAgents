@@ -2,6 +2,7 @@ import { bucketOf } from "../core/buckets.ts";
 import { newYorkNow, weekStart } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { DeskConfig } from "../core/types.ts";
+import { earningsBlackout } from "../data/earnings.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import type { DeskState } from "../risk/riskDesk.ts";
 
@@ -63,6 +64,7 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
     stoppedToday,
     coolingOff: guard.coolingOff,
     pause: guard.pause,
+    earnings: earningsBlackout(ledger, session, now),
     killSwitch: ledger.getState("kill_switch") === "on",
     halted: ledger.getState("halted") === "on",
   };

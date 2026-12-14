@@ -172,6 +172,31 @@ export function universeFetch(url: string): Promise<Response> {
   return fetch(url, { method: "GET" });
 }
 
+/** Alpha Vantage's earnings calendar: one read-only query, nothing else on that host. */
+export const EARNINGS_HOST = "www.alphavantage.co";
+
+/** Throws unless the request is a GET of Alpha Vantage's earnings calendar. */
+export function checkEarningsRequest(url: string, method = "GET"): URL {
+  const parsed = new URL(url);
+  if (method.toUpperCase() !== "GET")
+    throw new GuardError(`paper-only guard: ${method} ${parsed.host} refused`);
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.host !== EARNINGS_HOST ||
+    parsed.pathname !== "/query" ||
+    parsed.searchParams.get("function") !== "EARNINGS_CALENDAR"
+  ) {
+    throw new GuardError(`paper-only guard: ${parsed.host}${parsed.pathname} is not the earnings calendar`);
+  }
+  return parsed;
+}
+
+/** `fetch` for the earnings calendar: GET, that one query only. */
+export function earningsFetch(url: string): Promise<Response> {
+  checkEarningsRequest(url, "GET");
+  return fetch(url, { method: "GET" });
+}
+
 /** `fetch` for the moonshot scout: GET, its two sources only. */
 export function moonshotFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
   checkMoonshotRequest(url, "GET");
