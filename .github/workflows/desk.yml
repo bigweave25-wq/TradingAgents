@@ -134,6 +134,23 @@ jobs:
         if: steps.ledger.outputs.cache-matched-key == '' && steps.backup.outputs.restored != 'yes'
         run: echo "::warning::No saved ledger or backup found, so this run starts a new one."
 
+      # Evening runs only: catalysts from SEC filings for the swing and next morning's alerts, read with
+      # edgartools (desk/tools/edgar_catalysts.py): insider buys and sells, and an estimated next
+      # earnings date as a backup to the calendar. Read-only; a failure never stops the desk.
+      - name: SEC catalysts (edgartools)
+        if: >-
+          github.event.schedule == '17 21-22 * * 1-5' ||
+          (github.event_name == 'workflow_dispatch' && inputs.command == 'review')
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+        run: |
+          if [ -z "$SEC_CONTACT_EMAIL" ]; then echo "No SEC_CONTACT_EMAIL, so no SEC catalysts."; exit 0; fi
+          python3 -m venv "$RUNNER_TEMP/edgar"
+          "$RUNNER_TEMP/edgar/bin/pip" install --quiet "edgartools==6.4.0"
+          "$RUNNER_TEMP/edgar/bin/python" desk/tools/edgar_catalysts.py
+
       - name: Run the desk
         env:
           COMMAND: >-

@@ -174,3 +174,28 @@ export function earningsBlackout(ledger: Ledger, basedOn: string, now = new Date
   }
   return out;
 }
+
+/**
+ * Stocks reporting earnings anywhere inside a multi-session hold: after the close of `basedOn` (the plan
+ * is drawn then), or before or during any of `sessions`. A report after the close of the last session is
+ * fine: the trade is out by then. Empty without a fresh calendar, as for the one-day blackout.
+ */
+export function holdBlackout(
+  ledger: Ledger,
+  basedOn: string,
+  sessions: readonly string[],
+  now = new Date(),
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const c = storedCalendar(ledger);
+  if (!basedOn || sessions.length === 0 || !c || isStale(c, newYorkNow(now).date)) return out;
+  const last = sessions[sessions.length - 1];
+  for (const [symbol, date, time] of c.reports) {
+    if (out.has(symbol)) continue;
+    if (date === basedOn && time !== "pre-market")
+      out.set(symbol, `reports earnings ${time === "post-market" ? "after the close " : ""}on ${basedOn}`);
+    else if (sessions.includes(date) && !(date === last && time === "post-market"))
+      out.set(symbol, `reports earnings on ${date}, inside the hold`);
+  }
+  return out;
+}

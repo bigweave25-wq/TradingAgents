@@ -268,5 +268,23 @@
     "change": "changed",
     "what": "The eight AI agents are now six strategy specialists (day longs, day shorts, 2-day, 3-day, week-long, moonshots), Ivan and the Chief; the specialists debate and vote on each batch of alerts",
     "why": "Each agent owns a book of strategies with code-bot challengers underneath; its votes are scored against how the ideas did and fed back into its next debate. Hank, the filings reader, the recap, Doctor, Coach and scout-writer notes fold into the specialists and the Chief."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "After-close swing alerts (2-, 3- and 5-session holds and the 3-session short)",
+    "why": "The swing recipes alert on the evening of the setup with a bracket ticket to type in by hand (stop-limit entry for the next session only, GTC stop and 2R/4R targets, out at the close of the last session). Half the usual risk, at most 3 open, no earnings inside the hold, no longs under SPY's average. Labeled UNPROVEN until that hold has 30 graded paper trades, and kept in their own record, never in the day-trade account or the money gate."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Weekly Claude overseer (anthropics/claude-code-action)",
+    "why": "Once a week Claude reads the code and the public paper results, writes a memo and may propose one small change, opened as a draft pull request only after the paper-only guard and every test pass. Capped at $3 a run."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "SEC catalysts with edgartools: insider buys and sells, estimated earnings dates",
+    "why": "Alerts show open-market insider trades from Form 4s over 30 days, and stocks the earnings calendar misses are kept out around a report date estimated from past 8-K item 2.02 filings."
   }
 ]

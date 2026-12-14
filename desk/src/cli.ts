@@ -32,6 +32,7 @@ import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
 import { alpacaKeys, alpacaMinutes, alpacaPreMarket, alpacaSnapshots } from "./data/alpaca.ts";
 import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./data/alpacaDaily.ts";
+import { insiderLine, loadCatalysts } from "./data/catalysts.ts";
 import { refreshEarnings } from "./data/earnings.ts";
 import { type DailyBarsProvider, DataError } from "./data/provider.ts";
 import { recentFilings, secGetter } from "./data/sec.ts";
@@ -50,6 +51,7 @@ import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { holdsOf, review } from "./flow/review.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
+import { swingAlerted, swingRecord, swingRecordText, swingScan } from "./flow/swing.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { diagnose, diagnoses, saveDiagnosis } from "./lab/doctor.ts";
 import {
@@ -604,7 +606,10 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   const lines = changes.map(leagueLine);
   console.log(lines.length ? lines.join("\n") : "No changes this round.");
   if (desk && lines.length) await desk.bot.send(desk.chatId, lines.join("\n"));
-  const holds = holdBoardText(holdBoard(leagueRecipes(base, ledger), ledger.graded()));
+  const holds = [
+    holdBoardText(holdBoard(leagueRecipes(base, ledger), ledger.graded())),
+    swingRecordText(swingRecord(leagueRecipes(base, ledger), ledger.graded(), swingAlerted(ledger))),
+  ].join("\n\n");
   console.log(`\n${holds}`);
   if (desk) await desk.bot.send(desk.chatId, holds);
   return changes;
@@ -800,10 +805,13 @@ async function withFilings(ledger: Ledger, config: DeskConfig, alerts: readonly 
   const get = config.filings ? secGetter() : null;
   const since = shiftDays(new Date().toISOString().slice(0, 10), -(config.filings?.lookbackDays ?? 3));
   const all = ledger.proposals();
+  const catalysts = loadCatalysts(newYorkNow().date);
   const out: Alert[] = [];
   for (const alert of alerts) {
     const proposal = ledger.proposal(alert.proposalId);
     const lines = proposal ? [panelLine(all, proposal)] : [];
+    const insiders = proposal ? insiderLine(catalysts?.symbols[proposal.symbol]) : null;
+    if (insiders) lines.push(insiders);
     if (get && proposal && /^[A-Z.]{1,6}$/.test(proposal.symbol)) {
       try {
         const found = await recentFilings(proposal.symbol, since, { ledger, get });
@@ -1012,6 +1020,48 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
       console.log(`\n${recap}`);
       if (desk) await desk.bot.send(desk.chatId, recap);
     }
+  }
+  await afterCloseSwings(ledger, config, recipes, desk);
+}
+
+/**
+ * The after-close swing alerts (flow/swing.ts): the swing recipes on today's finished bar, each approved
+ * idea sent with its bracket ticket. Both evening review runs call it; the second finds nothing new.
+ */
+async function afterCloseSwings(
+  ledger: Ledger,
+  config: DeskConfig,
+  recipes: Recipe[],
+  desk: ButtonDesk | null,
+): Promise<void> {
+  try {
+    const wide = await widen(ledger, config);
+    const result = await swingScan({ ledger, config: wide, recipes, provider: data().provider });
+    if (!result.session) {
+      console.log(`Swing alerts: skipped (${result.notes.join("; ") || "nothing to scan"}).`);
+      return;
+    }
+    for (const n of result.notes) console.error(`  swing: ${n}`);
+    console.log(
+      `Swing alerts: ${result.alerts.length} sent, ${result.skipped.length} held back (${result.alerts.map((a) => `${a.proposal.symbol} ${a.proposal.side} ${a.holdDays}d`).join(", ") || "none"}).`,
+    );
+    const catalysts = loadCatalysts(result.session);
+    for (const a of result.alerts) {
+      const insiders = insiderLine(catalysts?.symbols[a.proposal.symbol]);
+      const text = insiders ? `${a.text}\n${insiders}` : a.text;
+      if (!desk) {
+        console.log(`\n${text}`);
+        continue;
+      }
+      try {
+        await sendAlert(desk, `alert:${a.proposal.id}`, text);
+      } catch (error) {
+        console.error(`  telegram: ${a.proposal.symbol}: ${(error as Error).message}`);
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error;
+    console.error(`  swing: ${error.message}`);
   }
 }
 

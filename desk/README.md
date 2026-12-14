@@ -413,6 +413,47 @@ by quarter of the year. How it all fits, and why the AI never promotes its own i
 GitHub) is a set of Claude skills for reading market trends in your own Claude sessions. It isn't
 copied into this repository: install it in Claude following its own README.
 
+## After-close swing alerts
+
+The swing recipes (holds of 2, 3 and 5 sessions, and the 3-session short) run in the evening review,
+on the day's finished bar, so an idea reaches your phone after the close (about 2:30 to 3:30 PM MT),
+with the Paper trade it, Pass and Kill switch buttons. Each comes with a bracket ticket to type into
+your own app; the desk places nothing:
+
+- **Entry:** stop-limit, good for the next session only. Not filled that day: cancel it.
+- **Stop:** GTC, placed once the entry fills. **Targets:** half at 2R, half at 4R, limit, GTC.
+- **Valid until:** the close of the last session of the hold; whatever is left is closed then.
+
+Overnight limits: half the usual risk per trade, no position over 20% of the account, at most 3 swing
+trades open, no stock that reports earnings inside the hold, no longs while SPY is under its average,
+and every desk-wide stop (kill switch, drawdown halt, daily and weekly stops) still applies. A gap can
+open past the stop; the paper grade exits at that open, so a loss can be more than 1R.
+
+Each alert says **UNPROVEN** until its hold length and side has 30 graded paper trades. Swing ideas
+keep their own record (the SWING RECORD in the weekly notes): graded over the whole hold, never counted
+in the day-trade account, its alert budget or the 50-trade money gate.
+
+## SEC catalysts (edgartools)
+
+Each evening run reads public SEC filings with [edgartools](https://github.com/dgunning/edgartools)
+(`tools/edgar_catalysts.py`, needs `SEC_CONTACT_EMAIL`) for the watch list and the stocks planned in
+the last five days, and writes `data/catalysts.json`:
+
+- **Insiders:** open-market buys and sales by officers, directors and big holders in the last 30 days
+  (Form 4 codes P and S), shown as one line on the alert. Grants and option exercises are left out.
+- **Estimated earnings:** the next report date from the company's past 8-K item 2.02 filings. When the
+  Alpha Vantage calendar has nothing for a stock, the desk keeps it out within two days of that date.
+
+## The weekly overseer
+
+`.github/workflows/overseer.yml` runs Claude ([claude-code-action](https://github.com/anthropics/claude-code-action))
+on Sundays. It reads the code and the public dashboard files, writes a memo under `overseer/` and may
+make one small change with a test. A second job, with no AI in it, refuses any change outside the
+desk's code and docs, runs the paper-only guard and every test, and only then opens a **draft** pull
+request for you to read and merge or close. Caps per run: $3 of API spend, 30 turns, 25 minutes (at most
+about $13 a month). It uses the same `ANTHROPIC_API_KEY`, and needs Settings > Actions > General >
+"Allow GitHub Actions to create and approve pull requests".
+
 ## The intraday scan and moonshots
 
 - **Intraday** (`npm run desk -- intraday`, every 15 minutes in Actions). From 15 minutes after the open
