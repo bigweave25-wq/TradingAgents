@@ -61,18 +61,18 @@ D below). Until then it says _Unproven_. The backtest line is shown beside it, n
 
 Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `config/desk.json`:
 
-| Rule                                                         | Setting                                                    |
-| ------------------------------------------------------------ | ---------------------------------------------------------- |
-| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                  |
-| Most in one stock (no margin)                                | 25% of the account                                         |
-| Alerts a day                                                 | 3, strongest first                                         |
-| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period |
-| Losing trades a day                                          | 2, then watch-only                                         |
-| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`     |
-| Smallest stock                                               | $5 and 1,000,000 shares a day on average                   |
-| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost  |
-| One entry per stock per day, no re-entry after a stop-out    | always                                                     |
-| Kill switch                                                  | `npm run desk -- kill`                                     |
+| Rule                                                         | Setting                                                          |
+| ------------------------------------------------------------ | ---------------------------------------------------------------- |
+| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                        |
+| Most in one stock (no margin)                                | 25% of the account                                               |
+| Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below) |
+| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period       |
+| Losing trades a day                                          | 2, then watch-only                                               |
+| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`           |
+| Smallest stock                                               | $5 and 1,000,000 shares a day on average                         |
+| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost        |
+| One entry per stock per day, no re-entry after a stop-out    | always                                                           |
+| Kill switch                                                  | `npm run desk -- kill`                                           |
 
 Two more checks sit beside the Risk Desk:
 
@@ -88,6 +88,17 @@ Two more checks sit beside the Risk Desk:
 
 A veto cannot be outvoted. Note: the blueprint's example alert (62 shares of a $42 stock on $10,000)
 is over its own 25% cap, so the Risk Desk sizes that trade at 59 shares.
+
+**The high-conviction extra.** Once the day's 5 alerts are spent, one more may go out that New York
+day, labeled HIGH-CONVICTION EXTRA, only if all of these hold:
+
+- its champion recipe has at least 20 graded alerts averaging +0.3R or better, worst case (grade A);
+- target 1 is at least 3 times the risk;
+- the market mood agrees, and every other Risk Desk rule passes;
+- Ivan's case against finds nothing (verdict ok). With Ivan off, there is no extra.
+
+The bar uses forward results only, never a backtest, so no recipe can meet it until it has a real
+record.
 
 ## Grading
 
@@ -287,7 +298,7 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   so far (Alpaca's free snapshot, IEX prices) to each stock's daily bars and runs the champion rules
   again. A rule that fires now plans an entry past today's high (or low) so far, for the rest of today.
   Each stock and rule gets one idea a day at most, ideas the morning already made are skipped, and the
-  Risk Desk's daily budget of 3 alerts is shared with the morning, so the phone hears only about new
+  Risk Desk's daily budget of 5 alerts is shared with the morning, so the phone hears only about new
   ideas. It needs `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`; without them it only logs taps. An
   intraday idea's paper ticket counts only minutes from its alert on. Intraday ideas keep their own
   record, outside the money gate, until they show one: the backtests never tested mid-session entries.

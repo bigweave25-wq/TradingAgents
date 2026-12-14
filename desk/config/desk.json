@@ -7,7 +7,7 @@
     "riskPerTradePct": 0.5,
     "dailyStopPct": 1.5,
     "weeklyStopPct": 3,
-    "maxAlertsPerDay": 3,
+    "maxAlertsPerDay": 5,
     "maxOpenTrades": 2,
     "maxPositionPct": 25,
     "drawdownHaltPct": 8,

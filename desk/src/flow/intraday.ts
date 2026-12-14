@@ -13,7 +13,7 @@ import { PaperAdapter } from "../exec/paper.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
 import { type Regime, regimeOn, regimeVeto } from "../risk/regime.ts";
 import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
-import { issueAlert, memoProvider } from "./morning.ts";
+import { budgetOnly, highConvictionExtra, issueAlert, memoProvider } from "./morning.ts";
 import { isBenched } from "./selfReview.ts";
 import { deskState } from "./state.ts";
 
@@ -201,6 +201,32 @@ export async function intradayScan(opts: {
     const ruling = c.moonshot ? ruleMoonshot(proposal, state, config) : rule(proposal, state, config);
     result.watchOnly ??= ruling.watchOnly;
     const mood = result.regime ? regimeVeto(proposal.side, result.regime) : null;
+    if (!c.moonshot && !ruling.approved && !mood && budgetOnly(ruling)) {
+      const ctx = {
+        ledger,
+        config,
+        adapter,
+        now,
+        state,
+        regime: result.regime,
+        result,
+        ...(opts.ai ? { ai: opts.ai } : {}),
+      };
+      const extra = await highConvictionExtra(ctx, proposal, c.bars);
+      if (extra) {
+        await issueAlert(ctx, proposal, extra.ruling, c.bars, {
+          recipeName: `${c.recipe.name}, ${preMarket ? "pre-market" : "intraday"}`,
+          agents: "Rico",
+          bucket: "intraday",
+          spottedAt,
+          ...(preMarket ? { preMarket: true } : {}),
+          against: extra.against,
+          extra: true,
+        });
+        state.alertsToday++;
+        continue;
+      }
+    }
     if (!ruling.approved || mood) {
       ledger.addProposal(proposal, ruling.shares, "vetoed");
       const reasons = [...ruling.vetoes, ...(mood ? [mood] : [])];

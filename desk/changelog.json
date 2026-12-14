@@ -154,5 +154,11 @@
     "change": "added",
     "what": "Futures and commodities, through ETF stand-ins",
     "why": "You asked for futures and commodities too. The free data has no futures prices, so 20 liquid ETFs stand in (gold GLD, crude USO, natural gas UNG, Treasuries TLT/IEF/SHY, the dollar UUP, VIX VIXY and more), and every alert says which market it stands in for. They're scanned after the close, at most 2 ideas a day, in their own record outside the stock account and the money gate."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "Daily stock alerts: 5, plus one high-conviction extra",
+    "why": "You asked for 5 a day, and more for a setup the desk is very confident in. The extra is one a day, only for a champion with at least 20 graded alerts averaging +0.3R or better (worst case), a target at least 3x the risk, the market mood agreeing, every other risk rule passing, and Ivan finding nothing against it. Until a recipe earns that record, no extra goes out."
   }
 ]
