@@ -261,8 +261,5 @@ test("desk.json uses the feed's field names, paper only, with nothing private", 
     CONFIG,
     series(10, () => 400, "2024-06-25"),
   );
-  assert.deepEqual(withSpy.vs_spy, {
-    desk_pct: Math.round((55 / CONFIG.account.size) * 10_000) / 100,
-    spy_pct: 0,
-  });
+  assert.deepEqual(withSpy.vs_spy, { desk_pct: Math.round((55 / CONFIG.account.size) * 10_000) / 100, spy_pct: 0 });
 });
