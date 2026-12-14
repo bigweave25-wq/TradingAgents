@@ -264,6 +264,16 @@ Keep `npm run desk -- telegram listen` running on the desk's server so taps are 
 them. If it isn't running, the next `scan` picks up waiting taps first, so a kill switch tapped in the
 meantime still stops that scan's alerts. Telegram keeps waiting taps for about a day.
 
+On GitHub, the **Tap answers** workflow (`.github/workflows/taps.yml`) stops the phone's spinner
+within seconds. Weekdays from 12:03 to about 22:30 UTC, in two shifts, it looks at Telegram every 2
+seconds and answers each new tap from your chat ("Got it. The desk logs your paper trade at its next
+run"). It only peeks: it never marks a tap read and never opens the ledger, so the desk's next run
+logs the tap, changes the buttons and asks why after a pass, as before. It runs on its own machine and
+in its own queue, so scans are never held up; if the desk reads Telegram at the same instant, the desk
+waits a second and tries again. "Run workflow" starts a shift by hand. It needs no secret beyond
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, and costs nothing (Actions minutes are free in a public
+repository). Its log shows only how many taps it answered.
+
 ### Running it on GitHub Actions
 
 `.github/workflows/desk.yml` runs the desk without a server. Weekdays at 12:08 and 13:08 UTC (6:08 AM

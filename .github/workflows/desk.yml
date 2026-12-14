@@ -3,7 +3,8 @@ name: Desk alerts
 # The desk's phone alerts (desk/README.md). Weekday mornings before the open it grades yesterday's
 # ideas, scans the watch list and Mo's moonshot list, and sends the alerts to Telegram. During the
 # session it scans again every 15 minutes on today's prices so far and sends only new ideas. Through the
-# day it logs your Paper trade it, Pass and Kill switch taps. After each run on main it rebuilds the public dashboard on GitHub Pages.
+# day it logs your Paper trade it, Pass and Kill switch taps (the "Tap answers" workflow answers them
+# on the phone within seconds; these runs log them). After each run on main it rebuilds the public dashboard on GitHub Pages.
 # "Run workflow" on the Actions tab runs any of these by hand.
 #
 # Repository secrets (Settings > Secrets and variables > Actions):
@@ -223,7 +224,9 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/desk.yml/enable"
+        run: |
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/desk.yml/enable"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/taps.yml/enable"
 
   # Publishes the dashboard. Pages must be on, with GitHub Actions as its source.
   pages:

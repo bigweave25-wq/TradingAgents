@@ -126,7 +126,14 @@ async function handleTap(
   desk: ButtonDesk,
   tap: NonNullable<TgUpdate["callback_query"]>,
 ): Promise<string | null> {
-  const { ledger, bot, chatId } = desk;
+  const { ledger, chatId } = desk;
+  // The answer only stops the phone's spinner. A tap the quick-tap job already answered, or one too old
+  // to answer, must not stop the logging and the follow-up question after it.
+  const bot = {
+    answerTap: (id: string, text: string) => desk.bot.answerTap(id, text).catch(() => undefined),
+    setButtons: desk.bot.setButtons.bind(desk.bot),
+    send: desk.bot.send.bind(desk.bot),
+  };
   const message = tap.message;
   if (!message || String(message.chat.id) !== chatId) {
     await bot.answerTap(tap.id, "This desk only takes taps from its owner's chat.");
