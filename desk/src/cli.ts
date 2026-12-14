@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. It never trades: you place every order yourself.
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { dayLabel } from "./core/clock.ts";
@@ -9,6 +10,9 @@ import { Ledger } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { DeskConfig, Outcome, Recipe } from "./core/types.ts";
 import { tauric } from "./data/tauric.ts";
+import type { TicketResult } from "./exec/adapter.ts";
+import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
+import { PaperAdapter } from "./exec/paper.ts";
 import { morningScan } from "./flow/morning.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { review } from "./flow/review.ts";
@@ -16,7 +20,9 @@ import { deskState } from "./flow/state.ts";
 import { backtest, shiftDays } from "./lab/backtest.ts";
 import { summarize } from "./lab/stats.ts";
 import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } from "./notify/buttons.ts";
+import { alertCard, cardPng } from "./notify/card.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
+import { buildDashboard } from "./report/dashboard.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
@@ -27,6 +33,7 @@ Paper journal:
   review      grade logged ideas whose session has finished
   journal     every alert and idea with its outcome, and the scoreboard
   status      the paper account, today's limits and the kill switch
+  tickets     every paper ticket, its fill and P&L, and the money gate's score
 Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
   backtest    replay recipes over past prices and record each run in the trial ledger
@@ -36,6 +43,8 @@ Phone alerts (Telegram):
   telegram test      send a test alert, with buttons, to TELEGRAM_CHAT_ID
   telegram listen    keep running to log your Paper trade it, Pass and Kill switch taps
   telegram check     log the taps waiting now, once (for a schedule instead of listen)
+Dashboard:
+  dashboard   write the public dashboard page (--out <dir>, default desk/data/site)
 Safety:
   kill        kill switch: stop all alerts until "resume"
   resume      clear the kill switch and the drawdown halt
@@ -63,6 +72,7 @@ async function main(): Promise<number> {
       to: { type: "string" },
       symbols: { type: "string" },
       trades: { type: "string" },
+      out: { type: "string" },
       send: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -87,6 +97,9 @@ async function main(): Promise<number> {
         return 0;
       case "journal":
         journal(ledger, config, Number(values.days ?? 10));
+        return 0;
+      case "tickets":
+        listTickets(ledger, config);
         return 0;
       case "status":
         status(ledger, config);
@@ -116,8 +129,21 @@ async function main(): Promise<number> {
         });
         return 0;
       }
+      case "dashboard": {
+        const dir = values.out ?? join(DESK_ROOT, "data", "site");
+        let spy: Awaited<ReturnType<typeof tauric.dailyBars>> | null = null;
+        try {
+          spy = await tauric.dailyBars("SPY");
+        } catch (error) {
+          console.error(`  No SPY prices (${(error as Error).message}); the page shows the desk alone.`);
+        }
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "index.html"), buildDashboard(ledger, config, spy));
+        console.log(`Dashboard written to ${join(dir, "index.html")}`);
+        return 0;
+      }
       case "telegram":
-        return await telegram(positionals[1], ledger);
+        return await telegram(positionals[1], ledger, config);
       case "kill":
         ledger.setState("kill_switch", "on");
         console.log('Kill switch on: no alerts until you run "resume".');
@@ -163,6 +189,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
       o: g.worst,
     })),
   );
+  printSettled(result.execution);
   if (result.review.halted)
     console.log(
       `\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high. Run "resume" after a review.`,
@@ -193,7 +220,11 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
     return;
   }
-  const { sent, errors } = await sendAlerts(desk, result.alerts);
+  const { sent, errors } = await sendAlerts(desk, result.alerts, async (alert) => {
+    const proposal = ledger.proposal(alert.proposalId);
+    if (!proposal) throw new Error("idea not in the ledger");
+    return cardPng(alertCard(proposal, await tauric.dailyBars(proposal.symbol), config));
+  });
   for (const e of errors) console.error(`  telegram: ${e}`);
   console.log(`Sent ${sent} of ${result.alerts.length} alerts to Telegram.`);
 }
@@ -238,7 +269,39 @@ Add this line to .env (use another ID above if that isn't you):`);
   return 0;
 }
 
-async function telegram(sub: string | undefined, ledger: Ledger): Promise<number> {
+/** A test card: SPY's real recent bars with made-up levels around the last close, marked TEST. */
+async function testCard(config: DeskConfig): Promise<Uint8Array> {
+  const bars = await tauric.dailyBars("SPY");
+  const last = bars.at(-1);
+  if (!last) throw new Error("no SPY bars");
+  const c = last.close;
+  const entryLow = c * 1.001;
+  const entryHigh = c * 1.003;
+  const stop = c * 0.995;
+  const risk = (entryLow + entryHigh) / 2 - stop;
+  const proposal = {
+    id: "test",
+    runId: "test",
+    recipeId: "test",
+    agent: "rico",
+    symbol: "SPY",
+    side: "long" as const,
+    basedOn: last.date,
+    entryLow,
+    entryHigh,
+    stop,
+    target1: (entryLow + entryHigh) / 2 + 2 * risk,
+    target2: (entryLow + entryHigh) / 2 + 3 * risk,
+    atr: 0,
+    lastClose: c,
+    avgVolume: 0,
+    score: 0,
+    why: "test",
+  };
+  return cardPng(alertCard(proposal, bars, config, true));
+}
+
+async function telegram(sub: string | undefined, ledger: Ledger, config: DeskConfig): Promise<number> {
   if (sub !== "test" && sub !== "listen" && sub !== "check")
     throw new ConfigError("usage: npm run desk -- telegram <chat-id|test|listen|check>");
   const bot = botOrExplain();
@@ -248,8 +311,16 @@ async function telegram(sub: string | undefined, ledger: Ledger): Promise<number
   const name = await bot.botName();
   const desk: ButtonDesk = { ledger, bot, chatId };
   if (sub === "test") {
-    await sendAlert(desk, TEST_ALERT_ID, TEST_ALERT);
-    console.log(`Test alert sent from ${name} to chat ${chatId}. Check your phone.`);
+    let card: Uint8Array | null = null;
+    try {
+      card = await testCard(config);
+    } catch (error) {
+      console.error(`  No chart card (${(error as Error).message}); sending the test as text.`);
+    }
+    await sendAlert(desk, TEST_ALERT_ID, TEST_ALERT, card);
+    console.log(
+      `Test alert${card ? " with its chart card" : ""} sent from ${name} to chat ${chatId}. Check your phone.`,
+    );
     console.log('Run "npm run desk -- telegram listen" to try its buttons; taps on it change nothing.');
     return 0;
   }
@@ -279,7 +350,10 @@ async function telegram(sub: string | undefined, ledger: Ledger): Promise<number
 async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
   const result = await review(ledger, config, tauric);
   for (const e of result.skipped) console.error(`  data: ${e}`);
-  if (result.graded.length === 0) console.log("Nothing new to grade.");
+  const execution = await settleTickets(ledger, PaperAdapter.fromConfig(config), tauric);
+  for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
+  if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
+  printSettled(execution);
   printGraded(
     result.graded.map((g) => ({
       symbol: g.proposal.symbol,
@@ -384,6 +458,78 @@ function status(ledger: Ledger, config: DeskConfig): void {
       `${r.maxAlertsPerDay} alerts a day, ${r.drawdownHaltPct}% drawdown halt`,
   );
   console.log(stop ? `Desk is WATCH-ONLY: ${stop}` : "Desk is live (paper alerts only).");
+  console.log(gateLine(gateScore(ledger.tickets(), config)));
+}
+
+const RESULT_WORDS: Record<TicketResult["status"], string> = {
+  no_fill: "not filled",
+  expired: "expired",
+  stop: "hit stop",
+  target1: "target 1, rest out",
+  target2: "both targets",
+  close: "out at time stop",
+};
+
+function printSettled(execution: SettleResult): void {
+  for (const r of execution.settled) {
+    const symbol = r.ticketId.split(":")[2] ?? r.ticketId;
+    const money = r.fill === null ? "" : `, ${fmtR(r.r)}, ${fmtMoney(r.pnl)}`;
+    console.log(`  paper ticket ${r.tradeDate} ${symbol.padEnd(6)} ${RESULT_WORDS[r.status]}${money}`);
+  }
+  if (execution.cancelled.length)
+    console.log(`  ${execution.cancelled.length} paper tickets cancelled by the kill switch`);
+}
+
+function gateLine(g: GateScore): string {
+  const head = `Money gate: ${g.trades} of ${g.needed} filled paper trades, average ${fmtR(g.avgR)}, P&L ${fmtMoney(g.pnl)}, drawdown ${g.maxDrawdownPct}%`;
+  return g.passed
+    ? `${head}. PASSED: ready to talk about small real money, placed by hand.`
+    : `${head}. Still needs: ${g.missing.join("; ")}.`;
+}
+
+function listTickets(ledger: Ledger, config: DeskConfig): void {
+  const rows = ledger.tickets();
+  if (rows.length === 0) console.log("No paper tickets yet. Each alert files one.");
+  else
+    table(
+      [
+        "Session after",
+        "Symbol",
+        "Side",
+        "Qty",
+        "Entry",
+        "Stop",
+        "Targets",
+        "State",
+        "Fill",
+        "Exit",
+        "R",
+        "P&L",
+      ],
+      rows.map(({ ticket: t, state, result: r, note }) => [
+        t.timeLimit.after,
+        t.symbol,
+        t.action === "buy" ? "buy" : "short",
+        String(t.quantity),
+        `${t.entry.low.toFixed(2)}-${t.entry.high.toFixed(2)}`,
+        t.stop.toFixed(2),
+        t.targets.map((x) => x.price.toFixed(2)).join(" / "),
+        r
+          ? RESULT_WORDS[r.status]
+          : state === "cancelled"
+            ? `cancelled${note ? ` (${note})` : ""}`
+            : "working",
+        r?.fill == null ? "-" : r.fill.toFixed(2),
+        r?.exit == null ? "-" : r.exit.toFixed(2),
+        r ? fmtR(r.r) : "-",
+        r ? fmtMoney(r.pnl) : "-",
+      ]),
+      2,
+    );
+  console.log(`\n${gateLine(gateScore(rows, config))}`);
+  console.log(
+    "Tickets are paper only: the paper engine fills them at the open against real prices. No broker gets them.",
+  );
 }
 
 function listRecipes(ledger: Ledger, recipes: Recipe[]): void {

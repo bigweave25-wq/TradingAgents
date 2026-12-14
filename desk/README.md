@@ -90,6 +90,30 @@ daily bars:
 - R is measured against the planned risk, from the far end of the entry range to the stop.
   Slippage is 0.05% a side.
 
+## Order tickets and the paper engine
+
+The groundwork for automation later, paper only:
+
+- **Tickets** (`src/exec/ticket.ts`). Each alert files a broker-neutral order ticket in the ledger
+  (`tickets` table): symbol, buy or sell short, quantity, entry at the open inside the range, stop,
+  half at each target, and the time limit (the session after the plan, flat by the out-by time). The
+  alert carries it as its `PAPER TICKET:` line, and `npm run desk -- tickets` lists them all.
+- **Position size** is set in `config/desk.json` under `execution`: `"sizing": "risk"` (the Risk
+  Desk's size, the default), `"shares"` with `"shares": 50`, or `"dollars"` with `"dollars": 2500`.
+  A fixed size can be smaller than the Risk Desk's, never larger.
+- **The paper engine** (`src/exec/paper.ts`, `src/exec/engine.ts`) plays each working ticket against
+  the real daily bar of its session with the grader's rules and costs, worst case first, and records
+  the fill, exit, R and P&L. It runs at every `scan` and `review`. A ticket whose session starts after
+  the kill switch went on is cancelled.
+- **The money gate** is scored from those tickets: `execution.gateTrades` filled paper trades (50),
+  a positive average R after costs, and a drawdown under the Risk Desk's halt (8%). `status`, `tickets`
+  and the dashboard show where it stands. Passing it changes nothing by itself; real money stays a
+  person's decision, placed by hand.
+- **Adapters** (`src/exec/adapter.ts`). `ExecutionAdapter` is the one place a venue would plug in:
+  `accept`, `settle` and `cancel` a ticket. The paper adapter is the only one. The desk refuses any
+  adapter that is not paper (`requirePaper`), and `test/guard.test.ts` fails the build if another
+  adapter appears. No broker code, endpoints or keys are in this repository.
+
 ## Recipes: built to grow into the firm
 
 Each strategy is a JSON file in `recipes/`: an agent, a status and its **genes**. A recipe's id is its
@@ -118,10 +142,11 @@ The desk cannot place an order:
 - Every network request goes through `dataFetch` in `src/core/guard.ts`, which allows only `GET`
   requests to market data hosts (`api.tauric.ai`, `data.alpaca.markets`), or `alertFetch`, which
   allows only the bot calls phone alerts need on `api.telegram.org` (`getMe`, `getUpdates`,
-  `sendMessage`, `answerCallbackQuery`, `editMessageReplyMarkup`). No broker
-  trading host is on either list.
+  `sendMessage`, `sendPhoto`, `answerCallbackQuery`, `editMessageReplyMarkup`; only `sendPhoto` may
+  `POST`, to upload the chart card). No broker trading host is on either list.
+- Order tickets go only to the paper adapter; see above.
 - `test/guard.test.ts` fails the build if any desk code calls `fetch` directly or mentions an order
-  endpoint, Alpaca's trading API or Webull.
+  endpoint, Alpaca's trading API or Webull, or if any execution adapter other than paper exists.
 
 ## Phone alerts (Telegram)
 
@@ -139,6 +164,12 @@ failed send is reported and never stops the scan.
 | Pass           | Logs that you passed, then asks why; reply with a few words ("in a meeting") and Coach reads them |
 | Kill switch    | Turns the kill switch on: no alerts until you run `npm run desk -- resume` on the desk            |
 
+Each alert arrives as a chart card: the last 60 daily candles with the entry range in blue, the stop
+in red and both targets in green, plus the ticker, direction, desk member, hold window and the day
+the alert is valid. The alert text is the caption and the buttons sit under it. If a card can't be
+drawn, the alert goes as text. Cards are drawn with resvg and the bundled Inter font
+(`assets/fonts`, SIL Open Font License).
+
 Typing `/kill` to the bot does the same as the Kill switch button. Only taps and replies from
 `TELEGRAM_CHAT_ID` count; anyone else's are ignored. The alert's buttons change to show your choice,
 and `journal` shows each alert's tap and your taps in all.
@@ -155,6 +186,14 @@ to log your taps. The Actions tab's "Run workflow" button runs `telegram test`, 
 `scan`, `status` or `telegram chat-id --send` by hand; the last has the bot send you your chat ID in
 Telegram, so you can set up from a phone and the ID stays out of the public run log. It needs three repository secrets (Settings > Secrets and variables >
 Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+
+After each run on `main` the workflow rebuilds the dashboard (`npm run desk -- dashboard`) and
+publishes it with GitHub Pages: every logged idea with its levels and status (Open, Hit target, Hit
+stop, Expired, Out at time stop) and the paper account's running score against SPY. The repository
+is public, so the page shows only what the desk computes from market data, never taps, pass notes or
+secrets. Turn it on in Settings > Pages with GitHub Actions as the source. The repository's other
+Pages workflow (`pages.yml`, the project site) publishes to the same address when the main README
+changes; the next desk run puts the dashboard back.
 
 The ledger carries over between runs in the Actions cache, separate from any ledger on your own
 machine. GitHub drops a cache after 7 days without a run, so a week with no runs starts a new ledger;
@@ -182,6 +221,7 @@ npm run test:desk
 | 0       | Foundation: ledger, recipes, trial ledger, Risk Desk, paper-only guard    | done  |
 | 1       | Rico v0: morning scan, blueprint-format alerts, paper journal             | done  |
 | 2       | Phone alerts: Telegram bot with Paper trade it, Pass and Kill switch      | done  |
+| 2b      | Chart cards, public dashboard, paper tickets and engine, money gate score | done  |
 | 3       | Theo: walk-forward tests, random-entry baseline, sealed vault             |       |
 | 4       | Alpaca minute bars, then Rico v1: opening range, VWAP reclaim, trend days |       |
 | 5 to 11 | Dex, Hank, Sam, Ivan, Marcus, Coach, Zoe                                  |       |

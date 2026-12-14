@@ -1,0 +1,121 @@
+import { clockLabel, dayLabel } from "../core/clock.ts";
+import type { DeskConfig, ExecutionSettings, Proposal, Side } from "../core/types.ts";
+
+/**
+ * A broker-neutral order ticket: everything a person, the paper engine or a future broker adapter needs
+ * to act on one alert, in plain fields. It says what to do; it never does it. Sending a ticket anywhere
+ * is an adapter's job (exec/adapter.ts), and the only adapter here is the paper one.
+ */
+export interface OrderTicket {
+  /** `ticket:` and the proposal id, so a ticket traces back to its idea and alert. */
+  id: string;
+  alertId: string;
+  proposalId: string;
+  symbol: string;
+  side: Side;
+  action: "buy" | "sell_short";
+  quantity: number;
+  /** How the quantity was set, in words. */
+  sizing: string;
+  /** Dollars lost at the stop if filled at the far end of the range, before costs. */
+  riskDollars: number;
+  /**
+   * Enter at the open if the stock opens inside the range; if it opens short of the range, enter when
+   * price first reaches the near end; if it opens past the far end, the ticket has expired.
+   */
+  entry: { at: "open"; low: number; high: number };
+  stop: number;
+  /** Half the position at the first target, the rest at the second. */
+  targets: { price: number; quantity: number }[];
+  /** Good for the one session after `after`, and flat by `outBy` in the desk's time zone. */
+  timeLimit: { after: string; outBy: string; timezone: string };
+  createdAt: string;
+}
+
+export const DEFAULT_EXECUTION: ExecutionSettings = { sizing: "risk", gateTrades: 50 };
+
+export function executionSettings(config: DeskConfig): ExecutionSettings {
+  return config.execution ?? DEFAULT_EXECUTION;
+}
+
+const usd = (x: number) => `$${x.toFixed(2)}`;
+
+/**
+ * The ticket's size from the position-size setting. The Risk Desk's size is a ceiling: a fixed size can
+ * be smaller, never larger, so no setting can loosen the risk rules.
+ */
+export function ticketQuantity(
+  p: Proposal,
+  riskDeskShares: number,
+  settings: ExecutionSettings,
+): { quantity: number; sizing: string } {
+  const far = p.side === "long" ? p.entryHigh : p.entryLow;
+  if (settings.sizing === "shares") {
+    const asked = settings.shares ?? 0;
+    const quantity = Math.min(asked, riskDeskShares);
+    return {
+      quantity,
+      sizing:
+        quantity < asked
+          ? `fixed ${asked} shares, cut to the Risk Desk's ${riskDeskShares}`
+          : `fixed ${asked} shares`,
+    };
+  }
+  if (settings.sizing === "dollars") {
+    const dollars = settings.dollars ?? 0;
+    const asked = Math.floor(dollars / far);
+    const quantity = Math.min(asked, riskDeskShares);
+    return {
+      quantity,
+      sizing:
+        quantity < asked
+          ? `$${dollars} of stock, cut to the Risk Desk's ${riskDeskShares} shares`
+          : `$${dollars} of stock`,
+    };
+  }
+  return { quantity: riskDeskShares, sizing: "the Risk Desk's size" };
+}
+
+/** Turns an approved idea into its ticket. */
+export function buildTicket(
+  p: Proposal,
+  riskDeskShares: number,
+  config: DeskConfig,
+  createdAt: string,
+): OrderTicket {
+  const { quantity, sizing } = ticketQuantity(p, riskDeskShares, executionSettings(config));
+  const far = p.side === "long" ? p.entryHigh : p.entryLow;
+  const half = Math.floor(quantity / 2);
+  return {
+    id: `ticket:${p.id}`,
+    alertId: `alert:${p.id}`,
+    proposalId: p.id,
+    symbol: p.symbol,
+    side: p.side,
+    action: p.side === "long" ? "buy" : "sell_short",
+    quantity,
+    sizing,
+    riskDollars: Math.round(quantity * Math.abs(far - p.stop) * 100) / 100,
+    entry: { at: "open", low: p.entryLow, high: p.entryHigh },
+    stop: p.stop,
+    targets: [
+      { price: p.target1, quantity: half },
+      { price: p.target2, quantity: quantity - half },
+    ],
+    timeLimit: { after: p.basedOn, outBy: config.outBy, timezone: config.timezoneLabel },
+    createdAt,
+  };
+}
+
+/** The ticket in one line, for the alert. */
+export function ticketLine(t: OrderTicket): string {
+  const verb = t.action === "buy" ? "BUY" : "SELL SHORT";
+  const out = t.action === "buy" ? "sell" : "cover";
+  const [t1, t2] = t.targets;
+  return [
+    `PAPER TICKET: ${verb} ${t.quantity} ${t.symbol} at the open inside ${usd(t.entry.low)}-${usd(t.entry.high)},`,
+    `stop ${usd(t.stop)}, ${out} ${t1?.quantity} at ${usd(t1?.price ?? 0)} and ${t2?.quantity} at ${usd(t2?.price ?? 0)},`,
+    `flat by ${clockLabel(t.timeLimit.outBy)} ${t.timeLimit.timezone} on the session after ${dayLabel(t.timeLimit.after)}.`,
+    "The paper engine fills and scores it; no broker gets it.",
+  ].join(" ");
+}

@@ -1,5 +1,6 @@
 import { clockLabel, dayLabel } from "../core/clock.ts";
 import type { DeskConfig, Proposal } from "../core/types.ts";
+import { type OrderTicket, ticketLine } from "../exec/ticket.ts";
 import type { RiskRuling } from "../risk/riskDesk.ts";
 import type { SetupRecord } from "./record.ts";
 
@@ -23,6 +24,7 @@ export function formatAlert(
   equity: number,
   record: SetupRecord,
   agents: string,
+  ticket?: OrderTicket,
 ): string {
   const long = p.side === "long";
   const tz = config.timezoneLabel;
@@ -40,10 +42,13 @@ export function formatAlert(
     `STOP: ${long ? "sell" : "buy back"} everything if it trades at ${usd(p.stop)}`,
     `TARGET: ${long ? "sell" : "cover"} half at ${usd(p.target1)}, the rest at ${usd(p.target2)}`,
     `OUT BY: ${clockLabel(config.outBy)} ${tz} no matter what`,
-    `SIZE: ${ruling.shares} shares = ${usd(ruling.riskDollars)} at risk (${config.risk.riskPerTradePct}% of ${whole(equity)})`,
+    ticket && ticket.quantity !== ruling.shares
+      ? `SIZE: ${ticket.quantity} shares = ${usd(ticket.riskDollars)} at risk (${ticket.sizing}; the Risk Desk allows ${ruling.shares})`
+      : `SIZE: ${ruling.shares} shares = ${usd(ruling.riskDollars)} at risk (${config.risk.riskPerTradePct}% of ${whole(equity)})`,
     `CONFIDENCE: ${confidence}${backtest}`,
     `WHY: ${p.why}`,
     `NOT YET CHECKED: ${NOT_YET_CHECKED.join(", ")}`,
+    ...(ticket ? [ticketLine(ticket)] : []),
     `For the session after ${dayLabel(p.basedOn)}. If it opens past ${usd(long ? p.entryHigh : p.entryLow)}, this alert has expired. Paper only: nothing is ordered.`,
   ].join("\n");
 }

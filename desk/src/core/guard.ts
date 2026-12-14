@@ -28,7 +28,7 @@ export function dataFetch(url: string, headers: Record<string, string> = {}): Pr
 
 /**
  * The phone-alert host and the only bot calls the desk makes there: who am I, read taps and replies,
- * send text, acknowledge a tap, and swap an alert's buttons once you've chosen.
+ * send text or a chart card, acknowledge a tap, and swap an alert's buttons once you've chosen.
  */
 export const ALERT_HOST = "api.telegram.org";
 export const ALERT_METHODS: ReadonlySet<string> = new Set([
@@ -37,23 +37,29 @@ export const ALERT_METHODS: ReadonlySet<string> = new Set([
   "sendMessage",
   "answerCallbackQuery",
   "editMessageReplyMarkup",
+  "sendPhoto",
 ]);
 
-/** Throws unless the request is a GET to one of the allowed Telegram bot methods. */
+/** The one bot call that may POST: a chart card is a file upload, which GET can't carry. */
+export const ALERT_POST_METHODS: ReadonlySet<string> = new Set(["sendPhoto"]);
+
+/** Throws unless the request is one of the allowed Telegram bot calls: GET, or POST for sendPhoto. */
 export function checkAlertRequest(url: string, method = "GET"): URL {
   const parsed = new URL(url);
-  if (method.toUpperCase() !== "GET") {
-    throw new GuardError(`paper-only guard: ${method} ${parsed.host} refused`);
-  }
   const call = /^\/bot[^/]+\/([A-Za-z]+)$/.exec(parsed.pathname)?.[1];
   if (parsed.protocol !== "https:" || parsed.host !== ALERT_HOST || !call || !ALERT_METHODS.has(call)) {
     throw new GuardError(`paper-only guard: ${call ?? "that call"} is not a Telegram call the desk may make`);
   }
+  const verb = method.toUpperCase();
+  if (verb !== "GET" && !(verb === "POST" && ALERT_POST_METHODS.has(call))) {
+    throw new GuardError(`paper-only guard: ${method} ${call} refused`);
+  }
   return parsed;
 }
 
-/** `fetch` for phone alerts: GET only, the Telegram bot methods above only. */
-export function alertFetch(url: string): Promise<Response> {
-  checkAlertRequest(url, "GET");
-  return fetch(url, { method: "GET" });
+/** `fetch` for phone alerts: the Telegram bot calls above only, GET except a sendPhoto upload. */
+export function alertFetch(url: string, init: { method?: string; body?: FormData } = {}): Promise<Response> {
+  const method = init.method ?? "GET";
+  checkAlertRequest(url, method);
+  return fetch(url, init.body ? { method, body: init.body } : { method });
 }

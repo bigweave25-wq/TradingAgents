@@ -1,0 +1,325 @@
+// The public dashboard: every idea the desk has logged, its levels and status, and the paper
+// account's running score against SPY. The repository is public, so the page shows only what the desk
+// computes from market data: no taps, pass notes, chat IDs or keys. Paper only; nothing is ordered.
+import type { GradedRow, Ledger, ProposalRow, TicketRow } from "../core/db.ts";
+import type { Bar, DeskConfig, Outcome, OutcomeStatus } from "../core/types.ts";
+import { gateScore } from "../exec/engine.ts";
+
+export type IdeaStatus = "Open" | "Hit target" | "Hit stop" | "Expired" | "Out at time stop";
+
+/** The status shown for an idea: graded worst case, or Open while its session hasn't been graded. */
+export function ideaStatus(worst: Outcome | null): IdeaStatus {
+  if (!worst) return "Open";
+  switch (worst.status) {
+    case "target1":
+    case "target2":
+      return "Hit target";
+    case "stop":
+      return "Hit stop";
+    case "expired":
+    case "no_fill":
+      return "Expired";
+    case "close":
+      return "Out at time stop";
+  }
+}
+
+export interface ScorePoint {
+  date: string;
+  /** Paper account change since the start, in percent. */
+  desk: number;
+  /** SPY's change over the same span, in percent, or null without SPY data for that day. */
+  spy: number | null;
+}
+
+/**
+ * The paper account against SPY, one point per graded session. Only alerts count toward the account,
+ * graded worst case, as in the journal. SPY is measured from the close the first alert was planned on.
+ */
+export function scoreSeries(graded: GradedRow[], config: DeskConfig, spy: Bar[] | null): ScorePoint[] {
+  const alerts = graded.filter((g) => g.alerted);
+  const first = alerts[0];
+  if (!first) return [];
+  const spyClose = new Map((spy ?? []).map((b) => [b.date, b.close]));
+  const base = spyClose.get(first.proposal.basedOn) ?? null;
+  const byDate = new Map<string, number>();
+  for (const g of alerts) byDate.set(g.worst.tradeDate, (byDate.get(g.worst.tradeDate) ?? 0) + g.worst.pnl);
+  const points: ScorePoint[] = [{ date: first.proposal.basedOn, desk: 0, spy: base === null ? null : 0 }];
+  let pnl = 0;
+  for (const date of [...byDate.keys()].sort()) {
+    pnl += byDate.get(date) ?? 0;
+    const close = spyClose.get(date);
+    points.push({
+      date,
+      desk: (pnl / config.account.size) * 100,
+      spy: base !== null && close !== undefined ? (close / base - 1) * 100 : null,
+    });
+  }
+  return points;
+}
+
+const esc = (s: string) =>
+  s.replace(
+    /[&<>"']/g,
+    (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch,
+  );
+const pct = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}%`;
+const r = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}R`;
+const px = (x: number) => x.toFixed(2);
+const money = (x: number) =>
+  `${x < 0 ? "-" : ""}$${Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function chartSvg(points: ScorePoint[]): string {
+  if (points.length < 2) return `<p class="empty">The chart starts once the first alert is graded.</p>`;
+  const W = 720;
+  const H = 260;
+  const L = 84;
+  const R = 12;
+  const T = 14;
+  const B = 42;
+  const values = points.flatMap((p) => [p.desk, ...(p.spy === null ? [] : [p.spy])]);
+  let lo = Math.min(0, ...values);
+  let hi = Math.max(0, ...values);
+  const pad = (hi - lo) * 0.1 || 1;
+  lo -= pad;
+  hi += pad;
+  const x = (i: number) => L + (i / (points.length - 1)) * (W - L - R);
+  const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const path = (pick: (p: ScorePoint) => number | null) =>
+    points
+      .map((p, i) => [i, pick(p)] as const)
+      .filter(([, v]) => v !== null)
+      .map(([i, v], k) => `${k ? "L" : "M"}${x(i).toFixed(1)},${y(v as number).toFixed(1)}`)
+      .join("");
+  const ticks = [lo, (lo + hi) / 2, hi].map(
+    (v) =>
+      `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="grid"/>` +
+      `<text x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" class="tick">${v.toFixed(1)}%</text>`,
+  );
+  const last = points.at(-1) as ScorePoint;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Paper account ${pct(last.desk)} against SPY ${last.spy === null ? "unknown" : pct(last.spy)} since ${esc(points[0]?.date ?? "")}">
+${ticks.join("\n")}
+<line x1="${L}" x2="${W - R}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" class="zero"/>
+<path d="${path((p) => p.spy)}" class="spy"/>
+<path d="${path((p) => p.desk)}" class="desk"/>
+<text x="${L}" y="${H - 8}" class="tick">${esc(points[0]?.date ?? "")}</text>
+<text x="${W - R}" y="${H - 8}" text-anchor="end" class="tick">${esc(last.date)}</text>
+</svg>`;
+}
+
+export interface DashboardInput {
+  ideas: ProposalRow[];
+  graded: GradedRow[];
+  config: DeskConfig;
+  spy: Bar[] | null;
+  generatedAt: Date;
+  /** Paper tickets; their fills and P&L score the money gate. */
+  tickets?: TicketRow[];
+}
+
+const RESULT_LABEL: Record<OutcomeStatus, string> = {
+  no_fill: "Not filled",
+  expired: "Expired",
+  stop: "Hit stop",
+  target1: "Hit target",
+  target2: "Hit target",
+  close: "Out at time stop",
+};
+
+/** The money gate's progress and every paper ticket. */
+function ticketsSection(tickets: TicketRow[], config: DeskConfig): string {
+  const g = gateScore(tickets, config);
+  const share = Math.min(1, g.trades / g.needed);
+  const toneOf = (v: number | null) => (v === null ? "" : v >= 0 ? "pos" : "neg");
+  const rows = [...tickets]
+    .sort((a, b) => b.ticket.timeLimit.after.localeCompare(a.ticket.timeLimit.after))
+    .map(({ ticket: t, state, result: res }) => {
+      const label = res ? RESULT_LABEL[res.status] : state === "cancelled" ? "Cancelled" : "Working";
+      const cls = label.toLowerCase().replace(/ /g, "-");
+      const [t1, t2] = t.targets;
+      const filled = res && res.fill !== null;
+      return `<tr>
+<td>${esc(t.timeLimit.after)}</td><td class="sym">${esc(t.symbol)}</td>
+<td><span class="status ${cls}">${label}</span></td>
+<td class="num">${filled ? r(res.r) : ""}</td>
+<td class="num ${filled ? toneOf(res.pnl) : ""}">${filled ? money(res.pnl) : ""}</td>
+<td>${t.action === "buy" ? "Buy" : "Sell short"} ${t.quantity}</td>
+<td class="num">${px(t.entry.low)}–${px(t.entry.high)}</td><td class="num">${px(t.stop)}</td>
+<td class="num">${t1?.quantity ?? 0} @ ${px(t1?.price ?? 0)} / ${t2?.quantity ?? 0} @ ${px(t2?.price ?? 0)}</td>
+<td class="num">${filled && res.fill !== null ? px(res.fill) : ""}</td><td class="num">${filled && res.exit !== null ? px(res.exit) : ""}</td>
+</tr>`;
+    });
+  return `<h2>Paper tickets and the money gate</h2>
+<div class="card gate">
+<div class="gate-head"><strong>${g.trades} of ${g.needed}</strong> filled paper trades${g.passed ? ' <span class="status hit-target">Gate passed</span>' : ""}</div>
+<div class="bar"><span style="width:${(share * 100).toFixed(1)}%"></span></div>
+<div class="tiles">
+<div class="tile"><div class="label">Average R</div><div class="value ${toneOf(g.avgR)}">${g.avgR === null ? "–" : r(g.avgR)}</div></div>
+<div class="tile"><div class="label">Paper P&amp;L</div><div class="value ${g.trades ? toneOf(g.pnl) : ""}">${g.trades ? money(g.pnl) : "–"}</div></div>
+<div class="tile"><div class="label">Win rate</div><div class="value">${g.winRate === null ? "–" : `${Math.round(g.winRate * 100)}%`}</div></div>
+<div class="tile"><div class="label">Max drawdown</div><div class="value">${g.maxDrawdownPct}%</div></div>
+</div>
+<p class="sub">${g.passed ? "Every condition is met. Real money stays a decision for a person, placed by hand." : `Still needs: ${esc(g.missing.join("; "))}.`} ${g.working} working, ${g.unfilled} never filled, ${g.cancelled} cancelled.</p>
+</div>
+${
+  rows.length
+    ? `<div class="wrap" style="margin-top:12px"><table>
+<thead><tr><th>Session after</th><th>Symbol</th><th>Result</th><th>R</th><th>P&amp;L</th><th>Ticket</th><th>Entry at open</th><th>Stop</th><th>Targets</th><th>Fill</th><th>Exit</th></tr></thead>
+<tbody>
+${rows.join("\n")}
+</tbody></table></div>`
+    : `<p class="empty">No paper tickets yet. Each alert files one.</p>`
+}`;
+}
+
+export function dashboardHtml({
+  ideas,
+  graded,
+  config,
+  spy,
+  generatedAt,
+  tickets = [],
+}: DashboardInput): string {
+  const byId = new Map(graded.map((g) => [g.proposal.id, g]));
+  const points = scoreSeries(graded, config, spy);
+  const last = points.at(-1);
+  const alerts = graded.filter((g) => g.alerted);
+  const filled = alerts.filter((g) => g.worst.fill !== null);
+  const wins = filled.filter((g) => g.worst.r > 0).length;
+  const totalR = alerts.reduce((s, g) => s + g.worst.r, 0);
+  const vsSpy = last && last.spy !== null ? last.desk - last.spy : null;
+
+  const tile = (label: string, value: string, tone = "") =>
+    `<div class="tile"><div class="label">${label}</div><div class="value ${tone}">${value}</div></div>`;
+  const tone = (v: number | null | undefined) =>
+    v === null || v === undefined ? "" : v >= 0 ? "pos" : "neg";
+
+  const kind = { alerted: "Alert", vetoed: "Turned down", shadow: "Shadow" } as const;
+  const rows = [...ideas]
+    .sort((a, b) =>
+      a.basedOn === b.basedOn ? a.symbol.localeCompare(b.symbol) : b.basedOn.localeCompare(a.basedOn),
+    )
+    .map((p) => {
+      const g = byId.get(p.id);
+      const status = ideaStatus(g?.worst ?? null);
+      const cls = status.toLowerCase().replace(/ /g, "-");
+      const rCell = g && g.worst.fill !== null ? r(g.worst.r) : "";
+      return `<tr class="${p.status}">
+<td>${esc(p.basedOn)}</td><td class="sym">${esc(p.symbol)}</td>
+<td><span class="status ${cls}">${status}</span></td>
+<td class="num ${rCell ? tone(g?.worst.r) : ""}">${rCell}</td>
+<td>${p.side === "long" ? "Long" : "Short"}</td>
+<td class="num">${px(p.entryLow)}–${px(p.entryHigh)}</td><td class="num">${px(p.stop)}</td>
+<td class="num">${px(p.target1)} / ${px(p.target2)}</td>
+<td>${kind[p.status]}</td><td>${esc(p.agent.charAt(0).toUpperCase() + p.agent.slice(1))}</td>
+</tr>`;
+    });
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk Paper Journal</title>
+<meta name="description" content="Every idea the paper trading desk has logged, its levels and status, and its running score against SPY. Paper only.">
+<style>
+:root { color-scheme: dark; --bg:#0b0f17; --panel:#111827; --line:#1f2937; --text:#e5e7eb; --muted:#9ca3af;
+  --pos:#22c55e; --neg:#ef4444; --entry:#60a5fa; --spy:#9ca3af; --warn:#f59e0b; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width:1100px; margin:0 auto; padding:24px 16px 48px; }
+h1 { font-size:26px; margin:0 0 4px; }
+h2 { font-size:18px; margin:32px 0 12px; }
+.sub { color:var(--muted); margin:0; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-top:20px; }
+.tile { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+.label { color:var(--muted); font-size:13px; }
+.value { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+.pos { color:var(--pos); } .neg { color:var(--neg); }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
+svg { width:100%; height:auto; display:block; }
+.grid { stroke:var(--line); } .zero { stroke:#374151; stroke-dasharray:4 4; }
+.tick { fill:var(--muted); font-size:12px; }
+.desk { fill:none; stroke:var(--pos); stroke-width:2.5; } .spy { fill:none; stroke:var(--spy); stroke-width:2; stroke-dasharray:6 4; }
+.legend { display:flex; gap:18px; color:var(--muted); font-size:13px; margin-top:8px; }
+.legend i { display:inline-block; width:18px; height:3px; vertical-align:middle; margin-right:6px; }
+.wrap { overflow-x:auto; border:1px solid var(--line); border-radius:12px; }
+table { border-collapse:collapse; width:100%; min-width:860px; font-variant-numeric:tabular-nums; }
+th, td { padding:9px 12px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+th { background:var(--panel); color:var(--muted); font-weight:600; font-size:13px; position:sticky; top:0; }
+td.num { text-align:right; } td.sym { font-weight:700; }
+tr.vetoed td, tr.shadow td { color:var(--muted); }
+.status { padding:2px 9px; border-radius:999px; font-size:13px; font-weight:600; background:var(--line); }
+.status.hit-target { background:rgba(34,197,94,.18); color:var(--pos); }
+.status.hit-stop { background:rgba(239,68,68,.18); color:var(--neg); }
+.status.open { background:rgba(96,165,250,.18); color:var(--entry); }
+.status.expired, .status.out-at-time-stop { color:var(--muted); }
+.empty { color:var(--muted); }
+.gate-head { font-size:16px; }
+.bar { height:10px; background:var(--line); border-radius:999px; overflow:hidden; margin:10px 0 4px; }
+.bar span { display:block; height:100%; background:var(--entry); }
+.gate .tiles { margin-top:12px; }
+.status.working { background:rgba(96,165,250,.18); color:var(--entry); }
+.status.not-filled, .status.cancelled { color:var(--muted); }
+footer { color:var(--muted); font-size:13px; margin-top:28px; }
+@media (max-width:600px) { th, td { padding:8px 7px; } .tick { font-size:26px; } .desk { stroke-width:4; } .spy { stroke-width:3; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Desk paper journal</h1>
+<p class="sub">Every idea the desk has logged. Paper only: no orders are placed. Updated ${esc(generatedAt.toISOString().slice(0, 16).replace("T", " "))} UTC.</p>
+
+<div class="tiles">
+${tile("Paper account", last ? pct(last.desk) : "–", tone(last?.desk))}
+${tile("SPY, same span", last && last.spy !== null ? pct(last.spy) : "–", tone(last?.spy))}
+${tile("Desk vs SPY", vsSpy === null ? "–" : pct(vsSpy), tone(vsSpy))}
+${tile("Total R, alerts", alerts.length ? r(totalR) : "–", alerts.length ? tone(totalR) : "")}
+${tile("Win rate", filled.length ? `${Math.round((wins / filled.length) * 100)}% of ${filled.length}` : "–")}
+</div>
+
+<h2>Running score against SPY</h2>
+<div class="card">
+${chartSvg(points)}
+<div class="legend"><span><i style="background:var(--pos)"></i>Paper account</span><span><i style="background:var(--spy)"></i>SPY</span></div>
+</div>
+
+${ticketsSection(tickets, config)}
+
+<h2>Every logged idea</h2>
+${
+  rows.length
+    ? `<div class="wrap"><table>
+<thead><tr><th>Planned on</th><th>Symbol</th><th>Status</th><th>R</th><th>Side</th><th>Entry</th><th>Stop</th><th>Targets</th><th>Type</th><th>Desk member</th></tr></thead>
+<tbody>
+${rows.join("\n")}
+</tbody></table></div>`
+    : `<p class="empty">No ideas logged yet. The first morning scan adds them.</p>`
+}
+
+<footer>
+<p>Alerts count toward the paper account; ideas the Risk Desk turned down and shadow ideas from challenger recipes are graded too but never traded. Each idea is graded from the daily bar of the session after the day it was planned on. A daily bar can't show whether the high or the low came first, so the grade is the worst case: the stop counts whenever the day reached it. Expired means the stock opened past the entry range or never reached it. Out at time stop means it was still open at the out-by time; the day's close stands in for that price.</p>
+<p>Each alert files a broker-neutral paper ticket. The paper engine fills it at the open if the stock opens inside the entry range, or when price first reaches it; sells half at the first target and the rest at the second; and is out at the stop or the time stop. Like the grades, it takes the stop first whenever the day reached it. The money gate counts filled paper tickets only. No ticket is ever sent to a broker.</p>
+<p>Not investment advice. Generated by the desk in this repository.</p>
+</footer>
+</main>
+</body>
+</html>
+`;
+}
+
+export function buildDashboard(
+  ledger: Ledger,
+  config: DeskConfig,
+  spy: Bar[] | null,
+  now = new Date(),
+): string {
+  return dashboardHtml({
+    ideas: ledger.proposals(),
+    graded: ledger.graded(),
+    config,
+    spy,
+    generatedAt: now,
+    tickets: ledger.tickets(),
+  });
+}

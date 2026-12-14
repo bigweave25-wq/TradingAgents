@@ -149,4 +149,20 @@ export interface DeskConfig {
   risk: RiskLimits;
   costs: { slippageBps: number; commissionPerShare: number };
   watchlist: string[];
+  /** How paper tickets are sized and how many settled trades the money gate needs. Optional. */
+  execution?: ExecutionSettings;
+}
+
+/**
+ * The position-size setting for paper tickets. "risk" takes the Risk Desk's size; "shares" and
+ * "dollars" ask for a fixed size, which is never allowed above the Risk Desk's size.
+ */
+export interface ExecutionSettings {
+  sizing: "risk" | "shares" | "dollars";
+  /** For sizing "shares". */
+  shares?: number;
+  /** For sizing "dollars": the position's value at the entry price. */
+  dollars?: number;
+  /** Filled paper trades the money gate needs before real money is even discussed. */
+  gateTrades: number;
 }

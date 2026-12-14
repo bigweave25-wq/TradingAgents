@@ -51,6 +51,16 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
       fail(`risk.${key} must be a number`);
   }
+  const ex = config.execution;
+  if (ex !== undefined) {
+    if (!["risk", "shares", "dollars"].includes(ex.sizing))
+      fail('"execution.sizing" must be risk, shares or dollars');
+    if (ex.sizing === "shares" && !(Number.isInteger(ex.shares) && (ex.shares ?? 0) > 0))
+      fail('"execution.shares" must be a whole number above 0');
+    if (ex.sizing === "dollars" && !((ex.dollars ?? 0) > 0)) fail('"execution.dollars" must be above 0');
+    if (!(Number.isInteger(ex.gateTrades) && ex.gateTrades > 0))
+      fail('"execution.gateTrades" must be a whole number above 0');
+  }
   config.watchlist = config.watchlist.map((s) => s.toUpperCase());
   return config;
 }
