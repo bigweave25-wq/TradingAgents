@@ -182,7 +182,8 @@ meantime still stops that scan's alerts. Telegram keeps waiting taps for about a
 
 `.github/workflows/desk.yml` runs the desk without a server. Weekdays at 13:08 UTC (6:08 AM MT in
 winter, 7:08 in summer) it runs `scan`, and hourly from 14:17 to 22:17 UTC it runs `telegram check`
-to log your taps. The Actions tab's "Run workflow" button runs `telegram test`, `telegram check`,
+to log your taps. It also checks taps at 02:47 UTC every night and 14:47 UTC at weekends, so no tap
+waits longer than Telegram's one-day limit. The Actions tab's "Run workflow" button runs `telegram test`, `telegram check`,
 `scan`, `status` or `telegram chat-id --send` by hand; the last has the bot send you your chat ID in
 Telegram, so you can set up from a phone and the ID stays out of the public run log. It needs three repository secrets (Settings > Secrets and variables >
 Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
