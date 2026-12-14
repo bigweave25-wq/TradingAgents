@@ -45,6 +45,10 @@ on:
     - cron: "47 14 * * 0,6"
     # The strategy league and the research scout, Saturday mornings.
     - cron: "23 9 * * 6"
+  # A merge that changes the desk rebuilds the dashboard at once (and switches the schedule back on).
+  push:
+    branches: [main]
+    paths: [desk/**, .github/workflows/desk.yml]
   workflow_dispatch:
     inputs:
       command:
@@ -123,6 +127,7 @@ jobs:
         env:
           COMMAND: >-
             ${{ github.event_name == 'workflow_dispatch' && inputs.command ||
+            github.event_name == 'push' && 'status' ||
             ((github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5') && 'scan' ||
             ((github.event.schedule == '*/15 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '*/15 14-20 * * 1-5') && 'intraday' ||
             (github.event.schedule == '23 9 * * 6' && 'weekly' || 'telegram check'))) }}
@@ -169,7 +174,8 @@ jobs:
         id: pack
         if: >-
           always() && github.ref == 'refs/heads/main' && hashFiles('desk/data/desk.db') != '' &&
-          (github.event.schedule == '8 13 * * 1-5' || github.event_name == 'workflow_dispatch')
+          (github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5' ||
+          github.event_name == 'workflow_dispatch')
         env:
           PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
         run: |
@@ -189,10 +195,14 @@ jobs:
           path: ${{ steps.pack.outputs.path }}
           retention-days: 90
 
-  # GitHub switches off scheduled workflows in a public repository after 60 days without a commit.
-  # Re-enabling this workflow through the API each morning resets that clock, with no commits.
+  # GitHub switches off scheduled workflows in a public repository after 60 days without a commit, and
+  # in a fork it starts with them off. Re-enabling this workflow through the API each morning, on each
+  # merge and on each run by hand resets that clock and switches the schedule on, with no commits.
   keepalive:
-    if: github.event.schedule == '8 13 * * 1-5'
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event.schedule == '8 12 * * 1-5' ||
+      github.event.schedule == '8 13 * * 1-5' || github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
