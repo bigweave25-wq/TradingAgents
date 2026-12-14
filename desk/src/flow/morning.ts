@@ -17,7 +17,7 @@ import { type Regime, regimeLine, regimeOn, regimeVeto } from "../risk/regime.ts
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { formatAlert } from "./alert.ts";
 import { MIN_GRADED, recipeRecord } from "./record.ts";
-import { type ReviewResult, review } from "./review.ts";
+import { holdsOf, type ReviewResult, review } from "./review.ts";
 import { isBenched, type SelfReviewNote, selfReview } from "./selfReview.ts";
 import { deskState } from "./state.ts";
 
@@ -83,7 +83,7 @@ export async function morningScan(opts: {
   const now = opts.now ?? new Date();
   const adapter = opts.adapter ?? PaperAdapter.fromConfig(config);
   const provider = memoProvider(opts.provider);
-  const reviewed = await review(ledger, config, provider, now);
+  const reviewed = await review(ledger, config, provider, now, null, holdsOf(recipes));
   const execution = await settleTickets(ledger, adapter, provider, now);
 
   const dataErrors = [...new Set([...reviewed.skipped, ...execution.skipped])];

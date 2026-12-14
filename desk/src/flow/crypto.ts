@@ -4,7 +4,7 @@ import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
-import { type ReviewResult, review } from "./review.ts";
+import { holdsOf, type ReviewResult, review } from "./review.ts";
 
 export interface SideIdea {
   proposal: Proposal;
@@ -107,7 +107,7 @@ interface ScanOpts {
 async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
   const { ledger, config } = opts;
   const now = opts.now ?? new Date();
-  const reviewed = await review(ledger, config, opts.provider, now);
+  const reviewed = await review(ledger, config, opts.provider, now, null, holdsOf(opts.recipes));
   const result: SideResult = {
     review: reviewed,
     day: null,

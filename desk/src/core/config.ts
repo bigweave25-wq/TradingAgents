@@ -157,6 +157,11 @@ export function loadRecipes(dir = join(DESK_ROOT, "recipes")): Recipe[] {
       fail('"genes.anchor" must be range or open');
     if (anchor === "open" && raw.status === "champion")
       fail('"genes.anchor": "open" runs as a challenger only: alerts quote a price range, not "at the open"');
+    const hold = raw.genes.holdDays;
+    if (hold !== undefined && !(Number.isInteger(hold) && hold >= 1 && hold <= 10))
+      fail('"genes.holdDays" must be a whole number from 1 to 10');
+    if ((hold ?? 1) > 1 && raw.status === "champion")
+      fail('"genes.holdDays" above 1 runs as a challenger only: alerts and tickets are day trades for now');
     recipes.push({ ...raw, id: recipeId(raw.name, raw.genes) });
   }
   const names = new Set<string>();

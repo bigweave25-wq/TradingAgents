@@ -387,6 +387,14 @@ Turn one seat off with `"ai": { "seats": { "coach": false } }`.
 **To turn them on:** add the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables >
 Actions). Nothing else changes; without it the desk runs exactly as before.
 
+**Specialists, the panel vote and hold lengths.** Every recipe is a specialist (one setup, one side,
+one hold) with challengers bred underneath it. Each alert carries a PANEL line: how many other
+strategies flagged the same stock that morning, and on which side. Swing siblings of the champions hold
+2, 3 or 5 sessions (wider 1.5 ATR stop, targets at 2R and 4R, flat at the last close); they are graded
+only, and each Saturday a HOLD LENGTHS board compares them with day trades. Backtests also split results
+by quarter of the year. How it all fits, and why the AI never promotes its own ideas:
+[docs/self-improvement.md](docs/self-improvement.md).
+
 **Market-trend skills.** The free claude-trading-skills pack (tradermonty/claude-trading-skills on
 GitHub) is a set of Claude skills for reading market trends in your own Claude sessions. It isn't
 copied into this repository: install it in Claude following its own README.
