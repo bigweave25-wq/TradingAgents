@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { aiFetch } from "../core/guard.ts";
 import type { Bar, Proposal } from "../core/types.ts";
+import type { SeatBudget } from "./seats.ts";
 
 /**
  * Ivan, the case against. Before an alert goes out he is shown the plan and the recent bars and asked
@@ -17,6 +18,8 @@ export interface IvanOptions {
   model: string;
   /** For tests: stands in for the API call. */
   create?: (params: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message>;
+  /** The AI seats' monthly budget (agents/seats.ts): Ivan is one of the eight and spends from it. */
+  budget?: SeatBudget;
 }
 
 const SCHEMA = {
@@ -59,6 +62,7 @@ export async function caseAgainst(
   opts: IvanOptions,
 ): Promise<CaseAgainst | null> {
   if (!opts.apiKey && !opts.create) return null;
+  if (opts.budget && !opts.budget.allowed()) return null;
   const create =
     opts.create ??
     ((params: Anthropic.MessageCreateParamsNonStreaming) =>
@@ -73,6 +77,7 @@ export async function caseAgainst(
       output_config: { format: { type: "json_schema", schema: SCHEMA } },
       messages: [{ role: "user", content: describePlan(p, bars, market) }],
     });
+    opts.budget?.record(response.usage);
     if (response.stop_reason === "refusal") return null;
     const text = response.content.find((b) => b.type === "text");
     if (text?.type !== "text") return null;

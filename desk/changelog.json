@@ -214,5 +214,35 @@
     "change": "added",
     "what": "Tap answers: buttons respond within seconds",
     "why": "You asked for the Paper trade it, Pass and Kill switch buttons to stop spinning. A separate free GitHub job answers each tap within seconds through the trading day; the desk's next run still logs it as before. It runs apart from the scans, so it doesn't slow them. A desk run now also logs a tap, and sends the follow-up question, even when the tap was already answered or too old to answer."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "The Chief: a health check after every run, a missed-run monitor, and a health report in desk.json",
+    "why": "A skipped morning scan or review is sent to your phone once, and any reader (Claude Duet) can tell from nextUpdateBy when the desk itself has stopped."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Doctor, School and probation for benched champions",
+    "why": "A losing champion is diagnosed by replaying one change at a time; the best change is bred as a School challenger that must beat the champion on 20+ new forward ideas, and comes back at half size for 10 ideas before it is trusted."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Eight AI seats (Ivan, Hank, filings, recap, Doctor, Coach, scout writer, Chief's memo), off until ANTHROPIC_API_KEY is set",
+    "why": "Plain-words notes on top of the code bots, labeled AI draft, under a $25 monthly budget cap; none of them can place or approve a trade."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Free SEC filings on stock alerts (8-Ks and insider Form 4s), with SEC_CONTACT_EMAIL",
+    "why": "A fresh 8-K (earnings, a deal, an officer leaving) changes a day trade; the SEC's data is free and read-only through the guard."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "The league's challenger cap rises from 8 active (40 ever) to 40 active (160 ever) once the 50-trade gate is passed",
+    "why": "The team plan: about 10 code bots now, 30 to 50 after the gate proves the desk."
   }
 ]

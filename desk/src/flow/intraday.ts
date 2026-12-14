@@ -57,7 +57,7 @@ export async function intradayScan(opts: {
   live: (symbols: readonly string[], phase: IntradayPhase) => Promise<Map<string, LiveQuote>>;
   now?: Date;
   adapter?: ExecutionAdapter;
-  ai?: Pick<IvanOptions, "apiKey" | "create">;
+  ai?: Pick<IvanOptions, "apiKey" | "create" | "budget">;
   /** The moonshot recipe and Mo's latest short list. */
   moonshot?: { recipe: Recipe; symbols: readonly string[] };
 }): Promise<IntradayResult> {

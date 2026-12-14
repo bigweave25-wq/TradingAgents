@@ -75,7 +75,7 @@ export async function morningScan(opts: {
   /** Where tickets go. Paper only; defaults to the paper adapter. */
   adapter?: ExecutionAdapter;
   /** Ivan's API key (or a stand-in for tests). Without one, alerts go out without the case against. */
-  ai?: Pick<IvanOptions, "apiKey" | "create">;
+  ai?: Pick<IvanOptions, "apiKey" | "create" | "budget">;
   /** Mo's short list and the moonshot recipe; moonshots are skipped without it. */
   moonshot?: { recipe: Recipe; symbols: readonly string[]; notes?: Iterable<[string, string]> };
 }): Promise<ScanResult> {
@@ -330,7 +330,7 @@ export interface AlertContext {
   state: DeskState;
   regime: Regime | null;
   result: { alerts: Alert[]; tickets: OrderTicket[]; cases: (CaseAgainst | null)[] };
-  ai?: Pick<IvanOptions, "apiKey" | "create">;
+  ai?: Pick<IvanOptions, "apiKey" | "create" | "budget">;
 }
 
 /**

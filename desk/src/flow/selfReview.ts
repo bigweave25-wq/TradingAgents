@@ -1,6 +1,8 @@
 import type { Ledger } from "../core/db.ts";
 import type { Recipe } from "../core/types.ts";
+import { retireByReview } from "../lab/league.ts";
 import { bootstrapLowerMean } from "../lab/stats.ts";
+import { endProbation, PROBATION, probations, startProbation } from "./probation.ts";
 
 /** How many of a recipe's latest graded ideas the self-review looks at. */
 export const REVIEW_WINDOW = 20;
@@ -10,7 +12,13 @@ export const PROMOTE_MIN = 30;
 export interface SelfReviewNote {
   recipeId: string;
   name: string;
-  action: "benched" | "reinstated" | "drifting" | "suggest promotion";
+  action:
+    | "benched"
+    | "reinstated"
+    | "drifting"
+    | "suggest promotion"
+    | "passed probation"
+    | "failed probation";
   reason: string;
 }
 
@@ -62,11 +70,12 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[]): SelfRevi
         notes.push({ recipeId: r.id, name: r.name, action: "benched", reason });
       } else if (benched && rolling > 0) {
         ledger.setState(benchKey(r.id), "");
+        startProbation(ledger, r.id, rs.length, "reinstated after a bench");
         notes.push({
           recipeId: r.id,
           name: r.name,
           action: "reinstated",
-          reason: `its last ${REVIEW_WINDOW} graded ideas are back to ${fmt(rolling)}`,
+          reason: `its last ${REVIEW_WINDOW} graded ideas are back to ${fmt(rolling)}; on probation at half size for its next ${PROBATION.ideas} graded ideas`,
         });
       }
       const trial = ledger.trials(r.id).at(-1);
@@ -109,6 +118,43 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[]): SelfRevi
         });
       }
     }
+  }
+  // Probation: half size for the next few graded ideas, then a verdict.
+  for (const [id, entry] of Object.entries(probations(ledger))) {
+    const r = recipes.find((x) => x.id === id);
+    const rs = results.get(id);
+    if (!r || !rs) {
+      endProbation(ledger, id);
+      continue;
+    }
+    const since = rs.slice(entry.startCount);
+    if (since.length < PROBATION.ideas) continue;
+    const mean = avg(since.slice(0, PROBATION.ideas));
+    endProbation(ledger, id);
+    if (mean > 0) {
+      notes.push({
+        recipeId: id,
+        name: r.name,
+        action: "passed probation",
+        reason: `${fmt(mean)} a trade over its ${PROBATION.ideas} probation ideas; back to full size`,
+      });
+      continue;
+    }
+    // Slipped again. Retire it when another champion holds its side; otherwise bench it, so its side is
+    // never left without a recipe to come back.
+    const other = recipes.some(
+      (c) =>
+        c.id !== id && c.status === "champion" && c.genes.side === r.genes.side && !isBenched(ledger, c.id),
+    );
+    const why = `${fmt(mean)} a trade over its ${PROBATION.ideas} probation ideas`;
+    if (r.status === "champion" && other) retireByReview(ledger, r, `failed probation: ${why}`);
+    else ledger.setState(benchKey(id), `failed probation: ${why}`);
+    notes.push({
+      recipeId: id,
+      name: r.name,
+      action: "failed probation",
+      reason: r.status === "champion" && other ? `${why}; retired` : `${why}; benched again`,
+    });
   }
   return notes;
 }
