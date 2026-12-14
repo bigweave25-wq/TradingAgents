@@ -349,12 +349,13 @@ async function deliver(
     }
     try {
       await desk.bot.send(desk.chatId, plan.header);
-      ledger.setState(plan.key, now.toISOString());
       console.log(`Sent the morning list (${plan.alerts.length} ideas).`);
     } catch (error) {
+      // The alerts still go out below, each on its own: a failed list must not hold them back.
       console.error(`  telegram: morning list not sent: ${(error as Error).message}`);
-      return;
     }
+    // Once a day either way: a later run must not send a second, emptier list.
+    ledger.setState(plan.key, now.toISOString());
   }
   await sendToPhone(desk, ledger, config, plan.alerts);
 }

@@ -377,3 +377,21 @@ test("an empty morning list says nothing passed", async () => {
     ledger.close();
   }
 });
+
+test("an alert a failed send left behind goes out with the morning list", async () => {
+  const ledger = new Ledger(":memory:");
+  const config: DeskConfig = {
+    ...DESK,
+    intraday: { startAfterOpenMinutes: 15, stopBeforeOutByMinutes: 60, digestAt: "06:00" },
+  };
+  try {
+    // 9:00 AM MT, after the list's time: the idea is made, but say Telegram was down for this run.
+    const made = await run(ledger, at("11:00"), config);
+    assert.equal(made.alerts.length, 1);
+    const next = morningDelivery(ledger, config, [], at("11:15"));
+    assert.equal(next.alerts.length, 1);
+    assert.match(next.header ?? "", /1 idea passed every check/);
+  } finally {
+    ledger.close();
+  }
+});

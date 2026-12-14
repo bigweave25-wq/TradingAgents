@@ -18,7 +18,8 @@ export interface Delivery {
 /**
  * Overnight and pre-market ideas are logged quietly and sent together at the morning list's time
  * (`intraday.digestAt`), with the morning scan's own ideas: one morning batch, no pings in the night.
- * After that, new ideas go out as they come.
+ * The list takes every alert of the day not yet on the phone, so one that a failed send left behind
+ * still goes out with it. After that, new ideas go out as they come.
  */
 export function morningDelivery(
   ledger: Ledger,
@@ -36,7 +37,7 @@ export function morningDelivery(
   if (ledger.getState(key)) return { hold: false, header: null, key: null, alerts: [...fresh] };
   const freshIds = new Set(fresh.map((a) => a.id));
   const held = ledger
-    .unsentAlerts(zonedInstant(today, "00:00", tz).toISOString(), due.toISOString())
+    .unsentAlerts(zonedInstant(today, "00:00", tz).toISOString(), now.toISOString())
     .filter((a) => !freshIds.has(a.id));
   const alerts = [...held, ...fresh];
   return { hold: false, header: digestText(ledger, config, alerts, now), key, alerts };
