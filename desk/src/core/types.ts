@@ -181,6 +181,11 @@ export interface IntradaySettings {
    * session and are labeled as such: pre-market prices are thin. Absent: no pre-market scans.
    */
   preMarketStart?: string;
+  /**
+   * The morning list's time, "HH:MM" in the desk's time zone. Alerts made before it (overnight,
+   * pre-market, an early morning scan) are held and sent together then, so nothing pings in the night.
+   */
+  digestAt?: string;
 }
 
 export interface MoonshotSettings {

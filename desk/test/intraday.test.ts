@@ -13,6 +13,7 @@ import {
 import { bucketRecord, gateScore } from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
 import { buildTicket } from "../src/exec/ticket.ts";
+import { morningDelivery } from "../src/flow/digest.ts";
 import { intradayScan } from "../src/flow/intraday.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -265,12 +266,19 @@ test("Alpaca pre-market bars roll into one bar for today so far", async () => {
     asked.push(url);
     return new Response(JSON.stringify(pages[asked.length - 1]));
   };
-  const quotes = await alpacaPreMarket({ keyId: "k", secret: "s" }, ["PULL", "NONE"], "2024-04-22", get);
+  const quotes = await alpacaPreMarket(
+    { keyId: "k", secret: "s" },
+    ["PULL", "NONE"],
+    "2024-04-22",
+    get,
+    new Date("2024-04-22T12:30:00Z"),
+  );
   assert.match(
     asked[0] ?? "",
     /\/v2\/stocks\/bars\?symbols=PULL%2CNONE&timeframe=5Min&start=2024-04-22T08%3A00/,
   );
-  assert.match(asked[0] ?? "", /feed=iex/);
+  // Delayed SIP first: the free plan allows it once it is 16 minutes old.
+  assert.match(asked[0] ?? "", /end=2024-04-22T12%3A14%3A00.*feed=sip/);
   assert.match(asked[1] ?? "", /page_token=p2/);
   assert.deepEqual(quotes.get("PULL")?.today, {
     date: "2024-04-22",
@@ -282,4 +290,90 @@ test("Alpaca pre-market bars roll into one bar for today so far", async () => {
   });
   assert.equal(quotes.get("PULL")?.at, "2024-04-22T12:10:00Z");
   assert.equal(quotes.has("NONE"), false);
+});
+
+test("pre-market bars fall back to IEX when the plan refuses delayed SIP", async () => {
+  const asked: string[] = [];
+  const get = async (url: string) => {
+    asked.push(url);
+    if (url.includes("feed=sip")) return new Response("{}", { status: 403 });
+    return new Response(
+      JSON.stringify({
+        bars: { PULL: [{ t: "2024-04-22T12:20:00Z", o: 86, h: 86.5, l: 85.9, c: 86.2, v: 900 }] },
+      }),
+    );
+  };
+  const quotes = await alpacaPreMarket(
+    { keyId: "k", secret: "s" },
+    ["PULL"],
+    "2024-04-22",
+    get,
+    new Date("2024-04-22T12:30:00Z"),
+  );
+  assert.equal(asked.length, 2);
+  assert.match(asked[1] ?? "", /feed=iex/);
+  assert.doesNotMatch(asked[1] ?? "", /end=/);
+  assert.equal(quotes.get("PULL")?.last, 86.2);
+});
+
+test("ideas before the morning list's time are held, then sent once, with the list first", async () => {
+  const ledger = new Ledger(":memory:");
+  const QUIET: DeskConfig = {
+    ...DESK,
+    intraday: {
+      preMarketStart: "02:30",
+      digestAt: "06:30",
+      startAfterOpenMinutes: 15,
+      stopBeforeOutByMinutes: 30,
+    },
+  };
+  try {
+    const now = at("08:15"); // 6:15 AM MT
+    const pre = await intradayScan({
+      ledger,
+      config: QUIET,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async () => quote(now),
+      now,
+    });
+    assert.equal(pre.alerts.length, 1);
+    const held = morningDelivery(ledger, QUIET, pre.alerts, now);
+    assert.equal(held.hold, true);
+    assert.equal(held.alerts.length, 0);
+
+    // 6:38 AM MT: the morning scan's run, with nothing new of its own.
+    const due = morningDelivery(ledger, QUIET, [], at("08:38"));
+    assert.equal(due.hold, false);
+    assert.equal(due.alerts.length, 1);
+    assert.match(due.header ?? "", /^MORNING LIST \(paper\), 6:38 AM MT/);
+    assert.match(due.header ?? "", /1 idea passed every check/);
+    assert.match(due.header ?? "", /1\. BUY PULL \$\d+\.\d\d to \$\d+\.\d\d \(pre-market idea\)/);
+    assert.ok(due.key);
+    ledger.setState(due.key, "sent");
+
+    // Later runs send only their own alerts, as they come.
+    const later = morningDelivery(ledger, QUIET, [], at("10:00"));
+    assert.equal(later.header, null);
+    assert.equal(later.alerts.length, 0);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("an empty morning list says nothing passed", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const config: DeskConfig = {
+      ...DESK,
+      intraday: { startAfterOpenMinutes: 15, stopBeforeOutByMinutes: 60, digestAt: "06:00" },
+    };
+    const due = morningDelivery(ledger, config, [], at("08:10"));
+    assert.match(due.header ?? "", /Nothing passed every check/);
+    // No morning list on a closed day, and none without the setting.
+    assert.equal(morningDelivery(ledger, config, [], new Date("2024-04-27T14:10:00Z")).header, null);
+    assert.equal(morningDelivery(ledger, DESK, [], at("08:10")).header, null);
+  } finally {
+    ledger.close();
+  }
 });

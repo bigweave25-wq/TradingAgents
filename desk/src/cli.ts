@@ -15,6 +15,7 @@ import { tauric } from "./data/tauric.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
+import { morningDelivery } from "./flow/digest.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
@@ -319,7 +320,43 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     }
   }
   if (result.alertFile) console.log(`Alerts saved to ${result.alertFile}`);
-  await sendToPhone(desk, ledger, config, result.alerts);
+  await deliver(desk, ledger, config, result.alerts);
+}
+
+/**
+ * Sends a run's alerts, or holds them for the morning list: before its time nothing goes to the phone;
+ * the first run after it sends the list, the held alerts and its own; later runs send alerts as they come.
+ */
+async function deliver(
+  desk: ButtonDesk | null,
+  ledger: Ledger,
+  config: DeskConfig,
+  fresh: readonly Alert[],
+  now: Date = new Date(),
+): Promise<void> {
+  const plan = morningDelivery(ledger, config, fresh, now);
+  if (plan.hold) {
+    if (fresh.length)
+      console.log(
+        `Holding ${fresh.length} alert${fresh.length === 1 ? "" : "s"} for the ${config.intraday?.digestAt} morning list.`,
+      );
+    return;
+  }
+  if (plan.header && plan.key) {
+    if (!desk) {
+      console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
+      return;
+    }
+    try {
+      await desk.bot.send(desk.chatId, plan.header);
+      ledger.setState(plan.key, now.toISOString());
+      console.log(`Sent the morning list (${plan.alerts.length} ideas).`);
+    } catch (error) {
+      console.error(`  telegram: morning list not sent: ${(error as Error).message}`);
+      return;
+    }
+  }
+  await sendToPhone(desk, ledger, config, plan.alerts);
 }
 
 /** Sends alerts with their chart cards, or says why phone alerts are off. */
@@ -408,6 +445,8 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
   for (const e of result.dataErrors) console.error(`  data: ${e}`);
   if (result.skipped) {
     console.log(`Intraday scan skipped: ${result.skipped}.`);
+    // Still the first run after the morning list's time, maybe: send what was held.
+    await deliver(desk, ledger, config, []);
     return;
   }
   if (result.watchOnly) console.log(`WATCH-ONLY: ${result.watchOnly}. Ideas are logged, none is sent.`);
@@ -417,7 +456,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
   console.log(
     `Intraday: ${result.ideas} setups on today's prices, ${result.repeats} already logged, ${result.alerts.length} new alerts.`,
   );
-  await sendToPhone(desk, ledger, config, result.alerts);
+  await deliver(desk, ledger, config, result.alerts);
 }
 
 /** One league round on the last three years of the watch list, with its changes sent to your phone. */

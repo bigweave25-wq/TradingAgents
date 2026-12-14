@@ -22,7 +22,12 @@
   "caseAgainst": { "model": "claude-opus-5-5" },
   "costs": { "slippageBps": 5, "commissionPerShare": 0 },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"],
-  "intraday": { "preMarketStart": "06:00", "startAfterOpenMinutes": 15, "stopBeforeOutByMinutes": 30 },
+  "intraday": {
+    "preMarketStart": "02:30",
+    "digestAt": "06:00",
+    "startAfterOpenMinutes": 15,
+    "stopBeforeOutByMinutes": 30
+  },
   "moonshot": {
     "riskPerTradePct": 0.25,
     "maxPerDay": 1,

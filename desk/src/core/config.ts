@@ -73,10 +73,14 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
         fail(`${name}.${key} must be a number`);
   };
-  const { preMarketStart, ...intradayNumbers } = config.intraday ?? {};
+  const { preMarketStart, digestAt, ...intradayNumbers } = config.intraday ?? {};
   positive(intradayNumbers, "intraday");
-  if (preMarketStart !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(preMarketStart)))
-    fail('"intraday.preMarketStart" must be a time like "06:00"');
+  for (const [name, value] of [
+    ["preMarketStart", preMarketStart],
+    ["digestAt", digestAt],
+  ] as const)
+    if (value !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(value)))
+      fail(`"intraday.${name}" must be a time like "06:00"`);
   positive(config.moonshot, "moonshot");
   if (config.moonshot && config.moonshot.riskPerTradePct > (config.risk?.riskPerTradePct ?? 0))
     fail('"moonshot.riskPerTradePct" must not be above "risk.riskPerTradePct": moonshots stay small');

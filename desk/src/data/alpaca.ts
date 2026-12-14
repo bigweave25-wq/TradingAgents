@@ -85,21 +85,27 @@ export interface LiveQuote {
  * the IEX feed: one exchange's trades, so the day's high and low can sit inside the whole market's.
  */
 /**
- * Today's pre-market bar so far, for many symbols at once: Alpaca's 5-minute bars (IEX feed) from
- * 4:00 AM New York time, rolled into one bar. Pre-market trading is thin, so this is a rough picture.
+ * Today's pre-market bar so far, for many symbols at once: Alpaca's 5-minute bars from 4:00 AM New York
+ * time, rolled into one bar. It asks for the consolidated SIP feed up to 16 minutes ago (the free plan
+ * allows SIP data older than 15 minutes, and it covers pre-market from 4:00 AM) and falls back to the
+ * free IEX feed, whose pre-market starts later. Pre-market trading is thin, so this is a rough picture.
  */
 export async function alpacaPreMarket(
   keys: AlpacaKeys,
   symbols: readonly string[],
   date: string,
   get: typeof dataFetch = dataFetch,
+  now: Date = new Date(),
 ): Promise<Map<string, LiveQuote>> {
   const out = new Map<string, LiveQuote>();
   if (symbols.length === 0) return out;
   const headers = { "APCA-API-KEY-ID": keys.keyId, "APCA-API-SECRET-KEY": keys.secret };
-  const start = zonedInstant(date, "04:00", "America/New_York").toISOString();
+  const startAt = zonedInstant(date, "04:00", "America/New_York");
+  const start = startAt.toISOString();
+  const delayedEnd = new Date(now.getTime() - 16 * 60_000);
   type Raw = { t: string; o: number; h: number; l: number; c: number; v: number };
   const bars = new Map<string, Raw[]>();
+  let feed: "sip" | "iex" = delayedEnd > startAt ? "sip" : "iex";
   for (let i = 0; i < symbols.length; i += 100) {
     const chunk = symbols.slice(i, i + 100);
     let token: string | undefined;
@@ -108,12 +114,20 @@ export async function alpacaPreMarket(
         symbols: chunk.join(","),
         timeframe: "5Min",
         start,
-        feed: "iex",
+        ...(feed === "sip" ? { end: delayedEnd.toISOString() } : {}),
+        feed,
         limit: "10000",
         sort: "asc",
       });
       if (token) q.set("page_token", token);
       const res = await get(`${BASE}/bars?${q}`, headers);
+      if (res.status === 403 && feed === "sip") {
+        // The plan doesn't include delayed SIP: start this chunk again on IEX.
+        feed = "iex";
+        token = undefined;
+        page = -1;
+        continue;
+      }
       if (!res.ok) throw new DataError(`Alpaca answered ${res.status} for pre-market bars`);
       const body = (await res.json()) as {
         bars?: Record<string, Raw[] | null> | null;
