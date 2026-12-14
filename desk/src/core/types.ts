@@ -169,6 +169,26 @@ export interface DeskConfig {
   intraday?: IntradaySettings;
   /** The moonshot scout and its small, separate paper bucket. Optional; off when absent. */
   moonshot?: MoonshotSettings;
+  /** Scan every liquid US stock, not just the watch list. Needs Alpaca's free data keys. Optional. */
+  universe?: UniverseSettings;
+  /** Crypto ideas, in their own paper record: never in the stock account or the money gate. Optional. */
+  crypto?: CryptoSettings;
+}
+
+export interface UniverseSettings {
+  /** Every US-listed stock and ETF that clears the Risk Desk's price and volume floors. */
+  allStocks: boolean;
+  /** At most this many, most traded (in dollars) first, so a run stays within free data limits. */
+  maxSymbols: number;
+}
+
+export interface CryptoSettings {
+  /** Pairs as Alpaca names them, e.g. "BTC/USD". */
+  symbols: string[];
+  /** Risk per crypto idea, % of the paper account. */
+  riskPerTradePct: number;
+  /** Crypto ideas a day, on top of the stock budgets. */
+  maxPerDay: number;
 }
 
 export interface IntradaySettings {

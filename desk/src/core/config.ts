@@ -84,6 +84,21 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
   positive(config.moonshot, "moonshot");
   if (config.moonshot && config.moonshot.riskPerTradePct > (config.risk?.riskPerTradePct ?? 0))
     fail('"moonshot.riskPerTradePct" must not be above "risk.riskPerTradePct": moonshots stay small');
+  if (config.universe !== undefined) {
+    if (typeof config.universe.allStocks !== "boolean") fail('"universe.allStocks" must be true or false');
+    if (!(Number.isInteger(config.universe.maxSymbols) && config.universe.maxSymbols > 0))
+      fail('"universe.maxSymbols" must be a whole number above 0');
+  }
+  if (config.crypto !== undefined) {
+    const c = config.crypto;
+    if (!Array.isArray(c.symbols) || !c.symbols.every((s) => /^[A-Za-z0-9]+\/[A-Za-z]+$/.test(s)))
+      fail('"crypto.symbols" must be pairs like "BTC/USD"');
+    if (!(c.riskPerTradePct > 0) || c.riskPerTradePct > (config.risk?.riskPerTradePct ?? 0))
+      fail('"crypto.riskPerTradePct" must be above 0 and not above "risk.riskPerTradePct"');
+    if (!(Number.isInteger(c.maxPerDay) && c.maxPerDay >= 0))
+      fail('"crypto.maxPerDay" must be a whole number');
+    c.symbols = c.symbols.map((s) => s.toUpperCase());
+  }
   config.watchlist = config.watchlist.map((s) => s.toUpperCase());
   return config;
 }

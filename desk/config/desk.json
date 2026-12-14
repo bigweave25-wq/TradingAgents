@@ -2,7 +2,7 @@
   "timezone": "America/Denver",
   "timezoneLabel": "MT",
   "outBy": "13:45",
-  "account": { "size": 10000 },
+  "account": { "size": 50000 },
   "risk": {
     "riskPerTradePct": 0.5,
     "dailyStopPct": 1.5,
@@ -22,6 +22,34 @@
   "caseAgainst": { "model": "claude-opus-5-5" },
   "costs": { "slippageBps": 5, "commissionPerShare": 0 },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"],
+  "universe": { "allStocks": true, "maxSymbols": 1500 },
+  "crypto": {
+    "symbols": [
+      "BTC/USD",
+      "ETH/USD",
+      "SOL/USD",
+      "XRP/USD",
+      "DOGE/USD",
+      "LTC/USD",
+      "BCH/USD",
+      "LINK/USD",
+      "AVAX/USD",
+      "DOT/USD",
+      "UNI/USD",
+      "AAVE/USD",
+      "SHIB/USD",
+      "PEPE/USD",
+      "CRV/USD",
+      "GRT/USD",
+      "BAT/USD",
+      "XTZ/USD",
+      "YFI/USD",
+      "SUSHI/USD",
+      "MKR/USD"
+    ],
+    "riskPerTradePct": 0.25,
+    "maxPerDay": 2
+  },
   "intraday": {
     "preMarketStart": "02:30",
     "digestAt": "06:00",

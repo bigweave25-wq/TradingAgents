@@ -28,7 +28,8 @@ Behind an HTTPS proxy, Node needs `NODE_USE_ENV_PROXY=1`.
 
 1. **Grades** every logged idea whose session has finished: alerts, ideas the Risk Desk turned down,
    and challengers' shadow ideas.
-2. **Rico** runs each recipe over the watch list's finished daily bars and proposes plans for the next
+2. **Rico** runs each recipe over the finished daily bars of every symbol it scans (the watch list, or
+   every liquid US stock; see "Scanning the whole market" below) and proposes plans for the next
    session, strongest first.
 3. The **Risk Desk** rules on each one: it sizes the trade and vetoes anything that breaks a limit.
 4. Approved ideas from **champion** recipes become alerts. They print, and they are saved to
@@ -181,7 +182,8 @@ The desk cannot place an order:
   card); and `aiFetch`, handed to the Anthropic SDK, allows only a `POST` to
   `api.anthropic.com/v1/messages` for the case against. The research scout reads only GitHub's and
   arXiv's search endpoints (`scoutFetch`), and the moonshot scout only ApeWisdom's mention lists and
-  FINRA's short-interest files (`moonshotFetch`), with `GET`. No broker trading host is on any list.
+  FINRA's short-interest files (`moonshotFetch`), with `GET`. The all-stocks scan reads one file,
+  Nasdaq Trader's symbol directory (`universeFetch`, `GET`). No broker trading host is on any list.
 - Order tickets go only to the paper adapter; see above.
 - `test/guard.test.ts` fails the build if any desk code calls `fetch` directly or mentions an order
   endpoint, Alpaca's trading API or Webull, or if any execution adapter other than paper exists.
@@ -259,8 +261,9 @@ reads a tap first logs it in its own ledger.
 The repository registers Alpaca's MCP server in `../.mcp.json` with only its stock data and news tools
 (`ALPACA_TOOLSETS=stock-data,news`, 18 read-only tools), and `../.claude/settings.json` blocks its order
 tools by name in case that setting is ever removed. It reads `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`
-from the environment. The desk's own code reads the same two names for minute bars
-(`src/data/alpaca.ts`, `data.alpaca.markets` only, SIP feed first, then the free IEX feed). A free
+from the environment. The desk's own code reads the same two names for minute bars, live and
+pre-market prices and daily bars for stocks and crypto (`src/data/alpaca.ts` and `alpacaDaily.ts`,
+`data.alpaca.markets` only, SIP feed first, then the free IEX feed). A free
 Alpaca account's market-data key is enough; the desk never calls Alpaca's trading API.
 
 ## Your own trades, the self-review and the lessons page
@@ -313,6 +316,25 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 - **Settings.** `intraday` and `moonshot` in `config/desk.json`; remove either to switch it off, or
   remove `intraday.preMarketStart` to stop the pre-market scans, or `intraday.digestAt` to send
   every alert as it comes.
+
+## Scanning the whole market, and crypto
+
+- **All liquid US stocks** (`universe` in `config/desk.json`). Once a New York day the desk reads Nasdaq
+  Trader's free directory of every US-listed stock and ETF (no warrants, units, rights, preferreds or
+  test issues, and no tickers with a dot such as BRK.B), checks about 9,000 of them against Alpaca's
+  free daily prices, keeps those at the Risk Desk's floors ($5 or more, 1 million shares a day on
+  average over 20 sessions), and scans the `maxSymbols` most traded in dollars (1,500), plus the watch
+  list. The list is kept in the ledger for the day, so the 15-minute scans reuse it; if the directory
+  can't be read, the last good list stands in. Daily prices come from Alpaca in batches of 200 symbols
+  a call (`src/data/alpacaDaily.ts`), with Tauric for anything Alpaca can't answer. It needs the free
+  Alpaca data keys; without them the desk scans the watch list as before. The daily alert budget is
+  unchanged, so a wider scan means the strongest setups across the market go first, not more alerts.
+- **Crypto** (`crypto` in `config/desk.json`, `npm run desk -- crypto`). Every day just after midnight
+  UTC, the champion recipes run on the listed pairs' finished UTC days (Alpaca's free crypto prices).
+  Up to `maxPerDay` ideas (2) go to your phone as plain text, sized in fractions at
+  `riskPerTradePct` (0.25%) of the paper account, for the next UTC day. They are graded on that day's
+  bar like a day trade and keep their own record: no paper ticket, outside the money gate, and their
+  P&L never touches the stock account or its stops. Paper only; the desk can't order crypto anywhere.
 - **Free limits.** About 50 runs a weekday, a minute or two each; the ones outside the desk's times
   stop in seconds. Actions minutes are free for
   a public repository. GitHub can start scheduled runs late, or skip one when it is busy.
