@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { OutcomeStatus } from "../src/core/types.ts";
-import { buildDashboard, ideaStatus, scoreSeries } from "../src/report/dashboard.ts";
+import { activitySection, buildDashboard, ideaStatus, scoreSeries } from "../src/report/dashboard.ts";
 import { CONFIG, series } from "./helpers.ts";
 
 const SPY = series(10, (i) => 500 + i * 5, "2024-07-01");
@@ -265,4 +265,24 @@ test("desk.json uses the feed's field names, paper only, with nothing private", 
     desk_pct: Math.round((55 / CONFIG.account.size) * 10_000) / 100,
     spy_pct: 0,
   });
+});
+
+test("the activity panel shows each part's last run, including a run that found nothing", () => {
+  const now = new Date("2026-12-14T15:30:00Z");
+  const html = activitySection(
+    [
+      {
+        kind: "intraday",
+        startedAt: "2026-12-14T15:15:00Z",
+        finishedAt: "2026-12-14T15:15:20Z",
+        note: "ran (session): no setups on today's prices",
+      },
+    ],
+    now,
+  );
+  assert.match(html, /Desk activity/);
+  assert.match(html, /15 min ago/);
+  assert.match(html, /no setups on today&#39;s prices|no setups on today's prices/);
+  assert.match(html, /Morning scan<\/td><td>Not run yet/);
+  assert.match(html, /Enable workflow/);
 });

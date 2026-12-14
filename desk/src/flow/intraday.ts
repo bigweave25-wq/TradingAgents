@@ -240,7 +240,9 @@ export async function intradayScan(opts: {
   }
   ledger.finishRun(
     runId,
-    `${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.repeats} repeats`,
+    result.ideas === 0
+      ? `ran (${phase}): no setups on today's prices`
+      : `ran (${phase}): ${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.repeats} repeats`,
   );
   return result;
 }

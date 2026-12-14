@@ -446,6 +446,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
   for (const e of result.dataErrors) console.error(`  data: ${e}`);
   if (result.skipped) {
     console.log(`Intraday scan skipped: ${result.skipped}.`);
+    ledger.finishRun(ledger.startRun("intraday"), `nothing scanned: ${result.skipped}`);
     // Still the first run after the morning list's time, maybe: send what was held.
     await deliver(desk, ledger, config, []);
     return;
@@ -631,11 +632,29 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
 }
 
 async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
+  const desk = buttonDesk(ledger);
+  if (desk) {
+    // The evening run grades the day; it logs taps too, so none waits until the morning.
+    try {
+      const lines = await handleUpdates(desk);
+      if (process.env.GITHUB_ACTIONS) console.log(`Phone: handled ${lines.length} taps and replies.`);
+      else for (const line of lines) console.log(`Phone: ${line}`);
+    } catch (error) {
+      console.error(`  telegram: ${(error as Error).message}`);
+    }
+  }
+  const runId = ledger.startRun("review");
   const result = await review(ledger, config, tauric);
   for (const e of result.skipped) console.error(`  data: ${e}`);
   const execution = await settleTickets(ledger, paperAdapter(config), tauric);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
   if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
+  ledger.finishRun(
+    runId,
+    result.graded.length === 0 && execution.settled.length === 0
+      ? "ran: nothing new to grade yet"
+      : `${result.graded.length} ideas graded, ${execution.settled.length} paper tickets settled`,
+  );
   printSettled(execution);
   printGraded(
     result.graded.map((g) => ({

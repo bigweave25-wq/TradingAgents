@@ -37,7 +37,8 @@ on:
     - cron: "30,45 12 * * 1-5"
     - cron: "30,45 13 * * 1-5"
     - cron: "*/15 14-20 * * 1-5"
-    # Taps and pass notes, hourly for the rest of the afternoon.
+    # After the close: grade the day and settle its paper tickets (and log taps), twice in case the
+    # day's prices come in late.
     - cron: "17 21-22 * * 1-5"
     # And overnight and at weekends: Telegram keeps a tap only 24 hours, so a kill switch tapped on a
     # Friday evening would otherwise be gone before Monday's scan.
@@ -61,6 +62,7 @@ on:
           - telegram check
           - scan
           - intraday
+          - review
           - status
           - weekly
 
@@ -130,7 +132,8 @@ jobs:
             github.event_name == 'push' && 'status' ||
             ((github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5') && 'scan' ||
             ((github.event.schedule == '*/15 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '*/15 14-20 * * 1-5') && 'intraday' ||
-            (github.event.schedule == '23 9 * * 6' && 'weekly' || 'telegram check'))) }}
+            (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
+            (github.event.schedule == '23 9 * * 6' && 'weekly' || 'telegram check')))) }}
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -141,7 +144,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           case "$COMMAND" in
-            "scan" | "intraday" | "status" | "weekly" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
+            "scan" | "intraday" | "review" | "status" | "weekly" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
             *) echo "Unknown command: $COMMAND"; exit 2 ;;
           esac
           # Word splitting is wanted: "telegram test" is two arguments.

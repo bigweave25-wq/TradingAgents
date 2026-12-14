@@ -124,5 +124,11 @@
     "change": "changed",
     "what": "Dashboard rebuilds on every merge; the schedule is switched on from any run",
     "why": "The dashboard hadn't updated since 13:26 UTC: GitHub starts a forked repository with scheduled runs off, so only runs started by hand had rebuilt it."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Desk activity panel, trade-day dates, and grading the same evening",
+    "why": "You couldn't tell whether the agents were working. The dashboard now shows when each part last ran and what it found, including nothing; tickets show the day they trade instead of the day they were planned; and the day's trades are graded after the close instead of the next morning."
   }
 ]
