@@ -21,5 +21,15 @@
   "regime": { "symbol": "SPY", "days": 200 },
   "caseAgainst": { "model": "claude-opus-5-5" },
   "costs": { "slippageBps": 5, "commissionPerShare": 0 },
-  "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"]
+  "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"],
+  "intraday": { "startAfterOpenMinutes": 15, "stopBeforeOutByMinutes": 60 },
+  "moonshot": {
+    "riskPerTradePct": 0.25,
+    "maxPerDay": 1,
+    "minPrice": 2,
+    "minAvgVolume": 500000,
+    "maxCandidates": 12,
+    "minMentions": 15,
+    "minDaysToCover": 5
+  }
 }

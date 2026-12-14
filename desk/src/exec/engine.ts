@@ -1,3 +1,4 @@
+import { type Bucket, bucketOf } from "../core/buckets.ts";
 import { completedBars, newYorkNow } from "../core/clock.ts";
 import type { Ledger, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig } from "../core/types.ts";
@@ -105,10 +106,12 @@ export interface GateScore {
 }
 
 export function gateScore(
-  rows: readonly TicketRow[],
+  allRows: readonly TicketRow[],
   config: DeskConfig,
   spy: readonly Bar[] | null = null,
 ): GateScore {
+  // Only the morning plans count: intraday ideas and moonshots keep their own records (bucketRecord).
+  const rows = allRows.filter((r) => bucketOf(r.ticket.proposalId) === "core");
   const needed = executionSettings(config).gateTrades;
   const settled = rows
     .filter((r) => r.state === "settled" && r.result)
@@ -183,5 +186,31 @@ export function gateScore(
     spyReturnPct: spyReturnPct === null ? null : Math.round(spyReturnPct * 100) / 100,
     passed: missing.length === 0,
     missing,
+  };
+}
+
+/** One bucket's paper record, from its settled tickets: shown beside the gate, never part of it. */
+export interface BucketRecord {
+  bucket: Bucket;
+  trades: number;
+  working: number;
+  avgR: number | null;
+  pnl: number;
+  winRate: number | null;
+}
+
+export function bucketRecord(rows: readonly TicketRow[], bucket: Bucket): BucketRecord {
+  const mine = rows.filter((r) => bucketOf(r.ticket.proposalId) === bucket);
+  const filled = mine
+    .filter((r) => r.state === "settled" && r.result?.fill != null)
+    .map((r) => r.result as TicketResult);
+  const trades = filled.length;
+  return {
+    bucket,
+    trades,
+    working: mine.filter((r) => r.state === "working").length,
+    avgR: trades ? Math.round((filled.reduce((s, r) => s + r.r, 0) / trades) * 1000) / 1000 : null,
+    pnl: Math.round(filled.reduce((s, r) => s + r.pnl, 0) * 100) / 100,
+    winRate: trades ? filled.filter((r) => r.pnl > 0).length / trades : null,
   };
 }

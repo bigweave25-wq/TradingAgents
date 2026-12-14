@@ -69,3 +69,61 @@ export function alpacaMinutes(keys: AlpacaKeys, get: typeof dataFetch = dataFetc
     },
   };
 }
+
+/** Where a stock stands during the session: today's bar so far and the last trade. */
+export interface LiveQuote {
+  symbol: string;
+  /** Today's bar so far, dated with the session's New York date. */
+  today: { date: string; open: number; high: number; low: number; close: number; volume: number };
+  last: number;
+  /** When the last trade printed, as an ISO instant. */
+  at: string;
+}
+
+/**
+ * Today's bars so far for many symbols in one call (Alpaca's snapshots). The free plan's live data is
+ * the IEX feed: one exchange's trades, so the day's high and low can sit inside the whole market's.
+ */
+export async function alpacaSnapshots(
+  keys: AlpacaKeys,
+  symbols: readonly string[],
+  get: typeof dataFetch = dataFetch,
+): Promise<Map<string, LiveQuote>> {
+  const out = new Map<string, LiveQuote>();
+  if (symbols.length === 0) return out;
+  const headers = { "APCA-API-KEY-ID": keys.keyId, "APCA-API-SECRET-KEY": keys.secret };
+  for (let i = 0; i < symbols.length; i += 100) {
+    const chunk = symbols.slice(i, i + 100);
+    const q = new URLSearchParams({ symbols: chunk.join(","), feed: "iex" });
+    const res = await get(`${BASE}/snapshots?${q}`, headers);
+    if (!res.ok) throw new DataError(`Alpaca answered ${res.status} for snapshots`);
+    const body = (await res.json()) as Record<
+      string,
+      {
+        latestTrade?: { t: string; p: number } | null;
+        dailyBar?: { t: string; o: number; h: number; l: number; c: number; v: number } | null;
+      } | null
+    >;
+    for (const symbol of chunk) {
+      const s = body[symbol];
+      const bar = s?.dailyBar;
+      const trade = s?.latestTrade;
+      if (!bar || !trade) continue;
+      const date = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(bar.t));
+      out.set(symbol, {
+        symbol,
+        today: {
+          date,
+          open: bar.o,
+          high: Math.max(bar.h, trade.p),
+          low: Math.min(bar.l, trade.p),
+          close: trade.p,
+          volume: bar.v,
+        },
+        last: trade.p,
+        at: trade.t,
+      });
+    }
+  }
+  return out;
+}

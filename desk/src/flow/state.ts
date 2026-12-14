@@ -1,3 +1,4 @@
+import { bucketOf } from "../core/buckets.ts";
 import { newYorkNow, weekStart } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { DeskConfig } from "../core/types.ts";
@@ -5,7 +6,8 @@ import type { DeskState } from "../risk/riskDesk.ts";
 
 /**
  * The paper account and today's limits, read from the ledger. Only alerted ideas count toward the
- * account: vetoed and shadow ideas are graded too, but nobody would have traded them.
+ * account: vetoed and shadow ideas are graded too, but nobody would have traded them. Every bucket's
+ * alerts count toward the account and its daily and weekly stops; moonshots have their own alert budget.
  */
 export function deskState(ledger: Ledger, config: DeskConfig, session: string, now = new Date()): DeskState {
   const today = newYorkNow(now).date;
@@ -30,6 +32,8 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
   }
 
   const alertsThisSession = ledger.alertsFor(session);
+  // Moonshots have their own small daily budget; they don't spend the normal one.
+  const moonshots = alertsThisSession.filter((a) => bucketOf(a.proposalId) === "moonshot").length;
   const symbolsToday = new Set<string>();
   for (const a of alertsThisSession) {
     const symbol = a.proposalId.split(":")[1];
@@ -42,7 +46,8 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
     pnlToday,
     pnlThisWeek,
     lossesToday,
-    alertsToday: alertsThisSession.length,
+    alertsToday: alertsThisSession.length - moonshots,
+    moonshotsToday: moonshots,
     openTrades: 0, // intraday tracking arrives with Sam and minute bars (step 4)
     symbolsToday,
     stoppedToday,

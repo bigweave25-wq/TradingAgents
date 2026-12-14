@@ -2,17 +2,19 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CaseAgainst, caseAgainst, caseLine, type IvanOptions } from "../agents/ivan.ts";
 import { ricoPropose } from "../agents/rico.ts";
+import type { Bucket } from "../core/buckets.ts";
 import { holidayName, isTradingDay } from "../core/calendar.ts";
 import { completedBars, dayLabel, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { type Idea, runSetup } from "../engine/setups.ts";
 import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts";
 import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type Regime, regimeLine, regimeOn, regimeVeto } from "../risk/regime.ts";
-import { rule } from "../risk/riskDesk.ts";
+import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { formatAlert } from "./alert.ts";
 import { recipeRecord } from "./record.ts";
 import { type ReviewResult, review } from "./review.ts";
@@ -44,6 +46,8 @@ export interface ScanResult {
   cases: (CaseAgainst | null)[];
   /** What the self-review changed or flagged this run (benched, reinstated, drifting, promotion). */
   selfReview: SelfReviewNote[];
+  /** Moonshot names whose price agreed (a setup), alerted or not. */
+  moonshotIdeas: number;
 }
 
 /**
@@ -61,6 +65,8 @@ export async function morningScan(opts: {
   adapter?: ExecutionAdapter;
   /** Ivan's API key (or a stand-in for tests). Without one, alerts go out without the case against. */
   ai?: Pick<IvanOptions, "apiKey" | "create">;
+  /** Mo's short list and the moonshot recipe; moonshots are skipped without it. */
+  moonshot?: { recipe: Recipe; symbols: readonly string[]; notes?: Iterable<[string, string]> };
 }): Promise<ScanResult> {
   const { ledger, config, recipes } = opts;
   const now = opts.now ?? new Date();
@@ -89,6 +95,7 @@ export async function morningScan(opts: {
       regime: null,
       cases: [],
       selfReview: [],
+      moonshotIdeas: 0,
     };
   }
 
@@ -131,6 +138,7 @@ export async function morningScan(opts: {
     regime: null,
     cases: [],
     selfReview: [],
+    moonshotIdeas: 0,
   };
   if (!session) return result;
   result.selfReview = selfReview(ledger, recipes);
@@ -195,57 +203,71 @@ export async function morningScan(opts: {
     }
 
     const recipe = byId.get(proposal.recipeId);
-    const ticket = buildTicket(proposal, ruling.shares, config, now.toISOString());
-    const against =
-      config.caseAgainst && opts.ai
-        ? await caseAgainst(proposal, bars.get(proposal.symbol) ?? [], regime ? regimeLine(regime) : null, {
-            ...opts.ai,
-            model: config.caseAgainst.model,
-          })
-        : null;
-    const text = formatAlert(
+    await issueAlert(
+      { ledger, config, adapter, now, state, regime, result, ...(opts.ai ? { ai: opts.ai } : {}) },
       proposal,
       ruling,
-      config,
-      state.equity,
-      recipeRecord(ledger, proposal.recipeId),
-      "Rico",
-      ticket,
-      {
-        ...(regime ? { market: regimeLine(regime) } : {}),
-        ...(against ? { caseAgainst: caseLine(against) } : {}),
-      },
+      bars.get(proposal.symbol) ?? [],
+      { recipeName: recipe?.name ?? proposal.recipeId, agents: "Rico" },
     );
-    const alert: Alert = {
-      id: `alert:${proposal.id}`,
-      proposalId: proposal.id,
-      shares: ticket.quantity,
-      riskDollars: ticket.riskDollars,
-      outBy: config.outBy,
-      text,
-      createdAt: now.toISOString(),
-    };
-    ledger.addProposal(proposal, ruling.shares, "alerted");
-    ledger.addVerdict({
-      proposalId: proposal.id,
-      by: "risk-desk",
-      kind: "approve",
-      reason: `${ruling.shares} shares, $${ruling.riskDollars.toFixed(2)} at risk (${recipe?.name ?? proposal.recipeId})`,
-    });
-    if (against)
-      ledger.addVerdict({
-        proposalId: proposal.id,
-        by: "ivan",
-        kind: "comment",
-        reason: `${against.verdict}: ${against.case}`,
-      });
-    ledger.addAlert(alert);
-    await fileTicket(ledger, adapter, ticket);
-    result.alerts.push(alert);
-    result.tickets.push(ticket);
-    result.cases.push(against);
     state.alertsToday++;
-    (state.symbolsToday as Set<string>).add(proposal.symbol);
+  }
+
+  // Moonshots: names Mo found on Reddit or in the short-interest file, if their price agrees.
+  if (opts.moonshot && config.moonshot) {
+    const recipe = opts.moonshot.recipe;
+    const moonBars = new Map<string, Bar[]>();
+    for (const symbol of opts.moonshot.symbols) {
+      if (bars.has(symbol)) continue;
+      try {
+        const series = completedBars(await provider.dailyBars(symbol), now);
+        if (series.at(-1)?.date === session) moonBars.set(symbol, series);
+      } catch (error) {
+        if (!(error instanceof DataError)) throw error;
+        dataErrors.push(`${symbol} (moonshot): ${error.message}`);
+      }
+    }
+    const ideas = [...moonBars]
+      .map(([symbol, series]) => runSetup(symbol, series, recipe))
+      .filter((i): i is Idea => i !== null)
+      .sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol));
+    const notes = new Map(opts.moonshot.notes ?? []);
+    for (const idea of ideas) {
+      result.moonshotIdeas++;
+      if (ledger.hasProposal(idea.recipeId, idea.symbol, idea.basedOn)) {
+        result.repeats++;
+        continue;
+      }
+      const note = notes.get(idea.symbol);
+      const proposal: Proposal = {
+        ...idea,
+        why: note ? `${note}; ${idea.why}` : idea.why,
+        id: `${idea.basedOn}:${idea.symbol}:${idea.recipeId}`,
+        runId,
+      };
+      const ruling = ruleMoonshot(proposal, state, config);
+      const mood = regime ? regimeVeto(proposal.side, regime) : null;
+      if (!ruling.approved || mood) {
+        ledger.addProposal(proposal, ruling.shares, "vetoed");
+        const reasons = [...ruling.vetoes, ...(mood ? [mood] : [])];
+        ledger.addVerdict({
+          proposalId: proposal.id,
+          by: "risk-desk",
+          kind: "veto",
+          reason: reasons.join("; "),
+        });
+        result.vetoed.push({ proposal, reasons });
+        continue;
+      }
+      await issueAlert(
+        { ledger, config, adapter, now, state, regime, result, ...(opts.ai ? { ai: opts.ai } : {}) },
+        proposal,
+        ruling,
+        moonBars.get(proposal.symbol) ?? [],
+        { recipeName: "moonshot", agents: "Mo", bucket: "moonshot" },
+      );
+      state.moonshotsToday = (state.moonshotsToday ?? 0) + 1;
+    }
   }
   ledger.finishRun(
     runId,
@@ -256,8 +278,86 @@ export async function morningScan(opts: {
   return result;
 }
 
+export interface AlertContext {
+  ledger: Ledger;
+  config: DeskConfig;
+  adapter: ExecutionAdapter;
+  now: Date;
+  state: DeskState;
+  regime: Regime | null;
+  result: { alerts: Alert[]; tickets: OrderTicket[]; cases: (CaseAgainst | null)[] };
+  ai?: Pick<IvanOptions, "apiKey" | "create">;
+}
+
+/**
+ * Turns an approved idea into an alert: the paper ticket, Ivan's case against when he is on, the phone
+ * text, and the ledger records. Shared by the morning scan, its moonshots and the intraday scan.
+ */
+export async function issueAlert(
+  ctx: AlertContext,
+  proposal: Proposal,
+  ruling: RiskRuling,
+  bars: readonly Bar[],
+  how: { recipeName: string; agents: string; bucket?: Bucket; spottedAt?: string },
+): Promise<Alert> {
+  const { ledger, config, adapter, now, state, regime, result } = ctx;
+  const ticket = buildTicket(proposal, ruling.shares, config, now.toISOString());
+  const against =
+    config.caseAgainst && ctx.ai
+      ? await caseAgainst(proposal, bars, regime ? regimeLine(regime) : null, {
+          ...ctx.ai,
+          model: config.caseAgainst.model,
+        })
+      : null;
+  const text = formatAlert(
+    proposal,
+    ruling,
+    config,
+    state.equity,
+    recipeRecord(ledger, proposal.recipeId),
+    how.agents,
+    ticket,
+    {
+      ...(regime ? { market: regimeLine(regime) } : {}),
+      ...(against ? { caseAgainst: caseLine(against) } : {}),
+      ...(how.bucket ? { bucket: how.bucket } : {}),
+      ...(how.spottedAt ? { spottedAt: how.spottedAt } : {}),
+    },
+  );
+  const alert: Alert = {
+    id: `alert:${proposal.id}`,
+    proposalId: proposal.id,
+    shares: ticket.quantity,
+    riskDollars: ticket.riskDollars,
+    outBy: config.outBy,
+    text,
+    createdAt: now.toISOString(),
+  };
+  ledger.addProposal(proposal, ruling.shares, "alerted");
+  ledger.addVerdict({
+    proposalId: proposal.id,
+    by: "risk-desk",
+    kind: "approve",
+    reason: `${ruling.shares} shares, $${ruling.riskDollars.toFixed(2)} at risk (${how.recipeName})`,
+  });
+  if (against)
+    ledger.addVerdict({
+      proposalId: proposal.id,
+      by: "ivan",
+      kind: "comment",
+      reason: `${against.verdict}: ${against.case}`,
+    });
+  ledger.addAlert(alert);
+  await fileTicket(ledger, adapter, ticket);
+  result.alerts.push(alert);
+  result.tickets.push(ticket);
+  result.cases.push(against);
+  (state.symbolsToday as Set<string>).add(proposal.symbol);
+  return alert;
+}
+
 /** One fetch per symbol and date range per run, shared by grading, the paper engine and the scan. */
-function memoProvider(inner: DailyBarsProvider): DailyBarsProvider {
+export function memoProvider(inner: DailyBarsProvider): DailyBarsProvider {
   const seen = new Map<string, Promise<Bar[]>>();
   return {
     name: inner.name,

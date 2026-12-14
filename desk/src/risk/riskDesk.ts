@@ -16,6 +16,8 @@ export interface DeskState {
   pnlThisWeek: number;
   lossesToday: number;
   alertsToday: number;
+  /** Moonshot alerts today, which have their own budget (counted apart from `alertsToday`). */
+  moonshotsToday?: number;
   openTrades: number;
   /** Symbols already alerted today: one entry per stock per day. */
   symbolsToday: ReadonlySet<string>;
@@ -107,4 +109,22 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig): RiskRul
     vetoes,
     watchOnly,
   };
+}
+
+/**
+ * The Risk Desk's ruling on a moonshot: every normal rule, with the moonshot's smaller risk per trade,
+ * its own price and volume floors, and its own daily budget in place of the normal one.
+ */
+export function ruleMoonshot(p: Proposal, state: DeskState, config: DeskConfig): RiskRuling {
+  const m = config.moonshot;
+  if (!m)
+    return { approved: false, shares: 0, riskDollars: 0, vetoes: ["moonshots are off"], watchOnly: null };
+  const risk = {
+    ...config.risk,
+    riskPerTradePct: m.riskPerTradePct,
+    minPrice: m.minPrice,
+    minAvgVolume: m.minAvgVolume,
+    maxAlertsPerDay: m.maxPerDay,
+  };
+  return rule(p, { ...state, alertsToday: state.moonshotsToday ?? 0 }, { ...config, risk });
 }

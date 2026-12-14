@@ -102,9 +102,32 @@ export function levels(
   };
 }
 
+/**
+ * Moonshot breakout (long only): the trend breakout above, on a day whose volume ran at least
+ * `volumeSurge` times (1.5 by default) the 20 days before it. The crowd is piling in, and the price agrees.
+ */
+const squeezeBreakout: Setup = (symbol, bars, recipe) => {
+  if (recipe.genes.side !== "long") return null;
+  const idea = trendExtreme(symbol, bars, recipe);
+  const last = bars[bars.length - 1];
+  const before = sma(
+    bars.slice(0, -1).map((b) => b.volume),
+    20,
+  );
+  if (!idea || !last || before === null || before <= 0) return null;
+  const surge = last.volume / before;
+  if (surge < (recipe.genes.volumeSurge ?? 1.5)) return null;
+  return {
+    ...idea,
+    score: Math.round((idea.score + surge) * 100) / 100,
+    why: `${idea.why}; volume ${surge.toFixed(1)}x its 20-day average`,
+  };
+};
+
 /** The setup library. A recipe names its setup here; part 2's classic setups join this list. */
 export const SETUPS: Readonly<Record<string, Setup>> = {
   "trend-extreme": trendExtreme,
+  "squeeze-breakout": squeezeBreakout,
 };
 
 export function runSetup(symbol: string, bars: readonly Bar[], recipe: Recipe): Idea | null {

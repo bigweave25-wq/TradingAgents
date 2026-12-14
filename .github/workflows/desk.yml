@@ -1,8 +1,9 @@
 name: Desk alerts
 
 # The desk's phone alerts (desk/README.md). Weekday mornings before the open it grades yesterday's
-# ideas, scans the watch list and sends the alerts to Telegram. Through the day it logs your Paper trade
-# it, Pass and Kill switch taps. After each run on main it rebuilds the public dashboard on GitHub Pages.
+# ideas, scans the watch list and Mo's moonshot list, and sends the alerts to Telegram. During the
+# session it scans again every 15 minutes on today's prices so far and sends only new ideas. Through the
+# day it logs your Paper trade it, Pass and Kill switch taps. After each run on main it rebuilds the public dashboard on GitHub Pages.
 # "Run workflow" on the Actions tab runs any of these by hand.
 #
 # Repository secrets (Settings > Secrets and variables > Actions):
@@ -24,8 +25,14 @@ on:
   schedule:
     # Times are UTC. 13:08 is 6:08 AM MT in winter, 7:08 AM in summer: before the open either way.
     - cron: "8 13 * * 1-5"
-    # Taps and pass notes, hourly through the session.
-    - cron: "17 14-22 * * 1-5"
+    # The intraday scan, every 15 minutes through the session (it logs taps too). The desk itself decides
+    # whether the market is open: from 15 minutes after the open to an hour before the out-by time, so
+    # 7:45 AM to 12:45 PM MT, holidays skipped. These start at 13:30 UTC, after the morning scan: a run
+    # waiting in the queue is replaced by the next one, and the morning scan must never be the one replaced.
+    - cron: "30,45 13 * * 1-5"
+    - cron: "*/15 14-19 * * 1-5"
+    # Taps and pass notes, hourly for the rest of the afternoon.
+    - cron: "17 20-22 * * 1-5"
     # And overnight and at weekends: Telegram keeps a tap only 24 hours, so a kill switch tapped on a
     # Friday evening would otherwise be gone before Monday's scan.
     - cron: "47 2 * * *"
@@ -43,6 +50,7 @@ on:
           - telegram chat-id --send
           - telegram check
           - scan
+          - intraday
           - status
           - weekly
 
@@ -107,7 +115,11 @@ jobs:
 
       - name: Run the desk
         env:
-          COMMAND: ${{ github.event_name == 'workflow_dispatch' && inputs.command || (github.event.schedule == '8 13 * * 1-5' && 'scan' || (github.event.schedule == '23 9 * * 6' && 'weekly' || 'telegram check')) }}
+          COMMAND: >-
+            ${{ github.event_name == 'workflow_dispatch' && inputs.command ||
+            (github.event.schedule == '8 13 * * 1-5' && 'scan' ||
+            ((github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '*/15 14-19 * * 1-5') && 'intraday' ||
+            (github.event.schedule == '23 9 * * 6' && 'weekly' || 'telegram check'))) }}
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -118,7 +130,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           case "$COMMAND" in
-            "scan" | "status" | "weekly" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
+            "scan" | "intraday" | "status" | "weekly" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
             *) echo "Unknown command: $COMMAND"; exit 2 ;;
           esac
           # Word splitting is wanted: "telegram test" is two arguments.
