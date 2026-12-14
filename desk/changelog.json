@@ -208,5 +208,11 @@
     "change": "added",
     "what": "Earnings blackout",
     "why": "You asked for it. A report can gap a stock straight through its stop, so a stock reporting before the trade's open, or after the close the plan was made on, gets no new idea. It reads Alpha Vantage's free earnings calendar once a day with the new ALPHAVANTAGE_API_KEY secret; without it the desk keeps running and the dashboard says the check is off."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Tap answers: buttons respond within seconds",
+    "why": "You asked for the Paper trade it, Pass and Kill switch buttons to stop spinning. A separate free GitHub job answers each tap within seconds through the trading day; the desk's next run still logs it as before. It runs apart from the scans, so it doesn't slow them. A desk run now also logs a tap, and sends the follow-up question, even when the tap was already answered or too old to answer."
   }
 ]

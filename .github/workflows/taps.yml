@@ -1,0 +1,53 @@
+name: Tap answers
+
+# Makes the phone's Paper trade it, Pass and Kill switch buttons answer within seconds instead of
+# spinning. Through the trading day a job looks at Telegram every 2 seconds and answers each new tap
+# from your chat ("Got it..."). It only peeks: it never marks a tap read and never opens the ledger, so
+# the desk's own runs ("Desk alerts") still log every tap exactly as before. It runs on its own machine
+# and in its own queue, so it never holds up or slows a scan. Free: Actions minutes cost nothing in a
+# public repository. Needs only the TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID secrets the desk already has.
+#
+# Two shifts cover 6:03 AM to about 3:30 PM MT (a GitHub job stops at 6 hours); "Run workflow" on the
+# Actions tab starts one by hand. A new shift replaces one still running.
+
+on:
+  schedule:
+    # Times are UTC: 12:03 to 17:53, then 17:47 to 22:32. That spans the morning list and the close
+    # in summer and in winter.
+    - cron: "3 12 * * 1-5"
+    - cron: "47 17 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to keep answering (up to 355)
+        default: "350"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tap-answers
+  cancel-in-progress: true
+
+jobs:
+  answer:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Answer taps
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MINUTES: >-
+            ${{ github.event_name == 'workflow_dispatch' && inputs.minutes ||
+            (github.event.schedule == '47 17 * * 1-5' && '285' || '350') }}
+        run: npm run desk -- telegram quick --minutes "$MINUTES"

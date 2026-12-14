@@ -36,6 +36,8 @@ export interface TgUpdate {
   callback_query?: { id: string; from: { id: number }; message?: TgMessage; data?: string };
 }
 
+const ALLOWED_UPDATES = JSON.stringify(["message", "callback_query"]);
+
 const keyboard = (buttons: Buttons) =>
   JSON.stringify({ inline_keyboard: [buttons.map(([text, callback_data]) => ({ text, callback_data }))] });
 
@@ -62,10 +64,16 @@ export function telegramChatId(env: NodeJS.ProcessEnv = process.env): string | n
 export class Telegram {
   private readonly token: string;
   private readonly fetcher: Fetcher;
+  private readonly sleep: (ms: number) => Promise<void>;
 
-  constructor(token: string, fetcher: Fetcher = alertFetch) {
+  constructor(
+    token: string,
+    fetcher: Fetcher = alertFetch,
+    sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  ) {
     this.token = token;
     this.fetcher = fetcher;
+    this.sleep = sleep;
   }
 
   private async call<T>(method: string, params: Record<string, string> = {}, upload?: FormData): Promise<T> {
@@ -152,13 +160,32 @@ export class Telegram {
     return sent.message_id;
   }
 
-  /** Taps and messages after `offset`, waiting up to `timeout` seconds for the first one. */
-  updates(offset: number, timeout: number): Promise<TgUpdate[]> {
-    return this.call<TgUpdate[]>("getUpdates", {
-      offset: String(offset),
-      timeout: String(timeout),
-      allowed_updates: JSON.stringify(["message", "callback_query"]),
-    });
+  /**
+   * Taps and messages after `offset`, waiting up to `timeout` seconds for the first one. Telegram serves
+   * one reader at a time; if the quick-tap job is looking at that moment, this waits a second and tries
+   * again.
+   */
+  async updates(offset: number, timeout: number): Promise<TgUpdate[]> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.call<TgUpdate[]>("getUpdates", {
+          offset: String(offset),
+          timeout: String(timeout),
+          allowed_updates: ALLOWED_UPDATES,
+        });
+      } catch (error) {
+        if (attempt >= 3 || !/conflict/i.test((error as Error).message)) throw error;
+        await this.sleep(1000 * attempt);
+      }
+    }
+  }
+
+  /**
+   * The taps and messages waiting now, without marking them read (no offset), so the desk's next run
+   * still gets every one. Same update types as `updates`: Telegram remembers the last list it was given.
+   */
+  peek(): Promise<TgUpdate[]> {
+    return this.call<TgUpdate[]>("getUpdates", { timeout: "0", allowed_updates: ALLOWED_UPDATES });
   }
 
   /** Acknowledges a tap; Telegram shows `text` briefly on the phone. */

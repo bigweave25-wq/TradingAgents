@@ -32,6 +32,7 @@ import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
 import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } from "./notify/buttons.ts";
 import { alertCard, cardPng } from "./notify/card.ts";
+import { answerTapsQuickly } from "./notify/quickTaps.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
 import { buildDashboard } from "./report/dashboard.ts";
 import { deskFeed } from "./report/feed.ts";
@@ -66,6 +67,8 @@ Phone alerts (Telegram):
   telegram test      send a test alert, with buttons, to TELEGRAM_CHAT_ID
   telegram listen    keep running to log your Paper trade it, Pass and Kill switch taps
   telegram check     log the taps waiting now, once (for a schedule instead of listen)
+  telegram quick     answer taps within seconds for --minutes (default 350) without logging them;
+                     the desk's next run logs them (the "Tap answers" workflow runs this)
 Dashboard:
   dashboard   write the public dashboard page (--out <dir>, default desk/data/site)
 Safety:
@@ -105,6 +108,7 @@ async function main(): Promise<number> {
       runs: { type: "string" },
       out: { type: "string" },
       send: { type: "boolean" },
+      minutes: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -115,6 +119,7 @@ async function main(): Promise<number> {
   }
   if (command === "telegram" && positionals[1] === "chat-id")
     return telegramChatIdCommand(values.send ?? false);
+  if (command === "telegram" && positionals[1] === "quick") return quickTaps(values.minutes);
   const config = loadConfig();
   const ledger = new Ledger(values.db ?? join(DESK_ROOT, "data", "desk.db"));
   // The recipe files, plus the league's variants and its promote, demote and retire calls.
@@ -541,6 +546,23 @@ function botOrExplain(): Telegram {
   return new Telegram(token);
 }
 
+/** Answers taps fast for a while, with no ledger: see notify/quickTaps.ts. */
+async function quickTaps(minutes: string | undefined): Promise<number> {
+  const bot = botOrExplain();
+  const chatId = telegramChatId();
+  if (!chatId)
+    throw new ConfigError('TELEGRAM_CHAT_ID is not set. Run "npm run desk -- telegram chat-id" first.');
+  const span = Number(minutes ?? 350);
+  if (!Number.isFinite(span) || span <= 0 || span > 355)
+    throw new ConfigError("--minutes must be between 1 and 355 (a GitHub job stops at 6 hours).");
+  const until = new Date(Date.now() + span * 60_000);
+  console.log(`Answering taps within seconds until ${until.toISOString().slice(11, 16)} UTC.`);
+  const answered = await answerTapsQuickly({ bot, chatId, until });
+  // Actions logs are public: a count, nothing about which alerts.
+  console.log(`Answered ${answered} taps. The desk's runs log them.`);
+  return 0;
+}
+
 async function telegramChatIdCommand(send: boolean): Promise<number> {
   const bot = botOrExplain();
   const name = await bot.botName();
@@ -602,7 +624,7 @@ async function testCard(config: DeskConfig): Promise<Uint8Array> {
 
 async function telegram(sub: string | undefined, ledger: Ledger, config: DeskConfig): Promise<number> {
   if (sub !== "test" && sub !== "listen" && sub !== "check")
-    throw new ConfigError("usage: npm run desk -- telegram <chat-id|test|listen|check>");
+    throw new ConfigError("usage: npm run desk -- telegram <chat-id|test|listen|check|quick>");
   const bot = botOrExplain();
   const chatId = telegramChatId();
   if (!chatId)
