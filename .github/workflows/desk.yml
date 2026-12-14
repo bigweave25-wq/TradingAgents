@@ -11,7 +11,7 @@ name: Desk alerts
 #   TELEGRAM_CHAT_ID     your chat with the bot: message the bot, then run "telegram chat-id --send"
 #                        here and the bot sends you the ID in Telegram (kept out of this public log)
 # Optional; the desk runs without each and says what it skipped:
-#   ALPACA_API_KEY, ALPACA_SECRET_KEY   a free Alpaca market-data key: minute bars for paper fills
+#   ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY   a free Alpaca market-data key: minute bars for paper fills
 #   ANTHROPIC_API_KEY    the "case against" check on each alert (paid per call, cents a day)
 #   LEDGER_BACKUP_PASSPHRASE   any long random phrase: encrypts the daily ledger backup
 #
@@ -108,8 +108,8 @@ jobs:
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
-          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           case "$COMMAND" in

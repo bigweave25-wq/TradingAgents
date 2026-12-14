@@ -68,7 +68,7 @@ Options:
   --runs <n>           walkforward: random-entry baseline runs (default 200)
 
 Needs TAURIC_API_KEY; phone alerts need TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Optional:
-ALPACA_API_KEY and ALPACA_SECRET_KEY (free market data: minute-bar paper fills) and ANTHROPIC_API_KEY
+ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY (free market data: minute-bar paper fills) and ANTHROPIC_API_KEY
 (the case against each alert). The desk only reads market data; it has no way to place an order.`;
 
 async function main(): Promise<number> {

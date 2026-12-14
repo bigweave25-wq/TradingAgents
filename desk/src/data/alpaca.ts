@@ -16,8 +16,9 @@ export interface AlpacaKeys {
 
 /** The free market-data keys, when both are set. They read prices only; they cannot trade. */
 export function alpacaKeys(env: NodeJS.ProcessEnv = process.env): AlpacaKeys | null {
-  const keyId = env.ALPACA_API_KEY?.trim();
-  const secret = env.ALPACA_SECRET_KEY?.trim();
+  // Your repository secrets are ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY; the shorter names work too.
+  const keyId = (env.ALPACA_API_KEY_ID ?? env.ALPACA_API_KEY)?.trim();
+  const secret = (env.ALPACA_API_SECRET_KEY ?? env.ALPACA_SECRET_KEY)?.trim();
   return keyId && secret ? { keyId, secret } : null;
 }
 

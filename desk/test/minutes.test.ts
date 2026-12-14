@@ -113,6 +113,10 @@ test("an open-anchored plan on minute bars enters at the first minute's open", (
 test("Alpaca minute bars: data host only, keys in headers, SIP first then IEX, pages followed", async () => {
   assert.equal(alpacaKeys({}), null);
   assert.deepEqual(alpacaKeys({ ALPACA_API_KEY: "k", ALPACA_SECRET_KEY: "s" }), { keyId: "k", secret: "s" });
+  assert.deepEqual(alpacaKeys({ ALPACA_API_KEY_ID: "k2", ALPACA_API_SECRET_KEY: "s2" }), {
+    keyId: "k2",
+    secret: "s2",
+  });
   const calls: string[] = [];
   const fake = (async (url: string, headers: Record<string, string> = {}) => {
     calls.push(url);

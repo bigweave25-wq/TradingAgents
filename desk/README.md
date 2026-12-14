@@ -224,7 +224,7 @@ waits longer than Telegram's one-day limit. The Actions tab's "Run workflow" but
 `scan`, `status` or `telegram chat-id --send` by hand; the last has the bot send you your chat ID in
 Telegram, so you can set up from a phone and the ID stays out of the public run log. It needs three repository secrets (Settings > Secrets and variables >
 Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Four more are optional, and
-the desk runs without each: `ALPACA_API_KEY` and `ALPACA_SECRET_KEY` (minute-bar paper fills),
+the desk runs without each: `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` (minute-bar paper fills),
 `ANTHROPIC_API_KEY` (the case against) and `LEDGER_BACKUP_PASSPHRASE` (the ledger backup, below).
 
 No alerts are made on market holidays or weekends (`src/core/calendar.ts` knows the NYSE calendar,
@@ -251,7 +251,7 @@ reads a tap first logs it in its own ledger.
 
 The repository registers Alpaca's MCP server in `../.mcp.json` with only its stock data and news tools
 (`ALPACA_TOOLSETS=stock-data,news`, 18 read-only tools), and `../.claude/settings.json` blocks its order
-tools by name in case that setting is ever removed. It reads `ALPACA_API_KEY` and `ALPACA_SECRET_KEY`
+tools by name in case that setting is ever removed. It reads `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`
 from the environment. The desk's own code reads the same two names for minute bars
 (`src/data/alpaca.ts`, `data.alpaca.markets` only, SIP feed first, then the free IEX feed). A free
 Alpaca account's market-data key is enough; the desk never calls Alpaca's trading API.
