@@ -209,7 +209,9 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   if (desk) {
     // Taps made while "telegram listen" wasn't running, a kill switch above all, count before the scan.
     try {
-      for (const line of await handleUpdates(desk)) console.log(`Phone: ${line}`);
+      const lines = await handleUpdates(desk);
+      if (process.env.GITHUB_ACTIONS) console.log(`Phone: handled ${lines.length} taps and replies.`);
+      else for (const line of lines) console.log(`Phone: ${line}`);
     } catch (error) {
       console.error(`  telegram: ${(error as Error).message}`);
     }
@@ -383,7 +385,8 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
   }
   if (sub === "check") {
     const lines = await handleUpdates(desk);
-    for (const line of lines) console.log(line);
+    // Actions logs are public: there, say how many and nothing about what.
+    if (!process.env.GITHUB_ACTIONS) for (const line of lines) console.log(line);
     console.log(lines.length ? `Handled ${lines.length} taps and replies.` : "No taps waiting.");
     return 0;
   }

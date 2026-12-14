@@ -129,3 +129,34 @@ export function ticketLine(t: OrderTicket): string {
     "The paper engine fills and scores it; no broker gets it.",
   ].join(" ");
 }
+
+/**
+ * The ticket as an order you can copy field by field into your own broker app. The entry is a
+ * stop-limit so a hand-placed order fills the way the paper engine does: at the open when it opens
+ * inside the range, when price reaches the near end if it opens short of it, and not at all if it opens
+ * past the far end. The desk sends it nowhere.
+ */
+export function copyTicket(t: OrderTicket): string {
+  const long = t.action === "buy";
+  const [t1, t2] = t.targets;
+  const near = long ? t.entry.low : t.entry.high;
+  const far = long ? t.entry.high : t.entry.low;
+  const exit = long ? "Sell" : "Buy to cover";
+  if (t.quantity < 1) {
+    return "ORDER TICKET: size is 0 shares at this account size and risk, so there is nothing to place.";
+  }
+  const targets =
+    t1 && t2 && t1.quantity > 0
+      ? `${exit} ${t1.quantity} at ${usd(t1.price)} and ${t2.quantity} at ${usd(t2.price)} (limit, Day)`
+      : `${exit} ${t.quantity} at ${usd(t2?.price ?? t1?.price ?? 0)} (limit, Day)`;
+  return [
+    "ORDER TICKET (copy it into your app yourself; the desk places nothing)",
+    `Symbol: ${t.symbol}`,
+    `Side: ${long ? "Buy" : "Sell short"}`,
+    `Quantity: ${t.quantity}`,
+    `Order type: Stop limit, Day. Stop ${usd(near)}, limit ${usd(far)}`,
+    `Stop loss: ${exit} ${t.quantity} at ${usd(t.stop)} (stop, Day)`,
+    `Target: ${targets}`,
+    `Out by: ${clockLabel(t.timeLimit.outBy)} ${t.timeLimit.timezone}. Cancel whatever is left and close the position.`,
+  ].join("\n");
+}

@@ -10,7 +10,7 @@ import { gradeDay } from "../src/engine/grade.ts";
 import { type ExecutionAdapter, NotPaperError, requirePaper } from "../src/exec/adapter.ts";
 import { fileTicket, gateScore, settleTickets } from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
-import { buildTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
+import { buildTicket, copyTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
 import { morningScan } from "../src/flow/morning.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
 import { dashboardHtml } from "../src/report/dashboard.ts";
@@ -66,6 +66,28 @@ test("a ticket carries symbol, side, quantity, entry at open, stop, targets and 
   const short = buildTicket({ ...IDEA, side: "short" }, 10, CONFIG, T0);
   assert.equal(short.action, "sell_short");
   assert.match(ticketLine(short), /SELL SHORT 10 ABC .* cover 5 at/);
+});
+
+test("the copy-ready ticket lists symbol, side, size, stop-limit entry, stop and targets", () => {
+  const t = buildTicket(IDEA, 25, CONFIG, T0);
+  assert.equal(
+    copyTicket(t),
+    [
+      "ORDER TICKET (copy it into your app yourself; the desk places nothing)",
+      "Symbol: ABC",
+      "Side: Buy",
+      "Quantity: 25",
+      "Order type: Stop limit, Day. Stop $100.00, limit $101.00",
+      "Stop loss: Sell 25 at $99.00 (stop, Day)",
+      "Target: Sell 12 at $105.00 and 13 at $107.00 (limit, Day)",
+      "Out by: 1:45 PM MT. Cancel whatever is left and close the position.",
+    ].join("\n"),
+  );
+  const short = copyTicket(buildTicket({ ...IDEA, side: "short" }, 10, CONFIG, T0));
+  assert.match(short, /Side: Sell short\n.*\nOrder type: Stop limit, Day\. Stop \$101\.00, limit \$100\.00/);
+  assert.match(short, /Buy to cover 5 at/);
+  assert.match(copyTicket(buildTicket(IDEA, 0, CONFIG, T0)), /size is 0 shares/);
+  assert.equal(copyTicket(buildTicket(IDEA, 1, CONFIG, T0)).includes("Sell 1 at $107.00"), true);
 });
 
 test("the position-size setting sizes tickets, never above the Risk Desk", () => {

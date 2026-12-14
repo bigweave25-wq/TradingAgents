@@ -115,7 +115,7 @@ test("Pass logs the tap, asks why, and saves the reply as the note", async () =>
   assert.deepEqual(ledger.alertMessage(ME, 101), { alertId: ALERT.id, kind: "why" });
 
   queue.push(reply(101, "in a meeting"));
-  assert.deepEqual(await handleUpdates(desk), ["why you passed on AAPL: in a meeting"]);
+  assert.deepEqual(await handleUpdates(desk), ["why you passed on AAPL noted"]);
   assert.deepEqual(
     { action: ledger.userAction(ALERT.id)?.action, note: ledger.userAction(ALERT.id)?.note },
     { action: "pass", note: "in a meeting" },
@@ -208,4 +208,15 @@ test("fill replies are read in the usual shapes", () => {
   assert.deepEqual(parseFill("101.25 to 104.10"), { entry: 101.25, exit: 104.1 });
   assert.equal(parseFill("bought some"), null);
   assert.equal(parseFill("0"), null);
+});
+
+test("/scorecard sends the private real vs paper scorecard and logs nothing about it", async () => {
+  const { desk, calls, queue } = setup();
+  queue.push({
+    update_id: updateId++,
+    message: { message_id: 6, chat: { id: Number(ME), type: "private" }, text: "/scorecard" },
+  });
+  assert.deepEqual(await handleUpdates(desk), ["sent your real vs paper scorecard"]);
+  const sent = calls.filter((c) => c.method === "sendMessage").at(-1);
+  assert.match(sent?.params.get("text") ?? "", /^REAL vs PAPER \(private/);
 });

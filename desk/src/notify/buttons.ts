@@ -2,8 +2,10 @@
 // logged against its alert in the ledger; after a pass the bot asks why, and your reply becomes the
 // note Coach reads. The kill switch stops all alerts until "resume" on the desk. Only taps and replies
 // from TELEGRAM_CHAT_ID count. Nothing here can trade: "Paper trade it" only records your choice.
+
 import type { Ledger } from "../core/db.ts";
 import type { Alert } from "../core/types.ts";
+import { realVsPaper, scorecardText } from "../report/scorecard.ts";
 import { type Buttons, CAPTION_MAX, type Telegram, type TgMessage, type TgUpdate } from "./telegram.ts";
 
 /** The alert ID the test alert's buttons point at. Taps on it are answered but change nothing. */
@@ -205,6 +207,10 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
     await bot.send(chatId, 'KILL SWITCH ON. No alerts until you run "npm run desk -- resume" on the desk.');
     return "KILL SWITCH ON from your phone (/kill)";
   }
+  if (/^\/scorecard(@\w+)?$/i.test(text)) {
+    await bot.send(chatId, scorecardText(realVsPaper(ledger.myFills(), ledger.tickets())));
+    return "sent your real vs paper scorecard";
+  }
   const replyTo = m.reply_to_message?.message_id;
   const found = replyTo === undefined ? null : ledger.alertMessage(chatId, replyTo);
   if (found?.kind === "fill" && text) {
@@ -225,7 +231,7 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
     const note = text.slice(0, 500);
     if (ledger.notePass(found.alertId, note)) {
       await bot.send(chatId, "Noted.");
-      return `why you passed on ${symbolOf(found.alertId)}: ${note}`;
+      return `why you passed on ${symbolOf(found.alertId)} noted`;
     }
   }
   return null;

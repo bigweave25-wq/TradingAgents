@@ -1,7 +1,7 @@
 import { nextTradingDay, outByFor } from "../core/calendar.ts";
 import { clockLabel, dayLabel } from "../core/clock.ts";
 import type { DeskConfig, Proposal } from "../core/types.ts";
-import { type OrderTicket, ticketLine } from "../exec/ticket.ts";
+import { copyTicket, type OrderTicket, ticketLine } from "../exec/ticket.ts";
 import type { RiskRuling } from "../risk/riskDesk.ts";
 import type { SetupRecord } from "./record.ts";
 
@@ -68,5 +68,6 @@ export function formatAlert(
     `NOT YET CHECKED: ${notChecked.join(", ")}`,
     ...(ticket ? [ticketLine(ticket)] : []),
     `For ${dayLabel(session)} only (planned from ${dayLabel(p.basedOn)}'s close). If it opens past ${usd(long ? p.entryHigh : p.entryLow)}, this alert has expired. Paper only: nothing is ordered.`,
+    ...(ticket ? ["", copyTicket(ticket)] : []),
   ].join("\n");
 }
