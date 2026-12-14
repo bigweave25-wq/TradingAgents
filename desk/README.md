@@ -28,7 +28,8 @@ Behind an HTTPS proxy, Node needs `NODE_USE_ENV_PROXY=1`.
 
 1. **Grades** every logged idea whose session has finished: alerts, ideas the Risk Desk turned down,
    and challengers' shadow ideas.
-2. **Rico** runs each recipe over the watch list's finished daily bars and proposes plans for the next
+2. **Rico** runs each recipe over the finished daily bars of every symbol it scans (the watch list, or
+   every liquid US stock; see "Scanning the whole market" below) and proposes plans for the next
    session, strongest first.
 3. The **Risk Desk** rules on each one: it sizes the trade and vetoes anything that breaks a limit.
 4. Approved ideas from **champion** recipes become alerts. They print, and they are saved to
@@ -60,18 +61,18 @@ D below). Until then it says _Unproven_. The backtest line is shown beside it, n
 
 Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `config/desk.json`:
 
-| Rule                                                         | Setting                                                    |
-| ------------------------------------------------------------ | ---------------------------------------------------------- |
-| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                  |
-| Most in one stock (no margin)                                | 25% of the account                                         |
-| Alerts a day                                                 | 3, strongest first                                         |
-| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period |
-| Losing trades a day                                          | 2, then watch-only                                         |
-| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`     |
-| Smallest stock                                               | $5 and 1,000,000 shares a day on average                   |
-| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost  |
-| One entry per stock per day, no re-entry after a stop-out    | always                                                     |
-| Kill switch                                                  | `npm run desk -- kill`                                     |
+| Rule                                                         | Setting                                                          |
+| ------------------------------------------------------------ | ---------------------------------------------------------------- |
+| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                        |
+| Most in one stock (no margin)                                | 25% of the account                                               |
+| Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below) |
+| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period       |
+| Losing trades a day                                          | 2, then watch-only                                               |
+| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`           |
+| Smallest stock                                               | $5 and 1,000,000 shares a day on average                         |
+| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost        |
+| One entry per stock per day, no re-entry after a stop-out    | always                                                           |
+| Kill switch                                                  | `npm run desk -- kill`                                           |
 
 Two more checks sit beside the Risk Desk:
 
@@ -87,6 +88,17 @@ Two more checks sit beside the Risk Desk:
 
 A veto cannot be outvoted. Note: the blueprint's example alert (62 shares of a $42 stock on $10,000)
 is over its own 25% cap, so the Risk Desk sizes that trade at 59 shares.
+
+**The high-conviction extra.** Once the day's 5 alerts are spent, one more may go out that New York
+day, labeled HIGH-CONVICTION EXTRA, only if all of these hold:
+
+- its champion recipe has at least 20 graded alerts averaging +0.3R or better, worst case (grade A);
+- target 1 is at least 3 times the risk;
+- the market mood agrees, and every other Risk Desk rule passes;
+- Ivan's case against finds nothing (verdict ok). With Ivan off, there is no extra.
+
+The bar uses forward results only, never a backtest, so no recipe can meet it until it has a real
+record.
 
 ## Grading
 
@@ -181,7 +193,8 @@ The desk cannot place an order:
   card); and `aiFetch`, handed to the Anthropic SDK, allows only a `POST` to
   `api.anthropic.com/v1/messages` for the case against. The research scout reads only GitHub's and
   arXiv's search endpoints (`scoutFetch`), and the moonshot scout only ApeWisdom's mention lists and
-  FINRA's short-interest files (`moonshotFetch`), with `GET`. No broker trading host is on any list.
+  FINRA's short-interest files (`moonshotFetch`), with `GET`. The all-stocks scan reads one file,
+  Nasdaq Trader's symbol directory (`universeFetch`, `GET`). No broker trading host is on any list.
 - Order tickets go only to the paper adapter; see above.
 - `test/guard.test.ts` fails the build if any desk code calls `fetch` directly or mentions an order
   endpoint, Alpaca's trading API or Webull, or if any execution adapter other than paper exists.
@@ -259,8 +272,9 @@ reads a tap first logs it in its own ledger.
 The repository registers Alpaca's MCP server in `../.mcp.json` with only its stock data and news tools
 (`ALPACA_TOOLSETS=stock-data,news`, 18 read-only tools), and `../.claude/settings.json` blocks its order
 tools by name in case that setting is ever removed. It reads `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`
-from the environment. The desk's own code reads the same two names for minute bars
-(`src/data/alpaca.ts`, `data.alpaca.markets` only, SIP feed first, then the free IEX feed). A free
+from the environment. The desk's own code reads the same two names for minute bars, live and
+pre-market prices and daily bars for stocks and crypto (`src/data/alpaca.ts` and `alpacaDaily.ts`,
+`data.alpaca.markets` only, SIP feed first, then the free IEX feed). A free
 Alpaca account's market-data key is enough; the desk never calls Alpaca's trading API.
 
 ## Your own trades, the self-review and the lessons page
@@ -284,7 +298,7 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   so far (Alpaca's free snapshot, IEX prices) to each stock's daily bars and runs the champion rules
   again. A rule that fires now plans an entry past today's high (or low) so far, for the rest of today.
   Each stock and rule gets one idea a day at most, ideas the morning already made are skipped, and the
-  Risk Desk's daily budget of 3 alerts is shared with the morning, so the phone hears only about new
+  Risk Desk's daily budget of 5 alerts is shared with the morning, so the phone hears only about new
   ideas. It needs `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`; without them it only logs taps. An
   intraday idea's paper ticket counts only minutes from its alert on. Intraday ideas keep their own
   record, outside the money gate, until they show one: the backtests never tested mid-session entries.
@@ -313,6 +327,33 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 - **Settings.** `intraday` and `moonshot` in `config/desk.json`; remove either to switch it off, or
   remove `intraday.preMarketStart` to stop the pre-market scans, or `intraday.digestAt` to send
   every alert as it comes.
+
+## Scanning the whole market, and crypto
+
+- **All liquid US stocks** (`universe` in `config/desk.json`). Once a New York day the desk reads Nasdaq
+  Trader's free directory of every US-listed stock and ETF (no warrants, units, rights, preferreds or
+  test issues, and no tickers with a dot such as BRK.B), checks about 9,000 of them against Alpaca's
+  free daily prices, keeps those at the Risk Desk's floors ($5 or more, 1 million shares a day on
+  average over 20 sessions), and scans the `maxSymbols` most traded in dollars (1,500), plus the watch
+  list. The list is kept in the ledger for the day, so the 15-minute scans reuse it; if the directory
+  can't be read, the last good list stands in. Daily prices come from Alpaca in batches of 200 symbols
+  a call (`src/data/alpacaDaily.ts`), with Tauric for anything Alpaca can't answer. It needs the free
+  Alpaca data keys; without them the desk scans the watch list as before. The daily alert budget is
+  unchanged, so a wider scan means the strongest setups across the market go first, not more alerts.
+- **Crypto** (`crypto` in `config/desk.json`, `npm run desk -- crypto`). Every day just after midnight
+  UTC, the champion recipes run on the listed pairs' finished UTC days (Alpaca's free crypto prices).
+  Up to `maxPerDay` ideas (2) go to your phone as plain text, sized in fractions at
+  `riskPerTradePct` (0.25%) of the paper account, for the next UTC day. They are graded on that day's
+  bar like a day trade and keep their own record: no paper ticket, outside the money gate, and their
+  P&L never touches the stock account or its stops. Paper only; the desk can't order crypto anywhere.
+- **Futures and commodities** (`futures` in `config/desk.json`, `npm run desk -- futures`). The free
+  data plans have no futures prices, so liquid ETFs stand in for them: GLD for gold futures, USO for
+  crude, UNG for natural gas, TLT, IEF and SHY for Treasury futures, UUP for the dollar index, VIXY for
+  VIX futures, and others; every alert names the market it stands in for. Weekdays after the close,
+  the champion recipes run on them; up to `maxPerDay` ideas (2) go to your phone as plain text, in
+  whole shares at `riskPerTradePct` (0.25%), for the next session. Like crypto they keep their own
+  record, outside the stock account and the money gate, and the stand-ins are left out of the
+  all-stocks scan so no idea is counted twice.
 - **Free limits.** About 50 runs a weekday, a minute or two each; the ones outside the desk's times
   stop in seconds. Actions minutes are free for
   a public repository. GitHub can start scheduled runs late, or skip one when it is busy.

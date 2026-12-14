@@ -136,6 +136,18 @@ const RUN_LABEL: Record<string, string> = {
   scan: "Morning scan",
   intraday: "Pre-market and intraday scan",
   review: "Evening grading",
+  crypto: "Crypto scan (daily, after midnight UTC)",
+  futures: "Futures and commodities scan (after the close)",
+};
+
+/** Turned-down and shadow ideas shown on the page, newest first. Alerts always show. */
+const IDEA_ROWS = 300;
+
+/** The calendar day after `date`: crypto trades every day. */
+const nextDay = (date: string) => {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
 };
 
 /** When each part of the desk last ran, and what it found, including "nothing". */
@@ -251,24 +263,29 @@ export function dashboardHtml({
 <td class="num">open ${up} $${off(p.target1)}</td>`;
   };
   const kind = { alerted: "Alert", vetoed: "Turned down", shadow: "Shadow" } as const;
-  const rows = [...ideas]
-    .sort((a, b) =>
-      a.basedOn === b.basedOn ? a.symbol.localeCompare(b.symbol) : b.basedOn.localeCompare(a.basedOn),
-    )
-    .map((p) => {
-      const g = byId.get(p.id);
-      const status = ideaStatus(g?.worst ?? null);
-      const cls = status.toLowerCase().replace(/ /g, "-");
-      const rCell = g && g.worst.fill !== null ? r(g.worst.r) : "";
-      return `<tr class="${p.status}">
-<td>${esc(dayLabel(nextTradingDay(p.basedOn)))}</td><td class="sym">${esc(p.symbol)}</td>
+  // With every liquid stock scanned, shadow ideas pile up: alerts always show, then the latest others.
+  const sorted = [...ideas].sort((a, b) =>
+    a.basedOn === b.basedOn ? a.symbol.localeCompare(b.symbol) : b.basedOn.localeCompare(a.basedOn),
+  );
+  const alertIds = new Set(sorted.filter((p) => p.status === "alerted").map((p) => p.id));
+  const others = sorted.filter((p) => !alertIds.has(p.id)).slice(0, IDEA_ROWS);
+  const shownIds = new Set([...alertIds, ...others.map((p) => p.id)]);
+  const shown = sorted.filter((p) => shownIds.has(p.id));
+  const hidden = ideas.length - shown.length;
+  const rows = shown.map((p) => {
+    const g = byId.get(p.id);
+    const status = ideaStatus(g?.worst ?? null);
+    const cls = status.toLowerCase().replace(/ /g, "-");
+    const rCell = g && g.worst.fill !== null ? r(g.worst.r) : "";
+    return `<tr class="${p.status}">
+<td>${esc(dayLabel(bucketOf(p.id) === "crypto" ? nextDay(p.basedOn) : nextTradingDay(p.basedOn)))}</td><td class="sym">${esc(p.symbol)}</td>
 <td><span class="status ${cls}">${status}</span></td>
 <td class="num ${rCell ? tone(g?.worst.r) : ""}">${rCell}</td>
 <td>${p.side === "long" ? "Long" : "Short"}</td>
 ${levelCells(p)}
-<td>${kind[p.status]}${bucketOf(p.id) === "core" ? "" : ` · ${bucketOf(p.id) === "moonshot" ? "moonshot" : "intraday"}`}</td><td>${esc(p.agent.charAt(0).toUpperCase() + p.agent.slice(1))}</td>
+<td>${kind[p.status]}${bucketOf(p.id) === "core" ? "" : ` · ${bucketOf(p.id)}`}</td><td>${esc(p.agent.charAt(0).toUpperCase() + p.agent.slice(1))}</td>
 </tr>`;
-    });
+  });
 
   return `<!doctype html>
 <html lang="en">
@@ -344,7 +361,7 @@ ${activitySection(runs, generatedAt)}
 
 ${ticketsSection(tickets, config, spy)}
 
-${bucketsSection(tickets, moonshots)}
+${bucketsSection(tickets, moonshots, graded)}
 
 <h2>Every logged idea</h2>
 ${
@@ -353,7 +370,7 @@ ${
 <thead><tr><th>Trade day</th><th>Symbol</th><th>Status</th><th>R</th><th>Side</th><th>Entry</th><th>Stop</th><th>Targets</th><th>Type</th><th>Desk member</th></tr></thead>
 <tbody>
 ${rows.join("\n")}
-</tbody></table></div>`
+</tbody></table></div>${hidden > 0 ? `<p class="sub">Every alert is listed, with the latest ${IDEA_ROWS} other ideas; ${hidden} older turned-down and shadow ideas are in the ledger.</p>` : ""}`
     : `<p class="empty">No ideas logged yet. The first morning scan adds them.</p>`
 }
 
@@ -387,7 +404,25 @@ export function buildDashboard(
 }
 
 /** The records kept outside the money gate, and Mo's latest short list. */
-export function bucketsSection(tickets: readonly TicketRow[], moon: MoonshotScan | null): string {
+export function bucketsSection(
+  tickets: readonly TicketRow[],
+  moon: MoonshotScan | null,
+  graded: readonly GradedRow[] = [],
+): string {
+  // Crypto and futures ideas have no paper ticket: their record is their grades, worst case.
+  const gradedRecord = (bucket: "crypto" | "futures"): BucketRecord => {
+    const filled = graded.filter(
+      (g) => bucketOf(g.proposal.id) === bucket && g.proposal.status === "alerted" && g.worst.fill !== null,
+    );
+    return {
+      bucket,
+      trades: filled.length,
+      avgR: filled.length ? filled.reduce((sum, g) => sum + g.worst.r, 0) / filled.length : null,
+      pnl: filled.reduce((sum, g) => sum + g.worst.pnl, 0),
+      working: 0,
+      winRate: filled.length ? filled.filter((g) => g.worst.pnl > 0).length / filled.length : null,
+    };
+  };
   const cell = (b: BucketRecord) =>
     `<div class="tile"><div class="label">${esc(BUCKET_LABEL[b.bucket])}</div><div class="value">${
       b.trades ? `${b.avgR === null ? "–" : r(b.avgR)} <span class="label">avg over ${b.trades}</span>` : "–"
@@ -410,10 +445,12 @@ ${moon.candidates
       }, ${esc(moon.at.slice(0, 16).replace("T", " "))} UTC. A name becomes an idea only on a breakout with a volume surge.</p>`
     : `<p class="empty">No moonshot list yet. The morning scan builds one.</p>`;
   return `<h2>Outside the money gate</h2>
-<p class="sub">Intraday ideas and moonshots get paper tickets and grades like every alert, but stay out of the money gate: intraday ideas until they show a record, moonshots always.</p>
+<p class="sub">Intraday ideas and moonshots get paper tickets and grades like every alert, but stay out of the money gate: intraday ideas until they show a record, moonshots always. Crypto ideas (graded on the next UTC day) and futures and commodities (through ETF stand-ins, as no free futures prices exist) are kept apart from the stock account.</p>
 <div class="tiles">
 ${cell(bucketRecord(tickets, "intraday"))}
 ${cell(bucketRecord(tickets, "moonshot"))}
+${cell(gradedRecord("crypto"))}
+${cell(gradedRecord("futures"))}
 </div>
 <h2>Moonshot list (high risk)</h2>
 ${list}`;

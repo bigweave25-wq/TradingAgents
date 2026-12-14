@@ -1,0 +1,210 @@
+import { CRYPTO_SUFFIX, FUTURES_SUFFIX } from "../core/buckets.ts";
+import { completedBars } from "../core/clock.ts";
+import type { Ledger } from "../core/db.ts";
+import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
+import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { runSetup } from "../engine/setups.ts";
+import { type ReviewResult, review } from "./review.ts";
+
+export interface SideIdea {
+  proposal: Proposal;
+  /** Coins to six decimals for crypto (it trades in fractions); whole shares for an ETF stand-in. */
+  quantity: number;
+  riskDollars: number;
+  text: string;
+}
+
+export interface SideResult {
+  review: ReviewResult;
+  /** The last finished day the ideas were drawn from. */
+  day: string | null;
+  ideas: SideIdea[];
+  /** Logged and graded, but over the day's budget or too small to size. */
+  logged: number;
+  repeats: number;
+  dataErrors: string[];
+  /** Why nothing is sent today, if so: the kill switch or the drawdown halt. */
+  stopped: string | null;
+}
+
+/** One asset class scanned outside the stock desk, with its own record and its own small budget. */
+interface SideClass {
+  kind: "crypto" | "futures";
+  suffix: string;
+  symbols: readonly string[];
+  /** What each symbol stands for, shown in the alert (the futures a stand-in ETF tracks). */
+  names: ReadonlyMap<string, string>;
+  riskPerTradePct: number;
+  maxPerDay: number;
+  /** Crypto trades in fractions; ETFs in whole shares. */
+  fractional: boolean;
+  /** Crypto days are UTC days and the provider drops the one still trading; ETFs follow New York. */
+  newYorkSessions: boolean;
+  title: string;
+  forDay: (day: string) => string;
+  footer: string;
+}
+
+const price = (p: number) =>
+  `$${p.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: p < 1 ? 6 : 2 })}`;
+
+/**
+ * The crypto desk: the champion recipes run over each pair's finished UTC days, once a day after
+ * midnight UTC. Crypto trades every day, so its ideas are for the next UTC day and are graded on that
+ * day's bar, like a day trade. They keep their own record: no paper ticket, no money-gate count, and
+ * their P&L never touches the stock account or its stops. Paper only; nothing is ordered anywhere.
+ */
+export function cryptoScan(opts: ScanOpts): Promise<SideResult> {
+  const c = opts.config.crypto;
+  return sideScan(opts, {
+    kind: "crypto",
+    suffix: CRYPTO_SUFFIX,
+    symbols: c?.symbols ?? [],
+    names: new Map(),
+    riskPerTradePct: c?.riskPerTradePct ?? 0,
+    maxPerDay: c?.maxPerDay ?? 0,
+    fractional: true,
+    newYorkSessions: false,
+    title: "CRYPTO IDEA (paper, own record)",
+    forDay: (day) => `For the UTC day after ${day}; out by the end of that day.`,
+    footer: "Paper only: nothing is ordered. Crypto keeps its own record, outside the money gate.",
+  });
+}
+
+/**
+ * Futures and commodities, through ETF stand-ins: the free data plans carry no futures prices, so each
+ * market is followed through a liquid ETF that tracks it (gold through GLD, crude through USO, and so
+ * on), and every alert says so. Same rules as crypto: champion recipes, the next session, graded on
+ * that day's bar, their own record outside the stock account and the money gate. Paper only.
+ */
+export function futuresScan(opts: ScanOpts): Promise<SideResult> {
+  const f = opts.config.futures;
+  const names = new Map(Object.entries(f?.standIns ?? {}));
+  return sideScan(opts, {
+    kind: "futures",
+    suffix: FUTURES_SUFFIX,
+    symbols: [...names.keys()],
+    names,
+    riskPerTradePct: f?.riskPerTradePct ?? 0,
+    maxPerDay: f?.maxPerDay ?? 0,
+    fractional: false,
+    newYorkSessions: true,
+    title: "FUTURES/COMMODITY IDEA (paper, own record, ETF stand-in)",
+    forDay: (day) => `For the session after ${day}; out by the out-by time.`,
+    footer:
+      "Paper only: nothing is ordered. An ETF stands in for the futures market (no free futures prices); its own record, outside the money gate.",
+  });
+}
+
+interface ScanOpts {
+  ledger: Ledger;
+  config: DeskConfig;
+  recipes: readonly Recipe[];
+  provider: DailyBarsProvider;
+  now?: Date;
+}
+
+async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
+  const { ledger, config } = opts;
+  const now = opts.now ?? new Date();
+  const reviewed = await review(ledger, config, opts.provider, now);
+  const result: SideResult = {
+    review: reviewed,
+    day: null,
+    ideas: [],
+    logged: 0,
+    repeats: 0,
+    dataErrors: [...reviewed.skipped],
+    stopped: null,
+  };
+  if (cls.symbols.length === 0) return result;
+
+  const bars = new Map<string, Bar[]>();
+  for (const symbol of cls.symbols) {
+    try {
+      const series = await opts.provider.dailyBars(symbol);
+      bars.set(symbol, cls.newYorkSessions ? completedBars(series, now) : series);
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      result.dataErrors.push(`${symbol}: ${error.message}`);
+    }
+  }
+  const day =
+    [...bars.values()]
+      .map((b) => b.at(-1)?.date ?? "")
+      .sort()
+      .at(-1) || null;
+  result.day = day;
+  if (!day) return result;
+
+  if (ledger.getState("kill_switch") === "on") result.stopped = "kill switch is on";
+  else if (ledger.getState("halted") === "on") result.stopped = "the desk is halted";
+
+  const runId = ledger.startRun(cls.kind, `day after ${day}`);
+  const champions = opts.recipes.filter((r) => r.agent === "rico" && r.status === "champion");
+  const ideas = champions
+    .flatMap((recipe) =>
+      [...bars]
+        .filter(([, series]) => series.at(-1)?.date === day)
+        .map(([symbol, series]) => runSetup(symbol, series, recipe)),
+    )
+    .filter((i) => i !== null)
+    .sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol));
+
+  const alreadyToday = ledger
+    .proposals()
+    .filter((p) => p.basedOn === day && p.recipeId.endsWith(cls.suffix) && p.status === "alerted").length;
+  let budget = Math.max(0, cls.maxPerDay - alreadyToday);
+  const symbolsToday = new Set<string>();
+  const riskDollars = (config.account.size * cls.riskPerTradePct) / 100;
+  const maxValue = (config.account.size * config.risk.maxPositionPct) / 100;
+  for (const idea of ideas) {
+    const recipeId = `${idea.recipeId}${cls.suffix}`;
+    if (ledger.hasProposal(recipeId, idea.symbol, idea.basedOn)) {
+      result.repeats++;
+      continue;
+    }
+    const proposal: Proposal = { ...idea, recipeId, id: `${idea.basedOn}:${idea.symbol}:${recipeId}`, runId };
+    const far = proposal.side === "long" ? proposal.entryHigh : proposal.entryLow;
+    const perUnit = Math.abs(far - proposal.stop);
+    const raw = perUnit > 0 ? Math.min(riskDollars / perUnit, maxValue / far) : 0;
+    const quantity = cls.fractional ? Math.floor(raw * 1e6) / 1e6 : Math.floor(raw);
+    const send = budget > 0 && quantity > 0 && !symbolsToday.has(proposal.symbol) && !result.stopped;
+    ledger.addProposal(proposal, quantity, send ? "alerted" : "shadow");
+    ledger.addVerdict({
+      proposalId: proposal.id,
+      by: "risk-desk",
+      kind: "comment",
+      reason: send
+        ? `${cls.kind}, own record: ${quantity} at $${(quantity * perUnit).toFixed(2)} risk`
+        : quantity <= 0
+          ? `${cls.kind}: too small to size`
+          : `${cls.kind}: over today's budget, graded in shadow`,
+    });
+    if (!send) {
+      result.logged++;
+      continue;
+    }
+    budget--;
+    symbolsToday.add(proposal.symbol);
+    const verb = proposal.side === "long" ? "BUY" : "SELL SHORT";
+    const stands = cls.names.get(proposal.symbol);
+    const text = [
+      `${cls.title}: ${verb} ${proposal.symbol}${stands ? ` (stand-in for ${stands})` : ""}`,
+      `Entry ${price(proposal.entryLow)} to ${price(proposal.entryHigh)}, stop ${price(proposal.stop)}`,
+      `Targets ${price(proposal.target1)} then ${price(proposal.target2)}`,
+      `Size ${quantity}${cls.fractional ? "" : " shares"} (${price(quantity * perUnit)} at risk, ${cls.riskPerTradePct}% of the $${config.account.size.toLocaleString("en-US")} paper account)`,
+      cls.forDay(day),
+      `Why: ${proposal.why}`,
+      cls.footer,
+    ].join("\n");
+    result.ideas.push({ proposal, quantity, riskDollars: quantity * perUnit, text });
+  }
+  ledger.finishRun(
+    runId,
+    ideas.length === 0
+      ? `ran: no ${cls.kind} setups`
+      : `${result.ideas.length} ${cls.kind} ideas, ${result.logged} logged only, ${result.repeats} repeats`,
+  );
+  return result;
+}

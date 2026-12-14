@@ -147,6 +147,31 @@ export function checkMoonshotRequest(url: string, method = "GET"): URL {
   return parsed;
 }
 
+/**
+ * The list of every US-listed stock and ETF: Nasdaq Trader's free symbol directory. One file, GET only.
+ * The desk reads it to know which symbols exist; prices still come from the data hosts above.
+ */
+export const UNIVERSE_ENDPOINTS: ReadonlyMap<string, string> = new Map([
+  ["www.nasdaqtrader.com", "/dynamic/SymDir/nasdaqtraded.txt"],
+]);
+
+/** Throws unless the request is a GET of the symbol directory. */
+export function checkUniverseRequest(url: string, method = "GET"): URL {
+  const parsed = new URL(url);
+  if (method.toUpperCase() !== "GET")
+    throw new GuardError(`paper-only guard: ${method} ${parsed.host} refused`);
+  if (parsed.protocol !== "https:" || UNIVERSE_ENDPOINTS.get(parsed.host) !== parsed.pathname) {
+    throw new GuardError(`paper-only guard: ${parsed.host}${parsed.pathname} is not the symbol directory`);
+  }
+  return parsed;
+}
+
+/** `fetch` for the symbol directory: GET, that one file only. */
+export function universeFetch(url: string): Promise<Response> {
+  checkUniverseRequest(url, "GET");
+  return fetch(url, { method: "GET" });
+}
+
 /** `fetch` for the moonshot scout: GET, its two sources only. */
 export function moonshotFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
   checkMoonshotRequest(url, "GET");

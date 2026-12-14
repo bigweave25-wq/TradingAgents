@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { bucketOf } from "../src/core/buckets.ts";
+import { Ledger } from "../src/core/db.ts";
+import { checkUniverseRequest, GuardError } from "../src/core/guard.ts";
+import type { Bar } from "../src/core/types.ts";
+import { alpacaDaily, type BatchDailyBars, withFallback } from "../src/data/alpacaDaily.ts";
+import { DataError } from "../src/data/provider.ts";
+import { parseDirectory, scanSymbols } from "../src/data/universe.ts";
+import { cryptoScan, futuresScan } from "../src/flow/crypto.ts";
+import { deskState } from "../src/flow/state.ts";
+import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
+
+const KEYS = { keyId: "id", secret: "secret" };
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+test("the guard lets the desk read the symbol directory and nothing else on that host", () => {
+  assert.ok(checkUniverseRequest("https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt"));
+  assert.throws(
+    () => checkUniverseRequest("https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt", "POST"),
+    GuardError,
+  );
+  assert.throws(() => checkUniverseRequest("https://www.nasdaqtrader.com/trader.aspx"), GuardError);
+  assert.throws(
+    () => checkUniverseRequest("http://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt"),
+    GuardError,
+  );
+});
+
+test("the symbol directory keeps plain shares and ETFs, not warrants, units, tests or odd tickers", () => {
+  const text = [
+    "Nasdaq Traded|Symbol|Security Name|Listing Exchange|Market Category|ETF|Round Lot Size|Test Issue|Financial Status|CQS Symbol|NASDAQ Symbol|NextShares",
+    "Y|AAPL|Apple Inc. - Common Stock|Q|Q|N|100|N|N||AAPL|N",
+    "Y|SPY|SPDR S&P 500 ETF Trust|P| |Y|100|N||SPY|SPY|N",
+    "Y|ABCDW|Abcd Corp - Warrants|Q|S|N|100|N|N||ABCDW|N",
+    "Y|XYZU|Xyz Acquisition Corp - Units|Q|S|N|100|N|N||XYZU|N",
+    "Y|ZVZZT|NASDAQ TEST STOCK|Q|G|N|100|Y|N||ZVZZT|N",
+    "Y|BRK.B|Berkshire Hathaway Inc. Class B|N| |N|100|N||BRK.B|BRK=B|N",
+    "N|OLD|Old Corp - Common Stock|Q|Q|N|100|N|N||OLD|N",
+    "File Creation Time: 1214202608:01|||||||||||",
+  ].join("\n");
+  assert.deepEqual(parseDirectory(text), ["AAPL", "SPY"]);
+});
+
+test("Alpaca daily bars load many symbols per call, page through, and fall back from SIP to IEX", async () => {
+  const urls: string[] = [];
+  const get = async (url: string) => {
+    urls.push(url);
+    const q = new URL(url).searchParams;
+    if (q.get("feed") === "sip") return json({ message: "forbidden" }, 403);
+    if (!q.get("page_token"))
+      return json({
+        bars: { AAA: [{ t: "2026-12-10T05:00:00Z", o: 1, h: 2, l: 0.5, c: 1.5, v: 100 }] },
+        next_page_token: "p2",
+      });
+    return json({
+      bars: {
+        AAA: [{ t: "2026-12-11T05:00:00Z", o: 1.5, h: 2, l: 1, c: 1.8, v: 200 }],
+        BBB: [{ t: "2026-12-11T05:00:00Z", o: 9, h: 10, l: 8, c: 9.5, v: 50 }],
+      },
+      next_page_token: null,
+    });
+  };
+  const data = alpacaDaily(KEYS, get as never, () => new Date("2026-12-14T15:00:00Z"));
+  await data.prefetch(["AAA", "BBB"], "2026-12-01");
+  assert.equal(urls.length, 3);
+  assert.ok(urls.every((u) => u.startsWith("https://data.alpaca.markets/v2/stocks/bars?")));
+  assert.match(urls[0] ?? "", /symbols=AAA%2CBBB/);
+  assert.deepEqual(
+    (await data.dailyBars("AAA", "2026-12-01")).map((b) => [b.date, b.close]),
+    [
+      ["2026-12-10", 1.5],
+      ["2026-12-11", 1.8],
+    ],
+  );
+  assert.equal(urls.length, 3, "served from the batch, no new call");
+  await assert.rejects(data.dailyBars("CCC", "2026-12-01"), DataError);
+});
+
+test("crypto bars are dated by UTC day and the day still trading is left out", async () => {
+  const get = async (url: string) => {
+    assert.match(url, /^https:\/\/data\.alpaca\.markets\/v1beta3\/crypto\/us\/bars\?/);
+    return json({
+      bars: {
+        "BTC/USD": [
+          { t: "2026-12-12T00:00:00Z", o: 1, h: 2, l: 0.5, c: 1.5, v: 10 },
+          { t: "2026-12-13T00:00:00Z", o: 1.5, h: 2, l: 1, c: 1.8, v: 10 },
+          { t: "2026-12-14T00:00:00Z", o: 1.8, h: 2, l: 1, c: 1.9, v: 10 },
+        ],
+      },
+    });
+  };
+  const data = alpacaDaily(null, get as never, () => new Date("2026-12-14T00:38:00Z"));
+  const bars = await data.dailyBars("BTC/USD", "2026-12-01");
+  assert.deepEqual(
+    bars.map((b) => b.date),
+    ["2026-12-12", "2026-12-13"],
+  );
+});
+
+test("a symbol the first source lacks comes from the second", async () => {
+  const a = fakeProvider(new Map());
+  const b = fakeProvider(new Map([["ZZZ", series(3, () => 10)]]));
+  assert.equal((await withFallback(a, b).dailyBars("ZZZ")).length, 3);
+});
+
+function fakeBatch(data: Map<string, Bar[]>): BatchDailyBars & { prefetched: string[][] } {
+  const inner = fakeProvider(data);
+  const prefetched: string[][] = [];
+  return {
+    ...inner,
+    prefetched,
+    async prefetch(symbols) {
+      prefetched.push([...symbols]);
+    },
+  };
+}
+
+test("all-stocks mode scans the liquid names, most traded first, and keeps the list for the day", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const names = Array.from(
+      { length: 1200 },
+      (_, i) =>
+        `Q${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + (Math.floor(i / 26) % 26))}${String.fromCharCode(65 + Math.floor(i / 676))}`,
+    );
+    const header = "Nasdaq Traded|Symbol|Security Name|Test Issue";
+    const directory = [header, ...names.map((s) => `Y|${s}|${s} Inc. - Common Stock|N`)].join("\n");
+    const prices = new Map<string, Bar[]>();
+    const recent = (close: number, volume: number) =>
+      series(25, () => close, "2026-11-02").map((b) => ({ ...b, volume }));
+    prices.set(names[0] ?? "", recent(50, 5e6)); // $250M a day
+    prices.set(names[1] ?? "", recent(100, 4e6)); // $400M a day
+    prices.set(names[2] ?? "", recent(3, 9e6)); // under $5
+    prices.set(names[3] ?? "", recent(80, 2e5)); // thin
+    const config = { ...CONFIG, watchlist: ["SPY"], universe: { allStocks: true, maxSymbols: 10 } };
+    const now = new Date("2026-12-07T13:00:00Z");
+    const batch = fakeBatch(prices);
+    const first = await scanSymbols(ledger, config, batch, { now, directory: async () => directory });
+    assert.deepEqual(first.symbols, ["SPY", names[1], names[0]]);
+    assert.match(first.note, /2 liquid US stocks and ETFs, of 1200 listed/);
+    const again = await scanSymbols(ledger, config, batch, {
+      now,
+      directory: async () => {
+        throw new Error("should not be read twice in a day");
+      },
+    });
+    assert.deepEqual(again.symbols, first.symbols);
+    const broken = await scanSymbols(ledger, config, batch, {
+      now: new Date("2026-12-08T13:00:00Z"),
+      directory: async () => {
+        throw new DataError("the symbol directory answered 503");
+      },
+    });
+    assert.deepEqual(broken.symbols, first.symbols, "yesterday's list stands in");
+    const off = await scanSymbols(
+      ledger,
+      { ...config, universe: { allStocks: false, maxSymbols: 10 } },
+      batch,
+      { now },
+    );
+    assert.deepEqual(off.symbols, ["SPY"]);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("crypto ideas keep their own record: sized in fractions, graded next UTC day, outside the account", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const up = series(80, (i) => 50 + i * 0.5);
+    const last = up.at(-1)?.date ?? "";
+    const config = {
+      ...CONFIG,
+      crypto: { symbols: ["BTC/USD", "ETH/USD"], riskPerTradePct: 0.25, maxPerDay: 1 },
+    };
+    const data = new Map([
+      ["BTC/USD", up],
+      ["ETH/USD", up.map((b) => ({ ...b }))],
+    ]);
+    const now = new Date(`${last}T23:59:00Z`);
+    const result = await cryptoScan({
+      ledger,
+      config,
+      recipes: [recipe("long")],
+      provider: fakeProvider(data),
+      now,
+    });
+    assert.equal(result.day, last);
+    assert.equal(result.ideas.length, 1, "one a day");
+    assert.equal(result.logged, 1);
+    const [idea] = result.ideas;
+    assert.ok(idea);
+    assert.equal(bucketOf(idea.proposal.id), "crypto");
+    assert.ok(idea.quantity > 0 && idea.riskDollars <= (CONFIG.account.size * 0.25) / 100 + 0.01);
+    assert.match(idea.text, /^CRYPTO IDEA \(paper, own record\): BUY BTC\/USD/);
+    assert.equal(ledger.alertsFor(last).length, 0, "no stock alert spent");
+
+    // The next UTC day's bar grades it; the stock account doesn't move.
+    const next = new Date(`${last}T12:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    const day2 = next.toISOString().slice(0, 10);
+    const close = up.at(-1)?.close ?? 0;
+    for (const s of ["BTC/USD", "ETH/USD"])
+      data.get(s)?.push({
+        date: day2,
+        open: close,
+        high: close + 40,
+        low: close - 0.1,
+        close: close + 30,
+        volume: 1e6,
+      });
+    const later = await cryptoScan({
+      ledger,
+      config,
+      recipes: [recipe("long")],
+      provider: fakeProvider(data),
+      now: new Date(`${day2}T23:59:00Z`),
+    });
+    assert.equal(later.review.graded.length, 2);
+    assert.equal(deskState(ledger, config, day2).equity, config.account.size);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("futures ideas use ETF stand-ins, say so, size whole shares and keep out of the stock scan", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const up = series(80, (i) => 50 + i * 0.5);
+    const last = up.at(-1)?.date ?? "";
+    const config = {
+      ...CONFIG,
+      futures: { standIns: { GLD: "gold futures" }, riskPerTradePct: 0.25, maxPerDay: 2 },
+    };
+    const result = await futuresScan({
+      ledger,
+      config,
+      recipes: [recipe("long")],
+      provider: fakeProvider(new Map([["GLD", up]])),
+      now: new Date(`${last}T23:00:00Z`),
+    });
+    const [idea] = result.ideas;
+    assert.ok(idea);
+    assert.equal(bucketOf(idea.proposal.id), "futures");
+    assert.ok(Number.isInteger(idea.quantity) && idea.quantity > 0);
+    assert.match(idea.text, /^FUTURES\/COMMODITY IDEA .*BUY GLD \(stand-in for gold futures\)/);
+    assert.match(idea.text, /no free futures prices/);
+
+    // GLD stays out of the all-stocks list: it lives in its own record.
+    ledger.setState("universe:2026-12-07", JSON.stringify(["AAPL", "GLD"]));
+    const wide = await scanSymbols(
+      ledger,
+      { ...config, watchlist: ["SPY"], universe: { allStocks: true, maxSymbols: 10 } },
+      fakeBatch(new Map()),
+      { now: new Date("2026-12-07T13:00:00Z") },
+    );
+    assert.deepEqual(wide.symbols, ["SPY", "AAPL"]);
+  } finally {
+    ledger.close();
+  }
+});

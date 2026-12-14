@@ -130,5 +130,35 @@
     "change": "added",
     "what": "Desk activity panel, trade-day dates, and grading the same evening",
     "why": "You couldn't tell whether the agents were working. The dashboard now shows when each part last ran and what it found, including nothing; tickets show the day they trade instead of the day they were planned; and the day's trades are graded after the close instead of the next morning."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "Paper account $50,000",
+    "why": "You asked for a $50,000 paper account. Risk per trade stays 0.5%, so each idea risks $250 and bigger-priced names can be sized."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Scan every liquid US stock, not just 10 names",
+    "why": "You asked for all stocks. Each day the desk reads Nasdaq Trader's free list of every US-listed stock and ETF, keeps those at $5 or more trading 1 million shares a day, and scans the 1,500 most traded in dollars with Alpaca's free daily prices. The daily alert budget is unchanged, so the strongest setups across the whole list go first."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Crypto ideas, in their own record",
+    "why": "You asked for crypto. Every day after midnight UTC the champion rules run on 21 crypto pairs from Alpaca's free crypto prices. Up to 2 ideas a day go to your phone, graded on the next UTC day. They have no paper ticket, stay out of the money gate and never touch the stock account."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "added",
+    "what": "Futures and commodities, through ETF stand-ins",
+    "why": "You asked for futures and commodities too. The free data has no futures prices, so 20 liquid ETFs stand in (gold GLD, crude USO, natural gas UNG, Treasuries TLT/IEF/SHY, the dollar UUP, VIX VIXY and more), and every alert says which market it stands in for. They're scanned after the close, at most 2 ideas a day, in their own record outside the stock account and the money gate."
+  },
+  {
+    "date": "2026-12-14",
+    "change": "changed",
+    "what": "Daily stock alerts: 5, plus one high-conviction extra",
+    "why": "You asked for 5 a day, and more for a setup the desk is very confident in. The extra is one a day, only for a champion with at least 20 graded alerts averaging +0.3R or better (worst case), a target at least 3x the risk, the market mood agreeing, every other risk rule passing, and Ivan finding nothing against it. Until a recipe earns that record, no extra goes out."
   }
 ]

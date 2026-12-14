@@ -10,11 +10,14 @@ import { Ledger, type TicketRow } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
 import { alpacaKeys, alpacaMinutes, alpacaPreMarket, alpacaSnapshots } from "./data/alpaca.ts";
-import { DataError } from "./data/provider.ts";
+import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./data/alpacaDaily.ts";
+import { type DailyBarsProvider, DataError } from "./data/provider.ts";
 import { tauric } from "./data/tauric.ts";
+import { scanSymbols } from "./data/universe.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
+import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
 import { morningDelivery } from "./flow/digest.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
@@ -43,6 +46,10 @@ Each morning:
   scan        grade finished ideas, then scan the watch list and Mo's moonshot list, and send the alerts
 During the session:
   intraday    scan again on today's prices so far and send only new ideas (needs Alpaca's free data keys)
+Every day, after midnight UTC:
+  crypto      grade finished ideas, then scan the crypto pairs (own record, outside the stock account)
+After the close:
+  futures     futures and commodities through ETF stand-ins (own record, outside the stock account)
 Paper journal:
   review      grade logged ideas whose session has finished
   journal     every alert and idea with its outcome, and the scoreboard
@@ -115,6 +122,12 @@ async function main(): Promise<number> {
     switch (command) {
       case "scan":
         await scan(ledger, config, recipes);
+        return 0;
+      case "crypto":
+        await crypto(ledger, config, recipes);
+        return 0;
+      case "futures":
+        await futures(ledger, config, recipes);
         return 0;
       case "intraday":
         await intraday(ledger, config, recipes);
@@ -199,9 +212,9 @@ async function main(): Promise<number> {
       }
       case "dashboard": {
         const dir = values.out ?? join(DESK_ROOT, "data", "site");
-        let spy: Awaited<ReturnType<typeof tauric.dailyBars>> | null = null;
+        let spy: Bar[] | null = null;
         try {
-          spy = await tauric.dailyBars("SPY");
+          spy = await data().provider.dailyBars("SPY");
         } catch (error) {
           console.error(`  No SPY prices (${(error as Error).message}); the page shows the desk alone.`);
         }
@@ -256,15 +269,16 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
       console.error(`  telegram: ${(error as Error).message}`);
     }
   }
+  const wide = await widen(ledger, config);
   console.log(
-    `Scanning ${config.watchlist.length} symbols with ${recipes.filter((r) => r.status !== "retired").length} recipes...`,
+    `Scanning ${wide.watchlist.length} symbols with ${recipes.filter((r) => r.status !== "retired").length} recipes...`,
   );
   const moonshot = await moonshotList(ledger, config);
   const result = await morningScan({
     ledger,
-    config,
+    config: wide,
     recipes,
-    provider: tauric,
+    provider: data().provider,
     alertsDir: join(DESK_ROOT, "data", "alerts"),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined },
     adapter: paperAdapter(config),
@@ -375,7 +389,7 @@ async function sendToPhone(
   const { sent, errors } = await sendAlerts(desk, [...alerts], async (alert) => {
     const proposal = ledger.proposal(alert.proposalId);
     if (!proposal) throw new Error("idea not in the ledger");
-    return cardPng(alertCard(proposal, await tauric.dailyBars(proposal.symbol), config));
+    return cardPng(alertCard(proposal, await data().provider.dailyBars(proposal.symbol), config));
   });
   for (const e of errors) console.error(`  telegram: ${e}`);
   console.log(`Sent ${sent} of ${alerts.length} alerts to Telegram.`);
@@ -423,11 +437,12 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
     return;
   }
   const moonList = lastMoonshots(ledger);
+  const wide = await widen(ledger, config);
   const result = await intradayScan({
     ledger,
-    config,
+    config: wide,
     recipes,
-    provider: tauric,
+    provider: data().provider,
     live: (symbols, phase) =>
       phase === "pre-market"
         ? alpacaPreMarket(keys, symbols, newYorkNow().date)
@@ -644,9 +659,9 @@ async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
     }
   }
   const runId = ledger.startRun("review");
-  const result = await review(ledger, config, tauric);
+  const result = await review(ledger, config, data().provider);
   for (const e of result.skipped) console.error(`  data: ${e}`);
-  const execution = await settleTickets(ledger, paperAdapter(config), tauric);
+  const execution = await settleTickets(ledger, paperAdapter(config), data().provider);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
   if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
   ledger.finishRun(
@@ -746,10 +761,97 @@ function yourTap(ledger: Ledger, proposalId: string): string {
   return tap.note ? `passed: ${tap.note}` : "passed";
 }
 
+let dataSource: { batch: BatchDailyBars | null; provider: DailyBarsProvider } | null = null;
+
+/**
+ * Daily prices for scans, grades and the paper engine: Alpaca first when its free keys are set (it
+ * loads hundreds of symbols a call, and has crypto), Tauric for anything Alpaca can't answer.
+ */
+function data(): { batch: BatchDailyBars | null; provider: DailyBarsProvider } {
+  if (!dataSource) {
+    const keys = alpacaKeys();
+    const batch = keys ? alpacaDaily(keys) : null;
+    dataSource = { batch, provider: batch ? withFallback(batch, tauric) : tauric };
+  }
+  return dataSource;
+}
+
+/** The config to scan with: its watch list widened to every liquid US stock when that's on. */
+async function widen(ledger: Ledger, config: DeskConfig): Promise<DeskConfig> {
+  const { batch } = data();
+  const { symbols, note } = await scanSymbols(ledger, config, batch);
+  console.log(`Universe: ${note}.`);
+  if (batch && symbols.length > config.watchlist.length) {
+    try {
+      await batch.prefetch(symbols, historyStart());
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      console.error(`  data: batch prices failed (${error.message}); fetching one symbol at a time`);
+    }
+  }
+  return { ...config, watchlist: symbols };
+}
+
+/** The daily crypto scan: grades first, then the pairs, each idea sent as plain text (no buttons). */
+async function crypto(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Promise<void> {
+  if (!config.crypto) {
+    console.log('Crypto is off: add a "crypto" section to desk/config/desk.json.');
+    return;
+  }
+  await sideReport(
+    ledger,
+    "Crypto",
+    await cryptoScan({ ledger, config, recipes, provider: data().provider }),
+  );
+}
+
+/** The futures and commodities scan, through ETF stand-ins; same shape as crypto. */
+async function futures(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Promise<void> {
+  if (!config.futures) {
+    console.log('Futures are off: add a "futures" section to desk/config/desk.json.');
+    return;
+  }
+  await sideReport(
+    ledger,
+    "Futures and commodities",
+    await futuresScan({ ledger, config, recipes, provider: data().provider }),
+  );
+}
+
+async function sideReport(ledger: Ledger, label: string, result: SideResult): Promise<void> {
+  for (const e of result.dataErrors) console.error(`  data: ${e}`);
+  printGraded(
+    result.review.graded.map((g) => ({
+      symbol: g.proposal.symbol,
+      side: g.proposal.side,
+      status: g.proposal.status,
+      o: g.worst,
+    })),
+  );
+  if (!result.day) {
+    console.log(`No prices, so no ${label.toLowerCase()} scan.`);
+    return;
+  }
+  if (result.stopped) console.log(`${label} ideas are logged but not sent: ${result.stopped}.`);
+  console.log(
+    `${label}, day after ${result.day}: ${result.ideas.length} ideas, ${result.logged} logged only, ${result.repeats} already logged.`,
+  );
+  const desk = buttonDesk(ledger);
+  for (const idea of result.ideas) {
+    console.log(`\n${idea.text}`);
+    if (!desk) continue;
+    try {
+      await desk.bot.send(desk.chatId, idea.text);
+    } catch (error) {
+      console.error(`  telegram: ${idea.proposal.symbol} not sent: ${(error as Error).message}`);
+    }
+  }
+}
+
 /** The benchmark's daily bars for the money gate, or null when they can't be fetched. */
 async function spyBars(config: DeskConfig): Promise<Bar[] | null> {
   try {
-    return await tauric.dailyBars(config.regime?.symbol ?? "SPY");
+    return await data().provider.dailyBars(config.regime?.symbol ?? "SPY");
   } catch (error) {
     if (!(error instanceof DataError)) throw error;
     return null;

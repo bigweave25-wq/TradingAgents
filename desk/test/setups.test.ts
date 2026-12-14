@@ -91,7 +91,8 @@ test("the repository's config and recipes load and agree with the blueprint's li
   assert.equal(config.risk.riskPerTradePct, 0.5);
   assert.equal(config.risk.dailyStopPct, 1.5);
   assert.equal(config.risk.weeklyStopPct, 3);
-  assert.equal(config.risk.maxAlertsPerDay, 3);
+  // The blueprint said 3; Ryan raised it to 5 on 2026-12-14 (changelog).
+  assert.equal(config.risk.maxAlertsPerDay, 5);
   assert.equal(config.risk.drawdownHaltPct, 8);
   const recipes = loadRecipes();
   assert.ok(recipes.some((r) => r.status === "champion"));

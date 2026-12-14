@@ -16,7 +16,7 @@ import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type Regime, regimeLine, regimeOn, regimeVeto } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { formatAlert } from "./alert.ts";
-import { recipeRecord } from "./record.ts";
+import { MIN_GRADED, recipeRecord } from "./record.ts";
 import { type ReviewResult, review } from "./review.ts";
 import { isBenched, type SelfReviewNote, selfReview } from "./selfReview.ts";
 import { deskState } from "./state.ts";
@@ -199,6 +199,31 @@ export async function morningScan(opts: {
       continue;
     }
     const mood = regime ? regimeVeto(proposal.side, regime) : null;
+    const ctx: AlertContext = {
+      ledger,
+      config,
+      adapter,
+      now,
+      state,
+      regime,
+      result,
+      ...(opts.ai ? { ai: opts.ai } : {}),
+    };
+    const extra =
+      !ruling.approved && !mood && budgetOnly(ruling)
+        ? await highConvictionExtra(ctx, proposal, bars.get(proposal.symbol) ?? [])
+        : null;
+    if (extra) {
+      const recipe = byId.get(proposal.recipeId);
+      await issueAlert(ctx, proposal, extra.ruling, bars.get(proposal.symbol) ?? [], {
+        recipeName: recipe?.name ?? proposal.recipeId,
+        agents: "Rico",
+        against: extra.against,
+        extra: true,
+      });
+      state.alertsToday++;
+      continue;
+    }
     if (!ruling.approved || mood) {
       ledger.addProposal(proposal, ruling.shares, "vetoed");
       if (ruling.vetoes.length)
@@ -311,17 +336,29 @@ export async function issueAlert(
   proposal: Proposal,
   ruling: RiskRuling,
   bars: readonly Bar[],
-  how: { recipeName: string; agents: string; bucket?: Bucket; spottedAt?: string; preMarket?: boolean },
+  how: {
+    recipeName: string;
+    agents: string;
+    bucket?: Bucket;
+    spottedAt?: string;
+    preMarket?: boolean;
+    /** Ivan's verdict, when the caller already asked him (the high-conviction check does). */
+    against?: CaseAgainst | null;
+    /** One alert over the daily budget, for a setup that cleared the high-conviction bar. */
+    extra?: boolean;
+  },
 ): Promise<Alert> {
   const { ledger, config, adapter, now, state, regime, result } = ctx;
   const ticket = buildTicket(proposal, ruling.shares, config, now.toISOString());
   const against =
-    config.caseAgainst && ctx.ai
-      ? await caseAgainst(proposal, bars, regime ? regimeLine(regime) : null, {
-          ...ctx.ai,
-          model: config.caseAgainst.model,
-        })
-      : null;
+    how.against !== undefined
+      ? how.against
+      : config.caseAgainst && ctx.ai
+        ? await caseAgainst(proposal, bars, regime ? regimeLine(regime) : null, {
+            ...ctx.ai,
+            model: config.caseAgainst.model,
+          })
+        : null;
   const text = formatAlert(
     proposal,
     ruling,
@@ -344,7 +381,9 @@ export async function issueAlert(
     shares: ticket.quantity,
     riskDollars: ticket.riskDollars,
     outBy: config.outBy,
-    text,
+    text: how.extra
+      ? `HIGH-CONVICTION EXTRA (over the daily budget of ${config.risk.maxAlertsPerDay}): ${HIGH_CONVICTION_BAR}\n${text}`
+      : text,
     createdAt: now.toISOString(),
   };
   ledger.addProposal(proposal, ruling.shares, "alerted");
@@ -362,12 +401,64 @@ export async function issueAlert(
       reason: `${against.verdict}: ${against.case}`,
     });
   ledger.addAlert(alert);
+  if (how.extra) {
+    ledger.setState(extraKey(now), proposal.id);
+    ledger.addVerdict({
+      proposalId: proposal.id,
+      by: "risk-desk",
+      kind: "comment",
+      reason: `high-conviction extra over the daily budget: ${HIGH_CONVICTION_BAR}`,
+    });
+  }
   await fileTicket(ledger, adapter, ticket);
   result.alerts.push(alert);
   result.tickets.push(ticket);
   result.cases.push(against);
   (state.symbolsToday as Set<string>).add(proposal.symbol);
   return alert;
+}
+
+/** The bar a setup must clear to go out after the day's budget is spent, in words for the alert. */
+export const HIGH_CONVICTION_BAR = `its champion recipe has at least ${MIN_GRADED} graded alerts averaging +0.3R or better (grade A, worst case), target 1 is at least 3x the risk, the market mood agrees, every other Risk Desk rule passes, and Ivan's case against finds nothing (verdict ok)`;
+
+const extraKey = (now: Date) => `extra:${newYorkNow(now).date}`;
+
+/** Whether the daily alert budget is the only thing the Risk Desk said no for. */
+export function budgetOnly(ruling: RiskRuling): boolean {
+  return (
+    ruling.watchOnly?.startsWith("the daily budget") === true &&
+    ruling.vetoes.every((v) => v.startsWith("watch-only: the daily budget"))
+  );
+}
+
+/**
+ * One alert a New York day may go past the daily budget, for a setup the desk has real reason to trust:
+ * see HIGH_CONVICTION_BAR. The bar uses forward results only (never a backtest or the AI's opinion of
+ * itself), so it can't be met until a champion has 20 graded alerts. Returns the ruling to alert with
+ * and Ivan's verdict, or null.
+ */
+export async function highConvictionExtra(
+  ctx: AlertContext,
+  proposal: Proposal,
+  bars: readonly Bar[],
+): Promise<{ ruling: RiskRuling; against: CaseAgainst } | null> {
+  const { ledger, config, state, now, regime } = ctx;
+  if (ledger.getState(extraKey(now))) return null;
+  const record = recipeRecord(ledger, proposal.recipeId);
+  if (record.graded < MIN_GRADED || record.grade !== "A") return null;
+  const far = proposal.side === "long" ? proposal.entryHigh : proposal.entryLow;
+  const risk = Math.abs(far - proposal.stop);
+  const reward = Math.abs(proposal.target1 - far);
+  if (!(risk > 0) || reward < 3 * risk) return null;
+  if (regime && regimeVeto(proposal.side, regime)) return null;
+  const ruling = rule(proposal, { ...state, alertsToday: 0 }, config);
+  if (!ruling.approved) return null;
+  if (!config.caseAgainst || !ctx.ai) return null;
+  const against = await caseAgainst(proposal, bars, regime ? regimeLine(regime) : null, {
+    ...ctx.ai,
+    model: config.caseAgainst.model,
+  });
+  return against?.verdict === "ok" ? { ruling, against } : null;
 }
 
 /** One fetch per symbol and date range per run, shared by grading, the paper engine and the scan. */
