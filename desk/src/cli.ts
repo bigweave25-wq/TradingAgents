@@ -16,7 +16,7 @@ import { deskState } from "./flow/state.ts";
 import { backtest, shiftDays } from "./lab/backtest.ts";
 import { summarize } from "./lab/stats.ts";
 import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } from "./notify/buttons.ts";
-import { TEST_ALERT, Telegram, telegramChatId, telegramToken } from "./notify/telegram.ts";
+import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
@@ -32,8 +32,10 @@ Lab:
   backtest    replay recipes over past prices and record each run in the trial ledger
 Phone alerts (Telegram):
   telegram chat-id   find your chat ID: message your bot first, then run this
+                     (--send: the bot sends it to you in Telegram instead of printing it)
   telegram test      send a test alert, with buttons, to TELEGRAM_CHAT_ID
   telegram listen    keep running to log your Paper trade it, Pass and Kill switch taps
+  telegram check     log the taps waiting now, once (for a schedule instead of listen)
 Safety:
   kill        kill switch: stop all alerts until "resume"
   resume      clear the kill switch and the drawdown halt
@@ -61,6 +63,7 @@ async function main(): Promise<number> {
       to: { type: "string" },
       symbols: { type: "string" },
       trades: { type: "string" },
+      send: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -69,7 +72,8 @@ async function main(): Promise<number> {
     console.log(USAGE);
     return command || values.help ? 0 : 2;
   }
-  if (command === "telegram" && positionals[1] === "chat-id") return telegramChatIdCommand();
+  if (command === "telegram" && positionals[1] === "chat-id")
+    return telegramChatIdCommand(values.send ?? false);
   const config = loadConfig();
   const recipes = loadRecipes();
   const ledger = new Ledger(values.db ?? join(DESK_ROOT, "data", "desk.db"));
@@ -207,9 +211,18 @@ function botOrExplain(): Telegram {
   return new Telegram(token);
 }
 
-async function telegramChatIdCommand(): Promise<number> {
+async function telegramChatIdCommand(send: boolean): Promise<number> {
   const bot = botOrExplain();
   const name = await bot.botName();
+  if (send) {
+    const n = await tellChatIds(bot);
+    if (n === 0) {
+      console.log(`${name} has no messages yet. Send it any message (like "hi"), then run this again.`);
+      return 1;
+    }
+    console.log(`${name} sent its chat ID to each of the ${n} chat(s) that messaged it. Check Telegram.`);
+    return 0;
+  }
   const chats = await bot.recentChats();
   if (chats.length === 0) {
     console.log(`${name} has no messages yet. Open Telegram, send ${name} any message (like "hi"),`);
@@ -226,8 +239,8 @@ Add this line to .env (use another ID above if that isn't you):`);
 }
 
 async function telegram(sub: string | undefined, ledger: Ledger): Promise<number> {
-  if (sub !== "test" && sub !== "listen")
-    throw new ConfigError("usage: npm run desk -- telegram <chat-id|test|listen>");
+  if (sub !== "test" && sub !== "listen" && sub !== "check")
+    throw new ConfigError("usage: npm run desk -- telegram <chat-id|test|listen|check>");
   const bot = botOrExplain();
   const chatId = telegramChatId();
   if (!chatId)
@@ -238,6 +251,12 @@ async function telegram(sub: string | undefined, ledger: Ledger): Promise<number
     await sendAlert(desk, TEST_ALERT_ID, TEST_ALERT);
     console.log(`Test alert sent from ${name} to chat ${chatId}. Check your phone.`);
     console.log('Run "npm run desk -- telegram listen" to try its buttons; taps on it change nothing.');
+    return 0;
+  }
+  if (sub === "check") {
+    const lines = await handleUpdates(desk);
+    for (const line of lines) console.log(line);
+    console.log(lines.length ? `Handled ${lines.length} taps and replies.` : "No taps waiting.");
     return 0;
   }
   // Ctrl+C stops it at any point: each tap is saved as it's handled, so nothing is lost or repeated.
