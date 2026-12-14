@@ -5,9 +5,17 @@ import type { Ledger, ProposalRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome } from "../core/types.ts";
 import type { MinuteBarsProvider } from "../data/alpaca.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
-import { gradeDay } from "../engine/grade.ts";
+import { gradeHold } from "../engine/grade.ts";
 import { gradeMinutes } from "../engine/gradeMinutes.ts";
 import { deskState } from "./state.ts";
+
+/** Each recipe's hold in sessions (Genes.holdDays), for grading; unknown recipes are day trades. */
+export function holdsOf(
+  recipes: readonly { id: string; genes: { holdDays?: number } }[],
+): (id: string) => number {
+  const map = new Map(recipes.map((r) => [r.id, r.genes.holdDays ?? 1]));
+  return (id) => map.get(id) ?? 1;
+}
 
 export interface ReviewResult {
   graded: { proposal: ProposalRow; worst: Outcome; best: Outcome }[];
@@ -28,6 +36,7 @@ export async function review(
   provider: DailyBarsProvider,
   now = new Date(),
   minutes: MinuteBarsProvider | null = null,
+  holdOf: (recipeId: string) => number = () => 1,
 ): Promise<ReviewResult> {
   const open = ledger.ungraded();
   const result: ReviewResult = { graded: [], skipped: [], halted: false };
@@ -46,8 +55,12 @@ export async function review(
   }
 
   for (const p of open) {
-    const next = bars.get(p.symbol)?.find((b) => b.date > p.basedOn);
+    const after = bars.get(p.symbol)?.filter((b) => b.date > p.basedOn) ?? [];
+    const next = after[0];
     if (!next) continue;
+    // A swing idea waits until every session of its hold is in.
+    const hold = spottedIntraday(p.id) ? 1 : holdOf(p.recipeId);
+    if (after.length < hold) continue;
     let worst: Outcome;
     let best: Outcome;
     if (spottedIntraday(p.id)) {
@@ -59,8 +72,8 @@ export async function review(
       worst = graded;
       best = { ...graded, order: "best" };
     } else {
-      worst = gradeDay(p.id, p, next, config.costs, "worst");
-      best = gradeDay(p.id, p, next, config.costs, "best");
+      worst = gradeHold(p.id, p, after, config.costs, "worst", hold);
+      best = gradeHold(p.id, p, after, config.costs, "best", hold);
     }
     ledger.saveOutcome(worst);
     ledger.saveOutcome(best);

@@ -34,8 +34,9 @@ import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
 import { morningDelivery } from "./flow/digest.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
+import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
-import { review } from "./flow/review.ts";
+import { holdsOf, review } from "./flow/review.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
@@ -165,7 +166,7 @@ async function main(): Promise<number> {
         await chief(ledger, config, recipes);
         return 0;
       case "review":
-        await runReview(ledger, config);
+        await runReview(ledger, config, recipes);
         await chief(ledger, config, recipes);
         return 0;
       case "journal":
@@ -599,6 +600,9 @@ async function league(
   const lines = changes.map(leagueLine);
   console.log(lines.length ? lines.join("\n") : "No changes this round.");
   if (desk && lines.length) await desk.bot.send(desk.chatId, lines.join("\n"));
+  const holds = holdBoardText(holdBoard(leagueRecipes(base, ledger), ledger.graded()));
+  console.log(`\n${holds}`);
+  if (desk) await desk.bot.send(desk.chatId, holds);
   return changes;
 }
 
@@ -706,8 +710,9 @@ async function withHank(header: string, config: DeskConfig, ai: AiDesk | null): 
 }
 
 /**
- * Each stock alert with its recent SEC filings (free, needs SEC_CONTACT_EMAIL), and, when the filings
- * seat is on, one sentence on the latest 8-K. A failed lookup leaves the alert as it was.
+ * Each alert with the strategy panel's vote (free, code), and for a stock its recent SEC filings (free,
+ * needs SEC_CONTACT_EMAIL) and, when the filings seat is on, one sentence on the latest 8-K. A failed
+ * lookup leaves the alert as it was.
  */
 async function withFilings(
   ledger: Ledger,
@@ -715,29 +720,27 @@ async function withFilings(
   alerts: readonly Alert[],
   ai: AiDesk | null,
 ): Promise<Alert[]> {
-  const get = secGetter();
-  if (!get || !config.filings) return [...alerts];
-  const since = shiftDays(new Date().toISOString().slice(0, 10), -config.filings.lookbackDays);
+  const get = config.filings ? secGetter() : null;
+  const since = shiftDays(new Date().toISOString().slice(0, 10), -(config.filings?.lookbackDays ?? 3));
+  const all = ledger.proposals();
   const out: Alert[] = [];
   for (const alert of alerts) {
     const proposal = ledger.proposal(alert.proposalId);
-    if (!proposal || !/^[A-Z.]{1,6}$/.test(proposal.symbol)) {
-      out.push(alert);
-      continue;
-    }
-    try {
-      const found = await recentFilings(proposal.symbol, since, { ledger, get });
-      const lines = found.line ? [found.line] : [];
-      const latest = found.eightKs[0];
-      if (latest && ai?.allowed("filings")) {
-        const said = await filingsNote(ai, proposal.symbol, await filingText(latest.url, get));
-        if (said) lines.push(said);
+    const lines = proposal ? [panelLine(all, proposal)] : [];
+    if (get && proposal && /^[A-Z.]{1,6}$/.test(proposal.symbol)) {
+      try {
+        const found = await recentFilings(proposal.symbol, since, { ledger, get });
+        if (found.line) lines.push(found.line);
+        const latest = found.eightKs[0];
+        if (latest && ai?.allowed("filings")) {
+          const said = await filingsNote(ai, proposal.symbol, await filingText(latest.url, get));
+          if (said) lines.push(said);
+        }
+      } catch (error) {
+        console.error(`  filings: ${(error as Error).message}`);
       }
-      out.push(lines.length ? { ...alert, text: `${alert.text}\n${lines.join("\n")}` } : alert);
-    } catch (error) {
-      console.error(`  filings: ${(error as Error).message}`);
-      out.push(alert);
     }
+    out.push(lines.length ? { ...alert, text: `${alert.text}\n${lines.join("\n")}` } : alert);
   }
   return out;
 }
@@ -884,7 +887,7 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
   }
 }
 
-async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
+async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Promise<void> {
   const desk = buttonDesk(ledger);
   if (desk) {
     // The evening run grades the day; it logs taps too, so none waits until the morning.
@@ -898,7 +901,14 @@ async function runReview(ledger: Ledger, config: DeskConfig): Promise<void> {
   }
   const runId = ledger.startRun("review");
   const keys = alpacaKeys();
-  const result = await review(ledger, config, data().provider, new Date(), keys ? alpacaMinutes(keys) : null);
+  const result = await review(
+    ledger,
+    config,
+    data().provider,
+    new Date(),
+    keys ? alpacaMinutes(keys) : null,
+    holdsOf(recipes),
+  );
   for (const e of result.skipped) console.error(`  data: ${e}`);
   const execution = await settleTickets(ledger, paperAdapter(config), data().provider);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);

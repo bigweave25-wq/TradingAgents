@@ -1,0 +1,24 @@
+{
+  "name": "rico-breakout-long-hold3",
+  "agent": "rico",
+  "status": "challenger",
+  "horizon": "day",
+  "description": "Swing version of rico-breakout-long: the same entry, held up to 3 sessions with a wider stop (1.5 ATR) and targets at 2R and 4R, flat at the close of the last session. Graded only, side by side with the day trade, so the league shows which hold length earns most.",
+  "genes": {
+    "setup": "trend-extreme",
+    "side": "long",
+    "trendFast": 20,
+    "trendSlow": 50,
+    "breakoutLookback": 20,
+    "nearExtremePct": 3,
+    "atrPeriod": 14,
+    "entryBufferAtr": 0.05,
+    "entryRangeAtr": 0.1,
+    "stopAtr": 1.5,
+    "target1R": 2,
+    "target2R": 4,
+    "minPrice": 5,
+    "minAvgVolume": 1000000,
+    "holdDays": 3
+  }
+}

@@ -117,3 +117,112 @@ export function gradeDay(
 }
 
 const round4 = (x: number) => Math.round(x * 10_000) / 10_000;
+
+/**
+ * Plays a multi-day hold (Genes.holdDays) against the sessions from the entry day on. Entry is graded as
+ * in gradeDay. Each later session first checks the open: a gap through the stop exits there (worse than
+ * the stop), a gap through a target fills there. Then the session's range, in `order` as in gradeDay.
+ * Whatever is left exits at the close of the last session. One session (or a hold of 1) is gradeDay.
+ *
+ * `bars` must start with the entry session; the caller waits until all `holdDays` sessions are in.
+ */
+export function gradeHold(
+  proposalId: string,
+  plan: GradePlan,
+  bars: readonly Bar[],
+  costs: Costs,
+  order: GradeOrder = "worst",
+  holdDays = 1,
+): Outcome {
+  const first0 = bars[0] as Bar;
+  const days = bars.slice(0, Math.max(1, holdDays));
+  if (days.length <= 1) return gradeDay(proposalId, plan, first0, costs, order);
+  const entry = gradeDay(proposalId, plan, first0, costs, order);
+  if (entry.fill === null) return entry;
+
+  const dir = plan.side === "long" ? 1 : -1;
+  const anchored = plan.anchor === "open";
+  const shift = anchored ? first0.open - plan.entryLow : 0;
+  const level = { stop: plan.stop + shift, target1: plan.target1 + shift, target2: plan.target2 + shift };
+  const far = anchored ? first0.open : plan.side === "long" ? plan.entryHigh : plan.entryLow;
+  const risk = Math.abs(far - level.stop);
+  const slip = costs.slippageBps / 10_000;
+  const fill = entry.fill;
+  const past = (price: number, lvl: number) => dir * (price - lvl);
+
+  let firstExit: number | null = null; // the half that targets target 1
+  let restExit: number | null = null;
+  let exitDate = first0.date;
+  let stopped = false;
+  const last = days.length - 1;
+  for (let k = 0; k < days.length && restExit === null; k++) {
+    const bar = days[k] as Bar;
+    exitDate = bar.date;
+    const reachedAgainst = plan.side === "long" ? bar.low <= level.stop : bar.high >= level.stop;
+    const through = (lvl: number) => (plan.side === "long" ? bar.high > lvl : bar.low < lvl);
+    if (k > 0) {
+      // Overnight gaps: the stop and the targets are only good from the open on.
+      if (past(bar.open, level.stop) <= 0) {
+        const out = bar.open * (1 - dir * slip);
+        firstExit ??= out;
+        restExit = out;
+        stopped = true;
+        break;
+      }
+      if (firstExit === null && past(bar.open, level.target1) > 0) firstExit = bar.open;
+      if (past(bar.open, level.target2) > 0) {
+        firstExit ??= bar.open;
+        restExit = bar.open;
+        break;
+      }
+    }
+    const stopExit = level.stop * (1 - dir * slip);
+    const hitT1 = through(level.target1);
+    const hitT2 = through(level.target2);
+    // On the entry day the order question is the same as gradeDay's; after it, worst takes the stop
+    // first and best takes the targets first.
+    if (order === "worst" && reachedAgainst) {
+      firstExit ??= stopExit;
+      restExit = stopExit;
+      stopped = true;
+      break;
+    }
+    if (hitT1 && firstExit === null) firstExit = level.target1;
+    if (hitT2) {
+      restExit = level.target2;
+      break;
+    }
+    if (order === "best" && reachedAgainst && past(bar.close, level.stop) <= 0) {
+      firstExit ??= stopExit;
+      restExit = stopExit;
+      stopped = true;
+      break;
+    }
+    if (k === last) {
+      const closeExit = bar.close * (1 - dir * slip);
+      firstExit ??= closeExit;
+      restExit = closeExit;
+    }
+  }
+  const a = firstExit as number;
+  const b = restExit as number;
+  const status: OutcomeStatus =
+    b === level.target2 ? "target2" : a === level.target1 ? "target1" : stopped ? "stop" : "close";
+  const exit = (a + b) / 2;
+  const perShare = dir * (exit - fill) - 2 * costs.commissionPerShare;
+  const half = Number.isInteger(plan.shares) ? Math.floor(plan.shares / 2) : plan.shares / 2;
+  const pnl =
+    half * (dir * (a - fill)) +
+    (plan.shares - half) * (dir * (b - fill)) -
+    2 * costs.commissionPerShare * plan.shares;
+  return {
+    proposalId,
+    order,
+    tradeDate: exitDate,
+    status,
+    fill: round4(fill),
+    exit: round4(exit),
+    r: risk > 0 ? Math.round((perShare / risk) * 1000) / 1000 : 0,
+    pnl: Math.round(pnl * 100) / 100,
+  };
+}

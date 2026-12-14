@@ -285,8 +285,12 @@ export function runLeague(opts: {
     }
     if (!champRow) continue;
     const ranked = challengers
-      // An open-anchored recipe is graded only: alerts and tickets are drawn from an entry range.
-      .filter((c) => c.status === "challenger" && byId.get(c.recipeId)?.genes.anchor !== "open")
+      // Graded only: an open-anchored recipe (alerts and tickets are drawn from an entry range), and a
+      // swing hold (tickets are day trades for now; its record shows which hold length earns most).
+      .filter((c) => {
+        const g = byId.get(c.recipeId)?.genes;
+        return c.status === "challenger" && g?.anchor !== "open" && (g?.holdDays ?? 1) === 1;
+      })
       .filter((c) => beats(c, champRow, byId.get(c.recipeId)))
       .sort((a, b) => (b.holdout.avgR ?? 0) - (a.holdout.avgR ?? 0));
     const winner = ranked[0];

@@ -44,6 +44,12 @@ export interface Genes {
   anchor?: "range" | "open";
   /** squeeze-breakout only: the last day's volume over the 20 days before it (default 1.5). */
   volumeSurge?: number;
+  /**
+   * Sessions the trade may be held, from the entry session (default 1: a day trade, flat by the out-by
+   * time). 2, 3 or 5 make it a swing trade, flat at the close of the last session. Graded only for now:
+   * a swing recipe is never promoted to send alerts (lab/league.ts).
+   */
+  holdDays?: number;
 }
 
 export type RecipeStatus = "champion" | "challenger" | "retired";

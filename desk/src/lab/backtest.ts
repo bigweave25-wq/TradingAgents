@@ -4,7 +4,7 @@ import type { Ledger } from "../core/db.ts";
 import { fmtMoney, fmtPct, fmtR, printSummary, table } from "../core/report.ts";
 import type { Bar, DeskConfig, Outcome, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
-import { gradeDay } from "../engine/grade.ts";
+import { gradeHold } from "../engine/grade.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import { regimeOn } from "../risk/regime.ts";
@@ -59,7 +59,8 @@ export function replay(
 ): ReplayTrade[] {
   const mood = config.regime && regimeBars ? config.regime : null;
   // Each morning's ideas across the watch list, before the Risk Desk.
-  const mornings = new Map<string, { proposal: Proposal; bar: Bar }[]>();
+  const mornings = new Map<string, { proposal: Proposal; bar: Bar; held: Bar[] }[]>();
+  const hold = recipe.genes.holdDays ?? 1;
   for (const [symbol, bars] of series) {
     for (let i = 1; i < bars.length; i++) {
       const day = bars[i] as Bar;
@@ -72,7 +73,10 @@ export function replay(
       }
       const proposal: Proposal = { ...idea, id: `${idea.basedOn}:${symbol}:${recipe.id}`, runId: "replay" };
       const list = mornings.get(day.date) ?? [];
-      list.push({ proposal, bar: day });
+      const held = bars.slice(i, i + hold);
+      // A swing hold that runs past the data is left out: its result is not known yet.
+      if (held.length < hold) continue;
+      list.push({ proposal, bar: day, held });
       mornings.set(day.date, list);
     }
   }
@@ -82,18 +86,18 @@ export function replay(
     const guard = protectionsOn(past, date, config.protections);
     const state = { ...freshState(config), coolingOff: guard.coolingOff, pause: guard.pause };
     const ideas = (mornings.get(date) ?? []).sort((a, b) => b.proposal.score - a.proposal.score);
-    for (const { proposal, bar } of ideas) {
+    for (const { proposal, held } of ideas) {
       const ruling = rule(proposal, state, config);
       if (!ruling.approved) continue;
       state.alertsToday++;
       (state.symbolsToday as Set<string>).add(proposal.symbol);
       const plan = { ...proposal, shares: ruling.shares };
-      const worst = gradeDay(proposal.id, plan, bar, config.costs, "worst");
+      const worst = gradeHold(proposal.id, plan, held, config.costs, "worst", hold);
       trades.push({
         proposal,
         shares: ruling.shares,
         worst,
-        best: gradeDay(proposal.id, plan, bar, config.costs, "best"),
+        best: gradeHold(proposal.id, plan, held, config.costs, "best", hold),
       });
       past.push({
         symbol: proposal.symbol,
@@ -173,6 +177,8 @@ export async function backtest(opts: BacktestOptions): Promise<void> {
       .map(([year, group]) => `${year} ${fmtR(summarize(group.map((t) => t.worst)).avgR)}`)
       .join(", ");
     if (years) console.log(`  by year: ${years}`);
+    const seasons = seasonSplit(trades.map((t) => t.worst));
+    if (seasons) console.log(`  by time of year: ${seasons}`);
     const moods = moodSplit(trades, config, regimeBars);
     if (moods) console.log(`  by market mood: ${moods}`);
     const variants = new Set(opts.ledger.trials().map((t) => t.genes)).size;
@@ -305,4 +311,24 @@ export function dsrLine(d: DeflatedSharpe): string {
   const verdict =
     d.probability >= 0.95 ? "strong" : d.probability >= 0.8 ? "promising, not proven" : "could be luck";
   return `deflated Sharpe: ${Math.round(d.probability * 100)}% chance the edge is real after ${d.trials} variant${d.trials === 1 ? "" : "s"} tried (${verdict}; per-trade Sharpe ${d.sharpe.toFixed(2)} vs ${d.luckBar.toFixed(2)} expected from luck)`;
+}
+
+const QUARTERS = ["Jan-Mar", "Apr-Jun", "Jul-Sep", "Oct-Dec"] as const;
+
+/**
+ * Average R by quarter of the calendar year, pooled across years (filled trades only), so a recipe that
+ * only works in one season shows it: "Jan-Mar +0.21R (40), Apr-Jun -0.05R (38), ...". Null without trades.
+ * A season with few trades is noise: read the count.
+ */
+export function seasonSplit(outcomes: readonly Outcome[]): string | null {
+  const filled = outcomes.filter((o) => o.fill !== null);
+  if (filled.length === 0) return null;
+  return QUARTERS.flatMap((label, q) => {
+    const rs = filled
+      .filter((o) => Math.floor((Number(o.tradeDate.slice(5, 7)) - 1) / 3) === q)
+      .map((o) => o.r);
+    if (rs.length === 0) return [];
+    const avg = rs.reduce((a, b) => a + b, 0) / rs.length;
+    return [`${label} ${fmtR(avg)} (${rs.length})`];
+  }).join(", ");
 }
