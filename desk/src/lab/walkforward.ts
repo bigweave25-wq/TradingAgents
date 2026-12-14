@@ -58,7 +58,7 @@ export function walkForward(
     if (testFrom > opts.to) break;
     const trainTo = shiftDays(testFrom, -1);
     const nextTest = shiftDays(addMonths(testFrom, opts.testMonths), -1);
-    const testTo = nextTest < opts.to ? nextTest : opts.to;
+    const testTo = [nextTest, opts.to].sort()[0] as string; // ISO dates: the earlier one
 
     let picked: Recipe | null = null;
     let best: { avgR: number; trades: number } | null = null;
