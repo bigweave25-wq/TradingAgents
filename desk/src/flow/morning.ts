@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ricoPropose } from "../agents/rico.ts";
-import { completedBars, dayLabel } from "../core/clock.ts";
+import { holidayName, isTradingDay } from "../core/calendar.ts";
+import { completedBars, dayLabel, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
@@ -32,6 +33,8 @@ export interface ScanResult {
   dataErrors: string[];
   watchOnly: string | null;
   alertFile: string | null;
+  /** Why no scan ran today: the market is closed (a holiday's name, or "weekend"). */
+  closed: string | null;
 }
 
 /**
@@ -55,8 +58,27 @@ export async function morningScan(opts: {
   const reviewed = await review(ledger, config, provider, now);
   const execution = await settleTickets(ledger, adapter, provider, now);
 
-  const bars = new Map<string, Bar[]>();
   const dataErrors = [...new Set([...reviewed.skipped, ...execution.skipped])];
+  const today = newYorkNow(now).date;
+  if (!isTradingDay(today)) {
+    // Grading and the paper engine still run; no plans are made for a day the market is shut.
+    return {
+      review: reviewed,
+      execution,
+      session: null,
+      alerts: [],
+      tickets: [],
+      vetoed: [],
+      shadow: 0,
+      repeats: 0,
+      dataErrors,
+      watchOnly: null,
+      alertFile: null,
+      closed: holidayName(today) ?? "weekend",
+    };
+  }
+
+  const bars = new Map<string, Bar[]>();
   for (const symbol of config.watchlist) {
     try {
       bars.set(symbol, completedBars(await provider.dailyBars(symbol), now));
@@ -91,6 +113,7 @@ export async function morningScan(opts: {
     dataErrors,
     watchOnly: null,
     alertFile: null,
+    closed: null,
   };
   if (!session) return result;
 

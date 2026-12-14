@@ -10,6 +10,10 @@ name: Desk alerts
 #   TELEGRAM_BOT_TOKEN   your bot's token from @BotFather
 #   TELEGRAM_CHAT_ID     your chat with the bot: message the bot, then run "telegram chat-id --send"
 #                        here and the bot sends you the ID in Telegram (kept out of this public log)
+# Optional; the desk runs without each and says what it skipped:
+#   ALPACA_API_KEY, ALPACA_SECRET_KEY   a free Alpaca market-data key: minute bars for paper fills
+#   ANTHROPIC_API_KEY    the "case against" check on each alert (paid per call, cents a day)
+#   LEDGER_BACKUP_PASSPHRASE   any long random phrase: encrypts the daily ledger backup
 #
 # Pages: Settings > Pages > Source: GitHub Actions. The dashboard shows only what the desk computes from
 # market data (ideas, levels, results); never taps, notes or secrets.
@@ -51,6 +55,10 @@ jobs:
   desk:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      # To find the last ledger backup if the cache is ever lost.
+      actions: read
     outputs:
       site: ${{ steps.site.outcome }}
     steps:
@@ -72,9 +80,27 @@ jobs:
           path: desk/data
           key: desk-ledger-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: desk-ledger-
-      - name: Note a new ledger
+      # GitHub drops a cache after 7 days unused. Then the latest encrypted backup brings it back.
+      - name: Restore the ledger from its backup
+        id: backup
         if: steps.ledger.outputs.cache-matched-key == ''
-        run: echo "::warning::No saved ledger found, so this run starts a new one."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$PASSPHRASE" ]; then echo "No LEDGER_BACKUP_PASSPHRASE, so no backup to restore."; exit 0; fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=desk-ledger-backup&per_page=10" \
+            --jq '[.artifacts[] | select(.expired | not)][0].id // empty')
+          if [ -z "$id" ]; then echo "No ledger backup found."; exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/backup.zip"
+          unzip -o -q "$RUNNER_TEMP/backup.zip" -d "$RUNNER_TEMP/backup"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PASSPHRASE \
+            -in "$RUNNER_TEMP/backup/ledger.tar.gz.enc" | tar -xz
+          echo "restored=yes" >> "$GITHUB_OUTPUT"
+          echo "::notice::Ledger restored from backup artifact $id."
+      - name: Note a new ledger
+        if: steps.ledger.outputs.cache-matched-key == '' && steps.backup.outputs.restored != 'yes'
+        run: echo "::warning::No saved ledger or backup found, so this run starts a new one."
 
       - name: Run the desk
         env:
@@ -82,6 +108,9 @@ jobs:
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           case "$COMMAND" in
             "scan" | "status" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
@@ -110,6 +139,45 @@ jobs:
         with:
           path: desk/data
           key: desk-ledger-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # A daily backup that outlives the cache: encrypted, because artifacts of a public repository
+      # can be downloaded by anyone signed in to GitHub, and the ledger holds your taps and notes.
+      - name: Encrypt the ledger backup
+        id: pack
+        if: >-
+          always() && github.ref == 'refs/heads/main' && hashFiles('desk/data/desk.db') != '' &&
+          (github.event.schedule == '8 13 * * 1-5' || github.event_name == 'workflow_dispatch')
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$PASSPHRASE" ]; then
+            echo "::warning::No LEDGER_BACKUP_PASSPHRASE secret, so no ledger backup was made."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/pack"
+          tar -cz desk/data | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PASSPHRASE \
+            -out "$RUNNER_TEMP/pack/ledger.tar.gz.enc"
+          echo "path=$RUNNER_TEMP/pack" >> "$GITHUB_OUTPUT"
+      - name: Upload the ledger backup
+        if: always() && steps.pack.outputs.path != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desk-ledger-backup
+          path: ${{ steps.pack.outputs.path }}
+          retention-days: 90
+
+  # GitHub switches off scheduled workflows in a public repository after 60 days without a commit.
+  # Re-enabling this workflow through the API each morning resets that clock, with no commits.
+  keepalive:
+    if: github.event.schedule == '8 13 * * 1-5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/desk.yml/enable"
 
   # Publishes the dashboard. Pages must be on, with GitHub Actions as its source.
   pages:

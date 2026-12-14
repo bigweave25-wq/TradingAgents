@@ -195,6 +195,10 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
       `\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high. Run "resume" after a review.`,
     );
   for (const e of result.dataErrors) console.error(`  data: ${e}`);
+  if (result.closed) {
+    console.log(`\nMarket closed today (${result.closed}): graded what finished, no new alerts.`);
+    return;
+  }
   if (!result.session) {
     console.log("\nNo market data, so no scan.");
     return;

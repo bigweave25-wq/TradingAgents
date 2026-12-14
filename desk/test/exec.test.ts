@@ -12,6 +12,7 @@ import { fileTicket, gateScore, settleTickets } from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
 import { buildTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
 import { morningScan } from "../src/flow/morning.ts";
+import { shiftDays } from "../src/lab/backtest.ts";
 import { dashboardHtml } from "../src/report/dashboard.ts";
 import { bar, CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -50,7 +51,12 @@ test("a ticket carries symbol, side, quantity, entry at open, stop, targets and 
     { price: 105, quantity: 12 },
     { price: 107, quantity: 13 },
   ]);
-  assert.deepEqual(t.timeLimit, { after: "2024-07-01", outBy: "13:45", timezone: "MT" });
+  assert.deepEqual(t.timeLimit, {
+    after: "2024-07-01",
+    session: "2024-07-02",
+    outBy: "13:45",
+    timezone: "MT",
+  });
   assert.equal(t.riskDollars, 50, "25 shares x $2 from the far end to the stop");
   assert.match(
     ticketLine(t),
@@ -170,7 +176,7 @@ test("the engine settles working tickets into the ledger, and the kill switch ca
 
 function settledRow(i: number, r: number, pnl: number, fill: number | null = 100): TicketRow {
   const ticket: OrderTicket = buildTicket(
-    { ...IDEA, id: `d${i}:ABC:x`, basedOn: `2024-01-${String(i).padStart(2, "0")}` },
+    { ...IDEA, id: `d${i}:ABC:x`, basedOn: shiftDays("2024-01-01", i) },
     10,
     CONFIG,
     T0,

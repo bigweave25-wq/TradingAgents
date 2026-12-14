@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { nextTradingDay } from "../src/core/calendar.ts";
 import { Ledger } from "../src/core/db.ts";
 import { checkAlertRequest, GuardError } from "../src/core/guard.ts";
 import { type ButtonDesk, sendAlerts, splitCaption } from "../src/notify/buttons.ts";
-import { alertCard, cardPng, cardSvg, nextWeekday } from "../src/notify/card.ts";
+import { alertCard, cardPng, cardSvg } from "../src/notify/card.ts";
 import { CAPTION_MAX, Telegram } from "../src/notify/telegram.ts";
 import { CONFIG, series } from "./helpers.ts";
 
@@ -57,8 +58,9 @@ test("the card renders to a PNG", () => {
 });
 
 test("an alert is valid on the next weekday after the day it was planned on", () => {
-  assert.equal(nextWeekday("2026-12-11"), "2026-12-14"); // Friday to Monday
-  assert.equal(nextWeekday("2026-12-14"), "2026-12-15");
+  assert.equal(nextTradingDay("2026-12-11"), "2026-12-14"); // Friday to Monday
+  assert.equal(nextTradingDay("2026-12-14"), "2026-12-15");
+  assert.equal(nextTradingDay("2026-12-24"), "2026-12-28"); // over Christmas
 });
 
 test("only sendPhoto may POST, and only to Telegram", () => {

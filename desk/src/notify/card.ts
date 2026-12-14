@@ -4,6 +4,7 @@
 // looks the same on any machine. A picture only: nothing here can trade.
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { nextTradingDay, outByFor } from "../core/calendar.ts";
 import { clockLabel, dayLabel } from "../core/clock.ts";
 import { DESK_ROOT } from "../core/config.ts";
 import type { Bar, DeskConfig, Proposal, Side } from "../core/types.ts";
@@ -177,18 +178,11 @@ export function cardPng(input: CardInput): Uint8Array {
   return resvg.render().asPng();
 }
 
-/** The next weekday after `date` (YYYY-MM-DD). Market holidays aren't known here. */
-export function nextWeekday(date: string): string {
-  const d = new Date(`${date}T12:00:00Z`);
-  do d.setUTCDate(d.getUTCDate() + 1);
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
-  return d.toISOString().slice(0, 10);
-}
-
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The card for a logged idea, from its levels and the symbol's recent bars. */
 export function alertCard(p: Proposal, bars: Bar[], config: DeskConfig, test = false): CardInput {
+  const session = nextTradingDay(p.basedOn);
   return {
     symbol: p.symbol,
     side: p.side,
@@ -199,8 +193,8 @@ export function alertCard(p: Proposal, bars: Bar[], config: DeskConfig, test = f
     stop: p.stop,
     target1: p.target1,
     target2: p.target2,
-    hold: `Day trade · out by ${clockLabel(config.outBy)} ${config.timezoneLabel}`,
-    valid: `Valid ${dayLabel(nextWeekday(p.basedOn))} only`,
+    hold: `Day trade · out by ${clockLabel(outByFor(session, config.outBy, config.timezone))} ${config.timezoneLabel}`,
+    valid: `Valid ${dayLabel(session)} only`,
     test,
   };
 }

@@ -1,3 +1,4 @@
+import { nextTradingDay, outByFor } from "../core/calendar.ts";
 import { clockLabel, dayLabel } from "../core/clock.ts";
 import type { DeskConfig, ExecutionSettings, Proposal, Side } from "../core/types.ts";
 
@@ -27,8 +28,11 @@ export interface OrderTicket {
   stop: number;
   /** Half the position at the first target, the rest at the second. */
   targets: { price: number; quantity: number }[];
-  /** Good for the one session after `after`, and flat by `outBy` in the desk's time zone. */
-  timeLimit: { after: string; outBy: string; timezone: string };
+  /**
+   * Good for the one session after `after` (`session`, when the market calendar knows it), and flat by
+   * `outBy` in the desk's time zone. On an early-close day `outBy` is 15 minutes before the close.
+   */
+  timeLimit: { after: string; session?: string; outBy: string; timezone: string };
   createdAt: string;
 }
 
@@ -84,6 +88,7 @@ export function buildTicket(
   createdAt: string,
 ): OrderTicket {
   const { quantity, sizing } = ticketQuantity(p, riskDeskShares, executionSettings(config));
+  const session = nextTradingDay(p.basedOn);
   const far = p.side === "long" ? p.entryHigh : p.entryLow;
   const half = Math.floor(quantity / 2);
   return {
@@ -102,7 +107,12 @@ export function buildTicket(
       { price: p.target1, quantity: half },
       { price: p.target2, quantity: quantity - half },
     ],
-    timeLimit: { after: p.basedOn, outBy: config.outBy, timezone: config.timezoneLabel },
+    timeLimit: {
+      after: p.basedOn,
+      session,
+      outBy: outByFor(session, config.outBy, config.timezone),
+      timezone: config.timezoneLabel,
+    },
     createdAt,
   };
 }
@@ -115,7 +125,7 @@ export function ticketLine(t: OrderTicket): string {
   return [
     `PAPER TICKET: ${verb} ${t.quantity} ${t.symbol} at the open inside ${usd(t.entry.low)}-${usd(t.entry.high)},`,
     `stop ${usd(t.stop)}, ${out} ${t1?.quantity} at ${usd(t1?.price ?? 0)} and ${t2?.quantity} at ${usd(t2?.price ?? 0)},`,
-    `flat by ${clockLabel(t.timeLimit.outBy)} ${t.timeLimit.timezone} on the session after ${dayLabel(t.timeLimit.after)}.`,
+    `flat by ${clockLabel(t.timeLimit.outBy)} ${t.timeLimit.timezone} on ${t.timeLimit.session ? dayLabel(t.timeLimit.session) : `the session after ${dayLabel(t.timeLimit.after)}`}.`,
     "The paper engine fills and scores it; no broker gets it.",
   ].join(" ");
 }
