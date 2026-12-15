@@ -98,12 +98,17 @@ export function replay(
   }
   const trades: ReplayTrade[] = [];
   const past: PastTrade[] = [];
+  // Multi-day positions still on: each ties up cash until the session it exits on (as the live desk).
+  let carried: { exit: string; value: number }[] = [];
   for (const date of [...mornings.keys()].sort()) {
+    carried = carried.filter((c) => c.exit >= date);
     const guard = protectionsOn(past, date, config.protections);
     const basedOn = (mornings.get(date) ?? [])[0]?.proposal.basedOn ?? date;
     const trend = trendAt(basedOn);
     const state = {
       ...freshState(config),
+      openTrades: carried.length,
+      capitalInUse: carried.reduce((t, c) => t + c.value, 0),
       coolingOff: guard.coolingOff,
       pause: guard.pause,
       ...(trend ? { trend } : {}),
@@ -117,8 +122,10 @@ export function replay(
     let longs = 0;
     for (const { proposal, held } of ideas) {
       if (trend === "down" && proposal.side === "long" && longs >= LONGS_BELOW_TREND) continue;
-      const ruling = rule(proposal, state, config);
+      const ruling = rule(proposal, state, config, hold);
       if (!ruling.approved) continue;
+      const far = proposal.side === "long" ? proposal.entryHigh : proposal.entryLow;
+      state.capitalInUse += ruling.shares * far;
       if (proposal.side === "long") longs++;
       state.alertsToday++;
       (state.symbolsToday as Set<string>).add(proposal.symbol);
@@ -131,6 +138,8 @@ export function replay(
         worst,
         best: gradeHold(proposal.id, plan, held, costs, "best", hold),
       });
+      if (hold > 1 && worst.fill !== null)
+        carried.push({ exit: worst.tradeDate, value: ruling.shares * far });
       past.push({
         symbol: proposal.symbol,
         tradeDate: worst.tradeDate,

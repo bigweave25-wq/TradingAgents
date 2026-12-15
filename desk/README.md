@@ -61,21 +61,23 @@ D below). Until then it says _Unproven_. The backtest line is shown beside it, n
 
 Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `config/desk.json`:
 
-| Rule                                                         | Setting                                                          |
-| ------------------------------------------------------------ | ---------------------------------------------------------------- |
-| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                        |
-| Most in one stock (no margin)                                | 25% of the account                                               |
-| Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below) |
-| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period       |
-| Losing trades a day                                          | 2, then watch-only                                               |
-| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`           |
-| Smallest stock                                               | $5 and 1,000,000 shares a day on average                         |
-| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost        |
-| One entry per stock per day, no re-entry after a stop-out    | always                                                           |
-| Cooldown after a stop-out                                    | the stock sits out the next 3 sessions                           |
-| Earnings                                                     | no new idea in a stock reporting around the session (below)      |
-| Losing streak                                                | 4 losing alerts in a row: no new alerts the next session         |
-| Kill switch                                                  | `npm run desk -- kill`                                           |
+| Rule                                                         | Setting                                                                 |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                               |
+| Most in one stock (no margin)                                | 25% of the account                                                      |
+| Cash (no margin)                                             | a trade gets only the cash that open positions and today's alerts leave |
+| Positions held overnight in the stock account                | 2; a multi-day idea waits until one exits                               |
+| Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below)        |
+| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period              |
+| Losing trades a day                                          | 2, then watch-only                                                      |
+| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`                  |
+| Smallest stock                                               | $5 and 1,000,000 shares a day on average                                |
+| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost               |
+| One entry per stock per day, no re-entry after a stop-out    | always                                                                  |
+| Cooldown after a stop-out                                    | the stock sits out the next 3 sessions                                  |
+| Earnings                                                     | no new idea in a stock reporting around the session (below)             |
+| Losing streak                                                | 4 losing alerts in a row: no new alerts the next session                |
+| Kill switch                                                  | `npm run desk -- kill`                                                  |
 
 Two more checks sit beside the Risk Desk:
 
