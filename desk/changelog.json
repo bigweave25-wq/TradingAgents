@@ -422,6 +422,12 @@
   {
     "date": "2026-12-15",
     "change": "added",
+    "what": "The desk workflow deletes the old plain desk-ledger caches itself, once a run on main has saved the encrypted vault",
+    "why": "Pull-request runs in a public repository can read caches, and nobody should have to clean them up by hand."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
     "what": "A \"looks too good\" check: the lab fails, and the league never promotes, a record with a 75%+ win rate, a profit factor over 3, or money made only on its biggest positions",
     "why": "Results like that are far more often a fill, look-ahead or sizing artefact than a real edge."
   }
