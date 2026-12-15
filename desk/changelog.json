@@ -428,6 +428,18 @@
   {
     "date": "2026-12-15",
     "change": "added",
+    "what": "No-margin cash check and the overnight-position limit (maxOpenTrades) in the Risk Desk, live and in the backtest",
+    "why": "The limit was set but never checked, so multi-day holds could stack past what the account could pay for, flattering paper results and drawdowns."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "A champion benched by the kill rule is reinstated only once it is also back within 8R of its best",
+    "why": "Reinstatement looked only at its last 20 trades, so it could be benched and reinstated on alternate scans, restarting probation each time."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
     "what": "A \"looks too good\" check: the lab fails, and the league never promotes, a record with a 75%+ win rate, a profit factor over 3, or money made only on its biggest positions",
     "why": "Results like that are far more often a fill, look-ahead or sizing artefact than a real edge."
   }

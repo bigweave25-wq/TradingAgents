@@ -101,3 +101,23 @@ test("watch-only rules stop the whole desk", () => {
   assert.equal(r.approved, false);
   assert.ok(r.shares > 0, "still sized, so the skipped idea can be graded");
 });
+
+test("no margin: a trade gets only the cash open positions leave, and none once it's gone", () => {
+  const full = rule(P, fresh(), CONFIG);
+  const tight = rule(P, fresh({ capitalInUse: 10_000 - 20 * 42.1 }), CONFIG);
+  assert.ok(tight.approved);
+  assert.equal(tight.shares, 20);
+  assert.ok(tight.shares < full.shares);
+  const none = rule(P, fresh({ capitalInUse: 10_000 }), CONFIG);
+  assert.equal(none.approved, false);
+  assert.match(none.vetoes.join(";"), /no cash left/);
+});
+
+test("a multi-day idea waits while the overnight limit is full; a day trade doesn't", () => {
+  const max = CONFIG.risk.maxOpenTrades;
+  const swing = rule(P, fresh({ openTrades: max }), CONFIG, 3);
+  assert.equal(swing.approved, false);
+  assert.match(swing.vetoes.join(";"), /already held overnight/);
+  assert.ok(rule(P, fresh({ openTrades: max }), CONFIG, 1).approved);
+  assert.ok(rule(P, fresh({ openTrades: max - 1 }), CONFIG, 3).approved);
+});

@@ -90,7 +90,9 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[]): SelfRevi
         const reason = `its last ${REVIEW_WINDOW} graded ideas average ${fmt(rolling)}`;
         ledger.setState(benchKey(r.id), reason);
         notes.push({ recipeId: r.id, name: r.name, action: "benched", reason });
-      } else if (benched && rolling > 0) {
+      } else if (benched && rolling > 0 && fall < KILL_DRAWDOWN_R) {
+        // Back only once it is also out of the kill rule's hole; otherwise the next scan would bench it
+        // again and every reinstatement would restart its probation.
         ledger.setState(benchKey(r.id), "");
         startProbation(ledger, r.id, rs.length, "reinstated after a bench");
         notes.push({

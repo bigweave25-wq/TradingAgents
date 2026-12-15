@@ -14,7 +14,27 @@ import { onProbation } from "./probation.ts";
  * account: vetoed and shadow ideas are graded too, but nobody would have traded them. Every bucket's
  * alerts count toward the account and its daily and weekly stops; moonshots have their own alert budget.
  */
-export function deskState(ledger: Ledger, config: DeskConfig, session: string, now = new Date()): DeskState {
+/** A council pick carries its hold in its id ("council-h3"); everything else is a day trade. */
+const councilHold = (recipeId: string) => Number(/^council-h(\d+)$/.exec(recipeId)?.[1] ?? 1);
+
+/** The hold sessions after `basedOn`: the last one a position from that plan is still on. */
+function lastSession(basedOn: string, holdDays: number): string {
+  let d = basedOn;
+  for (let i = 0; i < holdDays; i++) d = nextTradingDay(d);
+  return d;
+}
+
+/**
+ * `hold` gives a recipe's hold in sessions (flow/review.ts holdsOf); without it only council picks are
+ * known to hold overnight.
+ */
+export function deskState(
+  ledger: Ledger,
+  config: DeskConfig,
+  session: string,
+  now = new Date(),
+  hold: (recipeId: string) => number = councilHold,
+): DeskState {
   const today = newYorkNow(now).date;
   const monday = weekStart(today);
   const alerted = ledger.graded({ alertedOnly: true });
@@ -46,6 +66,27 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
   }
 
   const alertsThisSession = ledger.alertsFor(session);
+
+  // Positions still on from earlier sessions' multi-day ideas, and the cash they and today's alerts tie
+  // up. Valued at the far end of the entry range, the price they were sized on.
+  const value = (p: { side: string; entryLow: number; entryHigh: number }, shares: number) =>
+    shares * (p.side === "long" ? p.entryHigh : p.entryLow);
+  let openTrades = 0;
+  let capitalInUse = 0;
+  if (session) {
+    const tradeDay = nextTradingDay(session);
+    for (const p of ledger.ungraded()) {
+      if (p.status !== "alerted" || p.basedOn >= session) continue;
+      const days = hold(p.recipeId);
+      if (days <= 1 || lastSession(p.basedOn, days) < tradeDay) continue;
+      openTrades++;
+      capitalInUse += value(p, p.shares);
+    }
+    for (const a of alertsThisSession) {
+      const p = ledger.proposal(a.proposalId);
+      if (p) capitalInUse += value(p, a.shares);
+    }
+  }
   // Moonshots have their own small daily budget; they don't spend the normal one.
   const moonshots = alertsThisSession.filter((a) => bucketOf(a.proposalId) === "moonshot").length;
   const symbolsToday = new Set<string>();
@@ -65,7 +106,8 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
     alertsToday: alertsThisSession.length - moonshots,
     moonshotsToday: moonshots,
     longsToday,
-    openTrades: 0, // intraday tracking arrives with Sam and minute bars (step 4)
+    openTrades,
+    capitalInUse: Math.round(capitalInUse * 100) / 100,
     symbolsToday,
     stoppedToday,
     coolingOff: guard.coolingOff,

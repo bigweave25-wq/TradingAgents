@@ -307,6 +307,9 @@ export async function swingScan(opts: {
         ...(regime ? { trend: regime.trend } : {}),
         alertsToday: 0,
         symbolsToday: new Set(),
+        // Its own paper record with its own limit (SWING.maxOpen), apart from the stock account's cash.
+        openTrades: 0,
+        capitalInUse: 0,
         earnings: earningsInHold(ledger, today, sessions, now),
       },
       swingConfig,
