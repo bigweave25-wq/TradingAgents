@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "changed",
+  "what": "Steadier price data: dropped connections are retried, and bulk loads keep what arrived",
+  "why": "The audit found one network blip could stop a whole scan, and one failed batch could leave 1,500 single-symbol calls, close to the 15-minute run limit."
+}

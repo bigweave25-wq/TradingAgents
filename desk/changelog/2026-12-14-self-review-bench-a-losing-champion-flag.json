@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Self-review: bench a losing champion, flag drift, suggest promotions",
+  "why": "Edges decay; the desk should notice before you do."
+}

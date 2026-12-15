@@ -5,6 +5,7 @@ import { startProbation } from "../flow/probation.ts";
 import { replay } from "./backtest.ts";
 import { type MonteCarloResult, monteCarlo } from "./montecarlo.ts";
 import { deflatedSharpe, seeded } from "./stats.ts";
+import { tooGood } from "./tooGood.ts";
 import { addMonths } from "./walkforward.ts";
 
 /**
@@ -65,8 +66,11 @@ export interface LeagueRow {
   name: string;
   side: "long" | "short";
   status: RecipeStatus;
-  /** dsr: the chance the hold-out edge is real, with every variant ever bred counted (null: too few trades). */
-  holdout: { trades: number; avgR: number | null; dsr?: number | null };
+  /**
+   * dsr: the chance the hold-out edge is real, with every variant ever bred counted (null: too few trades).
+   * tooGood: why the hold-out looks too good to trust (lab/tooGood.ts), or null.
+   */
+  holdout: { trades: number; avgR: number | null; dsr?: number | null; tooGood?: string | null };
   mc: Pick<MonteCarloResult, "medianAvgR" | "positiveShare" | "p10AvgR">;
   forward: { graded: number; avgR: number | null };
 }
@@ -252,6 +256,7 @@ export function runLeague(opts: {
       holdout: {
         trades: held.length,
         avgR: avg(held.map((t) => t.worst.r)),
+        tooGood: tooGood(held.map((t) => t.worst)),
         dsr: holdoutDsr(
           held.map((t) => t.worst.r),
           variants.length + 1,
@@ -352,6 +357,7 @@ function beats(c: LeagueRow, champ: LeagueRow, recipe?: Recipe): boolean {
       return false;
   }
   if (c.holdout.trades < LEAGUE.minHoldoutTrades || c.holdout.avgR === null) return false;
+  if (c.holdout.tooGood) return false;
   if (c.holdout.avgR < (champ.holdout.avgR ?? 0) + LEAGUE.promoteMarginR) return false;
   if ((c.holdout.dsr ?? 0) < LEAGUE.promoteDsr) return false;
   if ((c.mc.positiveShare ?? 0) < LEAGUE.promoteMcShare) return false;

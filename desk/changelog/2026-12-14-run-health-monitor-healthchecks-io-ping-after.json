@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Run-health monitor (Healthchecks.io ping after each scheduled run)",
+  "why": "A failed run, or runs that stop coming, raise Healthchecks' alarm even when the desk itself can't send one."
+}

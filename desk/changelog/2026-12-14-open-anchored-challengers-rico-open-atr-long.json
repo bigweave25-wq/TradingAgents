@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Open-anchored challengers (rico-open-atr-long, rico-open-atr-short)",
+  "why": "The morning briefing's rule (entry at the open, 1 ATR stop, 2 ATR target) is graded side by side with the champions instead of in a separate log."
+}

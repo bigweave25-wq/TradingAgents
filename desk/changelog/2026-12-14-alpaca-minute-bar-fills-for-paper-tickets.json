@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Alpaca minute-bar fills for paper tickets",
+  "why": "The real order of the day, instead of guessing whether the stop or the target came first."
+}

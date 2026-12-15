@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Deflated Sharpe ratio and a market-mood split in every backtest",
+  "why": "Testing many variants makes some look good by luck. The deflated Sharpe ratio allows for every variant in the trial ledger, and the split shows a recipe that only works when SPY is above (or below) its 200-day average."
+}

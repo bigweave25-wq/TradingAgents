@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "changed",
+  "what": "Intraday ideas are graded from their alert time on",
+  "why": "The audit found they were graded on the whole day's bar, counting price moves from before the idea existed, often as a stop-out. They are now graded on minute bars after the alert, and wait for them if none are available."
+}

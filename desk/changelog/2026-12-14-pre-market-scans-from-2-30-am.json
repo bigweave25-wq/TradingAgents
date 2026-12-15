@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Pre-market scans from 2:30 AM MT, a 6:00 AM morning list, and intraday runs through the close",
+  "why": "You asked for pre-market from when it opens, and for one list in the morning instead of pings overnight. Pre-market ideas are labeled as such (thin prices) and are for the regular session only. New session ideas run to 1:15 PM MT, 30 minutes before the out-by time; later runs only log taps."
+}

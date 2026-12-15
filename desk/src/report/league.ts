@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScoutLead } from "../agents/scout.ts";
 import { type Benchmark, benchText } from "../lab/benchmarks.ts";
@@ -6,7 +6,10 @@ import type { CouncilBoard, CouncilChange } from "../lab/council.ts";
 import { type LabReport, MARKET_LABEL } from "../lab/lab.ts";
 import type { LeagueChange, LeagueTable } from "../lab/league.ts";
 
-/** A hand-written change to the desk, from desk/changelog.json. */
+/**
+ * A hand-written change to the desk: one file per change in desk/changelog/, named
+ * <date>-<short-slug>.json, so pull requests built side by side never edit the same file.
+ */
 export interface CodeChange {
   date: string;
   change: "added" | "changed" | "removed";
@@ -14,8 +17,16 @@ export interface CodeChange {
   why: string;
 }
 
-export function loadChangelog(path = join(import.meta.dirname, "..", "..", "changelog.json")): CodeChange[] {
-  return JSON.parse(readFileSync(path, "utf8")) as CodeChange[];
+export const CHANGELOG_DIR = join(import.meta.dirname, "..", "..", "changelog");
+
+/** Every change, newest first (by date, then by file name within a day). */
+export function loadChangelog(dir = CHANGELOG_DIR): CodeChange[] {
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".json"))
+    .sort()
+    .reverse()
+    .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as CodeChange)
+    .sort((a, b) => b.date.localeCompare(a.date));
 }
 
 const esc = (s: string) =>
@@ -45,7 +56,7 @@ export function leagueHtml(input: {
         .sort((a, b) => order[a.status] - order[b.status] || (b.holdout.avgR ?? -9) - (a.holdout.avgR ?? -9))
         .map(
           (x) =>
-            `<tr class="${x.status}"><td class="sym">${esc(x.name)}</td><td>${x.status}</td><td>${x.side}</td><td class="num">${r(x.holdout.avgR)}</td><td class="num">${x.holdout.trades}</td><td class="num">${r(x.mc.medianAvgR)}</td><td class="num">${pct(x.mc.positiveShare)}</td><td class="num">${r(x.forward.avgR)}</td><td class="num">${x.forward.graded}</td></tr>`,
+            `<tr class="${x.status}"><td class="sym">${esc(x.name)}</td><td>${x.status}</td><td>${x.side}</td><td class="num"${x.holdout.tooGood ? ` title="looks too good to trust: ${esc(x.holdout.tooGood)}"` : ""}>${r(x.holdout.avgR)}${x.holdout.tooGood ? " (too good?)" : ""}</td><td class="num">${x.holdout.trades}</td><td class="num">${r(x.mc.medianAvgR)}</td><td class="num">${pct(x.mc.positiveShare)}</td><td class="num">${r(x.forward.avgR)}</td><td class="num">${x.forward.graded}</td></tr>`,
         )
     : [];
   const events = [

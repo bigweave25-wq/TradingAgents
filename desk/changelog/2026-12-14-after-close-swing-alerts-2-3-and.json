@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "After-close swing alerts (2-, 3- and 5-session holds and the 3-session short)",
+  "why": "The swing recipes alert on the evening of the setup with a bracket ticket to type in by hand (stop-limit entry for the next session only, GTC stop and 2R/4R targets, out at the close of the last session). Half the usual risk, at most 3 open, no earnings inside the hold, no longs under SPY's average. Labeled UNPROVEN until that hold has 30 graded paper trades, and kept in their own record, never in the day-trade account or the money gate."
+}
