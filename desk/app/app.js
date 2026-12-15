@@ -202,7 +202,7 @@ function ticketText(i) {
 function detail(id) {
   const i = [...feed.today, ...feed.recent].find((x) => x.id === id);
   if (!i) return `<p class="muted">That idea is no longer on the list.</p><a href="#today">Back to Today</a>`;
-  return `<a href="#today">← Today</a>
+  return `<a class="back" href="#today">← Today</a>
 <div class="card"><h3><span><span class="side-${i.side}">${sideWord(i)}</span> ${esc(i.symbol)}</span><span class="score">${i.score}/10</span></h3>
 <div class="levels">${levelsText(i)}</div>${chartSvg(i)}
 <div class="status st-${i.status.replace(/ /g, "-")}">Status: ${esc(i.status)}</div></div>
@@ -337,10 +337,27 @@ function render() {
     settings,
     idea: () => detail(decodeURIComponent(arg ?? "")),
   };
-  $("#view").innerHTML = views[name]();
+  const wide = window.matchMedia("(min-width: 760px)").matches;
+  if (wide && (name === "today" || name === "idea")) {
+    $("#title").textContent = TITLES.today;
+    // Unfolded: the list on the left, the chosen idea (or the first) on the right.
+    const ideas = [...feed.today, ...feed.recent];
+    const id = name === "idea" ? decodeURIComponent(arg ?? "") : ideas[0]?.id;
+    $("#view").innerHTML =
+      `<div class="split"><div class="pane-list">${today()}</div><div class="pane-detail">${
+        id ? detail(id) : `<p class="muted">Pick an idea to see its chart.</p>`
+      }</div></div>`;
+    const chosen = id
+      ? document.querySelector(`.pane-list a.card[href="#idea/${CSS.escape(encodeURIComponent(id))}"]`)
+      : null;
+    if (chosen) chosen.classList.add("chosen");
+  } else if (wide && (name === "doing" || name === "advanced")) {
+    $("#view").innerHTML = `<div class="grid2">${views[name]()}</div>`;
+  } else $("#view").innerHTML = views[name]();
   countdown();
-  window.scrollTo(0, 0);
+  if (!(wide && name === "idea")) window.scrollTo(0, 0);
 }
+window.matchMedia("(min-width: 760px)").addEventListener("change", () => render());
 
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-term], [data-set], #copy, #sheet-close, #tour-again");
