@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "AI specialists' votes are weighted by their record (0.5 to 2, shrunk while samples are small), shown as a weighted take share on each alert and used in the trade score's agreement check; the best seat with 20+ graded votes becomes the deputy in the weekly report, under the Chief",
+  "why": "Ryan wanted the best agents to have more say and to compete for a seat under the overseer, with the overseer keeping the final word."
+}

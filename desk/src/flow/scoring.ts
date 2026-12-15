@@ -21,6 +21,7 @@ import {
   type ScoreContext,
   type Weights,
 } from "../report/tradeScore.ts";
+import { allVotes, voteRecord, voteWeights, weightedVotes } from "./debate.ts";
 
 const WEIGHTS_KEY = "score_weights";
 
@@ -54,6 +55,11 @@ function context(
     ideas: ledger.proposals(),
     graded: ledger.graded({ alertedOnly: true }),
     verdicts: (id) => ledger.verdicts(id),
+    votes: (() => {
+      const all = allVotes(ledger);
+      const weights = voteWeights(voteRecord(ledger));
+      return (id: string) => (all[id] ? weightedVotes(all[id], weights) : null);
+    })(),
     bars: bars ?? null,
     spy,
     regime: config.regime ? { symbol: config.regime.symbol, days: config.regime.days } : null,

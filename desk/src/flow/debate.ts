@@ -110,3 +110,61 @@ export function voteRecordLine(s: VoteScore): string {
   if (s.take.n + s.pass.n === 0) return `${SEATS[s.seat].title}: no graded votes yet.`;
   return `${SEATS[s.seat].title}: ideas it voted take ${fmt(s.take.avgR)} (${s.take.n}), pass ${fmt(s.pass.avgR)} (${s.pass.n})${s.edge === null ? "" : `; its votes were worth ${fmt(s.edge)} a trade`}.`;
 }
+
+/**
+ * Vote weights earned by record. Each specialist starts at 1; its edge (how much better its takes did
+ * than its passes, in R) moves it, shrunk toward 0 while it has few graded votes, and capped so no seat
+ * counts for more than 2 or less than 0.5. One number, used for the tally on each alert and for the
+ * trade score's agreement check. The overseer (the Chief) is not a voter and is never outranked.
+ */
+export const WEIGHT = { min: 0.5, max: 2, shrink: 20, deputyMin: 20 } as const;
+
+export function voteWeight(s: VoteScore): number {
+  if (s.edge === null) return 1;
+  const n = s.take.n + s.pass.n;
+  const w = 1 + s.edge * (n / (n + WEIGHT.shrink));
+  return Math.max(WEIGHT.min, Math.min(WEIGHT.max, Math.round(w * 100) / 100));
+}
+
+export function voteWeights(record: readonly VoteScore[]): Partial<Record<Specialist, number>> {
+  return Object.fromEntries(record.map((s) => [s.seat, voteWeight(s)]));
+}
+
+/**
+ * The deputy: the specialist with the best earned weight, once it has enough graded votes and has
+ * earned more than an even say. It speaks first in the tally; the Chief still has the final word.
+ */
+export function deputyOf(record: readonly VoteScore[]): { seat: Specialist; weight: number } | null {
+  const best = record
+    .filter((s) => s.take.n + s.pass.n >= WEIGHT.deputyMin)
+    .map((s) => ({ seat: s.seat, weight: voteWeight(s) }))
+    .filter((s) => s.weight > 1)
+    .sort((a, b) => b.weight - a.weight)[0];
+  return best ?? null;
+}
+
+/** An idea's weighted take and pass totals (weight times conviction), for the score and the tally. */
+export function weightedVotes(
+  votes: readonly { seat: Specialist; vote: "take" | "pass"; conviction: number }[],
+  weights: Partial<Record<Specialist, number>>,
+): { take: number; pass: number } {
+  let take = 0;
+  let pass = 0;
+  for (const v of votes) {
+    const w = (weights[v.seat] ?? 1) * (v.conviction / 5);
+    if (v.vote === "take") take += w;
+    else pass += w;
+  }
+  return { take, pass };
+}
+
+/** The deputy and each seat's weight, one line each, for the weekly report. */
+export function weightLines(record: readonly VoteScore[]): string[] {
+  const d = deputyOf(record);
+  return [
+    d
+      ? `DEPUTY: ${SEATS[d.seat].title} (vote weight ${d.weight.toFixed(2)}); the Chief keeps the final say.`
+      : `DEPUTY: none yet (needs ${WEIGHT.deputyMin} graded votes and a better-than-even record).`,
+    `VOTE WEIGHTS: ${record.map((s) => `${SEATS[s.seat].title.split(",")[0]} ${voteWeight(s).toFixed(2)}`).join(", ")}.`,
+  ];
+}

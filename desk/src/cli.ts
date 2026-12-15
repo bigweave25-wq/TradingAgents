@@ -44,7 +44,14 @@ import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
-import { saveVotes, takeDebateSlot, voteRecord, voteRecordLine } from "./flow/debate.ts";
+import {
+  saveVotes,
+  takeDebateSlot,
+  voteRecord,
+  voteRecordLine,
+  voteWeights,
+  weightLines,
+} from "./flow/debate.ts";
 import { type MorningContext, morningContextLines, morningDelivery } from "./flow/digest.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
@@ -686,11 +693,13 @@ async function sendToPhone(
   const spy = await data()
     .provider.dailyBars("SPY")
     .catch(() => null);
+  // After the debate, so the agreement check counts the votes, weighted by each seat's record.
+  const debated = await withDebate(ledger, await withFilings(ledger, config, alerts), ai);
   for (const a of alerts) {
     const p = ledger.proposal(a.proposalId);
     if (p) preFor(ledger, config, p, spy);
   }
-  const withNotes = (await withDebate(ledger, await withFilings(ledger, config, alerts), ai)).map((a) => ({
+  const withNotes = debated.map((a) => ({
     ...a,
     text: phoneText(ledger, a.proposalId, a.text),
   }));
@@ -1062,7 +1071,7 @@ async function weeklyNotes(
 ): Promise<void> {
   const desk = buttonDesk(ledger);
   const record = voteRecord(ledger);
-  const recordLines = record.map(voteRecordLine);
+  const recordLines = [...record.map(voteRecordLine), ...weightLines(record)];
   console.log(`\nDESK VOTES (how each specialist's votes did):\n${recordLines.join("\n")}`);
   if (!ai.hasKey) return;
   const briefs = specialistBriefs(ledger, recipes);
@@ -1157,10 +1166,11 @@ async function withDebate(ledger: Ledger, alerts: Alert[], ai: AiDesk | null): P
   });
   const votes = await debate(ai, ideas, specialistBriefs(ledger, recipes));
   saveVotes(ledger, votes);
+  const weights = voteWeights(voteRecord(ledger));
   console.log(`Desk debate: ${votes.length} votes on ${ideas.length} ideas.`);
   return alerts.map((a) => {
     const idea = ideas.find((i) => i.proposalId === a.proposalId);
-    const line = idea ? voteLine(votes, idea) : null;
+    const line = idea ? voteLine(votes, idea, weights) : null;
     return line ? { ...a, text: `${a.text}\n${line}` } : a;
   });
 }
