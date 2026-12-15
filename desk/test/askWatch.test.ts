@@ -148,20 +148,21 @@ test("the watch list has a size limit, no repeats, and unwatch", () => {
   assert.equal(unwatch(ledger, "AAA"), false);
 });
 
-test("the app feed carries the latest answers and the watch list", async () => {
+test("the public app feed never lists the stocks asked about or watched", async () => {
   const ledger = new Ledger(":memory:");
-  queueAsk(ledger, "UP");
-  watch(ledger, ["SWING"]);
+  queueAsk(ledger, "ASKED");
+  watch(ledger, ["WATCHED"]);
   await runStockChecks(
     opts(
       ledger,
       new Map([
-        ["UP", UP],
-        ["SWING", UP],
+        ["ASKED", UP],
+        ["WATCHED", UP],
       ]),
       null,
     ),
   );
+  assert.equal(answers(ledger)[0]?.symbol, "ASKED", "kept in the private ledger");
   const feed = appFeed({
     ideas: [],
     graded: [],
@@ -171,15 +172,11 @@ test("the app feed carries the latest answers and the watch list", async () => {
     ivan: [],
     market: null,
     bars: new Map(),
-    checks: answers(ledger),
-    watching: watchList(ledger),
-    watchScores: lastScores(ledger),
     now: NOW,
   });
-  assert.equal(feed.checks[0]?.symbol, "UP");
-  assert.equal(feed.watch.stocks[0]?.symbol, "SWING");
-  assert.equal(typeof feed.watch.stocks[0]?.score, "number");
-  assert.equal(feed.watch.moveBy, WATCH.moveBy);
+  const text = JSON.stringify(feed);
+  assert.doesNotMatch(text, /ASKED|WATCHED/);
+  assert.deepEqual(feed.watch, { moveBy: WATCH.moveBy, maxPerDay: WATCH.maxPerDay, max: WATCH.maxSymbols });
 });
 
 // Telegram commands, through a fake bot.

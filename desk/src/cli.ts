@@ -71,7 +71,6 @@ import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
-import { answers, lastScores, watchList } from "./flow/watchList.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
@@ -408,9 +407,6 @@ async function main(): Promise<number> {
               return journalFeed(ledger, w.weights, w.fittedOn);
             })(),
             health,
-            checks: answers(ledger),
-            watching: watchList(ledger),
-            watchScores: lastScores(ledger),
           }),
         );
         console.log(`Dashboard written to ${join(dir, "index.html")}, phone app to ${join(dir, "app")}`);

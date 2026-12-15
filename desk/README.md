@@ -349,12 +349,12 @@ reads a tap first logs it in its own ledger.
 Send the desk bot `/ask TSLA` (several at once is fine) and the desk answers on its next run, within
 15 minutes in market hours or else at the next morning scan: a score out of 10 from four parts
 (trend, momentum, news and risk, each marked helping or hurting), a plain-words why, and whether any
-live strategy has a setup on it now. The latest answers also show on the app's Today screen.
+live strategy has a setup on it now. The answers stay in Telegram: the app's data is public, so it never lists the stocks you ask about or watch.
 
 `/watch TSLA NVDA` adds stocks to a watch list (up to 20), `/unwatch TSLA` drops one and `/watchlist`
 shows it. A watched stock's first check sets its starting score; when the score later moves 1.5
 points from there, the bot messages you. Those pings count inside the daily alert limit, at most two
-a day. The app's Watch list card copies a `/watch` or `/ask` command for you to paste into the bot:
+a day. The app's Ask about a stock card copies a `/watch` or `/ask` command for you to paste into the bot:
 the app itself never messages anyone. `/help` lists the commands. In the public Actions log the desk
 says only how many checks it ran, never which stocks.
 
