@@ -129,6 +129,30 @@ function nextUpdateBy(now: Date): string {
   return new Date(now.getTime() + 4 * 86_400_000).toISOString();
 }
 
+/**
+ * Records a scan that got no prices at all (or clears it once prices are back), so the Chief and the
+ * app's banner say so instead of "all clear".
+ */
+export function noteDataOutage(ledger: Ledger, scan: string, errors: readonly string[] | null): void {
+  const key = `data_outage:${scan}`;
+  if (!errors) {
+    if (ledger.getState(key)) ledger.setState(key, "");
+    return;
+  }
+  const first = errors[0]?.replace(/^[^:]+: /, "") ?? "no reason given";
+  ledger.setState(key, `the ${scan} got no market data (${first})`);
+}
+
+const OUTAGE_SCANS = ["morning scan", "crypto scan", "futures and commodities scan"];
+
+/** Scans whose last run got no market data at all (cli.ts noteDataOutage). */
+export function dataOutages(ledger: Ledger): string[] {
+  return OUTAGE_SCANS.flatMap((s) => {
+    const note = ledger.getState(`data_outage:${s}`);
+    return note ? [note] : [];
+  });
+}
+
 export function chiefHealth(opts: {
   ledger: Ledger;
   config: DeskConfig;
@@ -156,6 +180,7 @@ export function chiefHealth(opts: {
     ...(killSwitch ? ["the kill switch is on: no alerts until you resume"] : []),
     ...(halted ? [`the paper account is halted after a ${config.risk.drawdownHaltPct}% drawdown`] : []),
     ...runs.flatMap((r) => (r.missed ? [r.missed] : [])),
+    ...dataOutages(ledger),
     ...(benched.length ? [`benched: ${benched.join(", ")}`] : []),
     ...aiFailure(ledger, now),
     ...(ai.hasKey && ai.overBudget()

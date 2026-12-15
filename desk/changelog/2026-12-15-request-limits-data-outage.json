@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "Every request to a data, alert, filing or scout source now gives up after 60 seconds (90 for Telegram's long-poll); a missing data key fails at once instead of retrying with waits; a scan that gets no market data at all is now a Chief problem, shown on the app's banner, until prices come back; a run that flagged a failure (no market data, an alert not sent) now exits as failed instead of being turned green at the end",
+  "why": "Ryan asked for a full test of the desk. The dry run found the crypto scan hanging for over a minute with no data key, no time limit on any request, and the Chief saying all clear when a scan had no prices. It also found failed runs being reported as successes, so GitHub and the health monitor never saw them."
+}

@@ -14,7 +14,8 @@ export interface MinuteBar {
  * Grades a day trade minute by minute, from the opening bell to the out-by time: the order things
  * happened in is known, so the stop-first guess the daily grader has to make shrinks to one minute.
  * Within a minute that reached both the stop and a target it still assumes the stop came first.
- * Same entry rule, slippage and half-and-half exits as engine/grade.ts.
+ * Same entry rules (range, open-anchored, pullback limit), slippage and half-and-half exits as
+ * engine/grade.ts; "time" and "trail" plans have no targets.
  */
 export function gradeMinutes(
   proposalId: string,
@@ -29,12 +30,26 @@ export function gradeMinutes(
   const tradeDate = first.t.slice(0, 10);
   const dir = plan.side === "long" ? 1 : -1;
   const anchored = plan.anchor === "open";
+  const pullback = plan.anchor === "pullback";
+  const noTargets = plan.exit === "time" || plan.exit === "trail";
   const shift = anchored ? first.open - plan.entryLow : 0;
   const stop = plan.stop + shift;
   const target1 = plan.target1 + shift;
   const target2 = plan.target2 + shift;
-  const near = anchored ? first.open : plan.side === "long" ? plan.entryLow : plan.entryHigh;
-  const far = anchored ? first.open : plan.side === "long" ? plan.entryHigh : plan.entryLow;
+  const near = anchored
+    ? first.open
+    : pullback
+      ? plan.entryLow
+      : plan.side === "long"
+        ? plan.entryLow
+        : plan.entryHigh;
+  const far = anchored
+    ? first.open
+    : pullback
+      ? plan.entryLow
+      : plan.side === "long"
+        ? plan.entryHigh
+        : plan.entryLow;
   const risk = Math.abs(far - stop);
   const none = (status: OutcomeStatus): Outcome => ({
     proposalId,
@@ -50,10 +65,12 @@ export function gradeMinutes(
   const reached = (m: MinuteBar, level: number) => (plan.side === "long" ? m.high >= level : m.low <= level);
   const against = (m: MinuteBar, level: number) => (plan.side === "long" ? m.low <= level : m.high >= level);
   // A target is a resting limit order: touching it is not enough, price has to trade through it.
-  const through = (m: MinuteBar, level: number) => (plan.side === "long" ? m.high > level : m.low < level);
+  const through = (m: MinuteBar, level: number) =>
+    !noTargets && (plan.side === "long" ? m.high > level : m.low < level);
 
   if (risk <= 0) return none("no_fill");
-  if (past(first.open, far) > 0) return none("expired");
+  // A pullback is a resting limit: opening through its stop cancels it. A range entry expires past its far end.
+  if (pullback ? past(first.open, stop) <= 0 : past(first.open, far) > 0) return none("expired");
 
   const slip = costs.slippageBps / 10_000;
   let fill: number | null = null;
@@ -62,8 +79,16 @@ export function gradeMinutes(
   let status: OutcomeStatus = "close";
   for (let i = 0; i < day.length; i++) {
     const m = day[i] as MinuteBar;
+    // Filled at a pullback limit this minute: the minute's favourable extreme may have come first.
+    let limitFillNow = false;
     if (fill === null) {
-      if (i === 0 && (anchored || past(m.open, near) > 0)) fill = m.open * (1 + dir * slip);
+      if (pullback) {
+        if (past(m.open, near) < 0) fill = m.open * (1 + dir * slip);
+        else if (against(m, near)) {
+          fill = near;
+          limitFillNow = true;
+        } else continue;
+      } else if (i === 0 && (anchored || past(m.open, near) > 0)) fill = m.open * (1 + dir * slip);
       else if (reached(m, near)) fill = near * (1 + dir * slip);
       else continue;
     }
@@ -78,6 +103,7 @@ export function gradeMinutes(
       restExit = out;
       break;
     }
+    if (limitFillNow) continue;
     if (firstExit === null && through(m, target1)) {
       firstExit = target1;
       status = "target1";

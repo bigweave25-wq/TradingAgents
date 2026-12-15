@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "Same-day mode in the intraday scanner: stocks in play (a 2%+ gap or a 1+ ATR move today) are ranked first and tagged in the alert's reason; every long alert shows the settled cash the ticket needs and warns about good-faith violations",
+  "why": "Ryan asked for same-day trades on the day's biggest movers, entered after the open and out by 1 PM MT, sized with settled cash only. It extends Rico's intraday scans instead of adding a duplicate agent."
+}

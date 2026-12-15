@@ -4,6 +4,7 @@ import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
+import { type CouncilRun, councilScan } from "../lab/council.ts";
 import { holdsOf, type ReviewResult, review } from "./review.ts";
 
 export interface SideIdea {
@@ -25,6 +26,8 @@ export interface SideResult {
   dataErrors: string[];
   /** Why nothing is sent today, if so: the kill switch or the drawdown halt. */
   stopped: string | null;
+  /** The crypto council's shadow vote (crypto only; null without crypto members). */
+  council?: CouncilRun | null;
 }
 
 /** One asset class scanned outside the stock desk, with its own record and its own small budget. */
@@ -141,6 +144,9 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
   else if (ledger.getState("halted") === "on") result.stopped = "the desk is halted";
 
   const runId = ledger.startRun(cls.kind, `day after ${day}`);
+  // The crypto members the lab seated vote here, in shadow, as the stock members do each morning.
+  if (cls.kind === "crypto")
+    result.council = councilScan({ ledger, config, bars, runId, session: day, market: "crypto" });
   const champions = opts.recipes.filter((r) => r.agent === "rico" && r.status === "champion");
   const ideas = champions
     .flatMap((recipe) =>

@@ -20,10 +20,18 @@ export function checkRequest(url: string, method = "GET"): URL {
   return parsed;
 }
 
+/**
+ * Every request gives up after this long, so a stalled server can't hold a job until GitHub kills it.
+ * Telegram gets longer: the tap listener long-polls for up to 50 seconds.
+ */
+export const REQUEST_TIMEOUT_MS = 60_000;
+export const ALERT_TIMEOUT_MS = 90_000;
+const limit = (ms = REQUEST_TIMEOUT_MS) => AbortSignal.timeout(ms);
+
 /** `fetch` for the desk: GET only, data hosts only. */
 export function dataFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
   checkRequest(url, "GET");
-  return fetch(url, { method: "GET", headers });
+  return fetch(url, { method: "GET", headers, signal: limit() });
 }
 
 /**
@@ -61,7 +69,8 @@ export function checkAlertRequest(url: string, method = "GET"): URL {
 export function alertFetch(url: string, init: { method?: string; body?: FormData } = {}): Promise<Response> {
   const method = init.method ?? "GET";
   checkAlertRequest(url, method);
-  return fetch(url, init.body ? { method, body: init.body } : { method });
+  const signal = limit(ALERT_TIMEOUT_MS);
+  return fetch(url, init.body ? { method, body: init.body, signal } : { method, signal });
 }
 
 /**
@@ -116,7 +125,7 @@ export function checkScoutRequest(url: string, method = "GET"): URL {
 /** `fetch` for the scout: GET, the two search endpoints only. */
 export function scoutFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
   checkScoutRequest(url, "GET");
-  return fetch(url, { method: "GET", headers });
+  return fetch(url, { method: "GET", headers, signal: limit() });
 }
 
 /**
@@ -169,7 +178,7 @@ export function checkUniverseRequest(url: string, method = "GET"): URL {
 /** `fetch` for the symbol directory: GET, that one file only. */
 export function universeFetch(url: string): Promise<Response> {
   checkUniverseRequest(url, "GET");
-  return fetch(url, { method: "GET" });
+  return fetch(url, { method: "GET", signal: limit() });
 }
 
 /** Alpha Vantage's earnings calendar: one read-only query, nothing else on that host. */
@@ -194,13 +203,13 @@ export function checkEarningsRequest(url: string, method = "GET"): URL {
 /** `fetch` for the earnings calendar: GET, that one query only. */
 export function earningsFetch(url: string): Promise<Response> {
   checkEarningsRequest(url, "GET");
-  return fetch(url, { method: "GET" });
+  return fetch(url, { method: "GET", signal: limit() });
 }
 
 /** `fetch` for the moonshot scout: GET, its two sources only. */
 export function moonshotFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
   checkMoonshotRequest(url, "GET");
-  return fetch(url, { method: "GET", headers });
+  return fetch(url, { method: "GET", headers, signal: limit() });
 }
 
 /**
@@ -234,5 +243,6 @@ export function secFetch(url: string, contact: string): Promise<Response> {
   return fetch(url, {
     method: "GET",
     headers: { "User-Agent": `TradingAgents paper desk ${contact}`, Accept: "application/json, text/html" },
+    signal: limit(),
   });
 }

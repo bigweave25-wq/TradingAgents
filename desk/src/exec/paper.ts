@@ -48,6 +48,7 @@ export class PaperAdapter implements ExecutionAdapter {
       target1: t1?.price ?? t.stop,
       target2: t2?.price ?? t1?.price ?? t.stop,
       shares: t.quantity,
+      ...t.plan,
     };
     let outcome: Outcome | null = null;
     if (this.minutes) {

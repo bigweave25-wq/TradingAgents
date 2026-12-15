@@ -46,6 +46,12 @@ function excursions(
 export interface Costs {
   slippageBps: number;
   commissionPerShare: number;
+  /**
+   * Yearly borrow fee on a short held overnight, in percent of the entry price, charged per calendar
+   * day held (gradeHold). Day trades are flat by the close and pay none. Default 0: the lab charges
+   * its own borrow through the commission instead.
+   */
+  borrowPctPerYear?: number;
 }
 
 /**
@@ -131,8 +137,11 @@ export function gradeDay(
   const closeExit = bar.close * (1 - dir * slip);
   const hitStop = reachedAgainst(level.stop);
   // Targets are resting limit orders: touching one is not a fill, price has to trade through it.
+  // A pullback filled at its limit: the daily bar can't say whether the high came before the fill, so
+  // the worst case credits no target (the move may have happened before price came back to the limit).
+  const targetsBeforeFill = pullback && !gappedIn && order === "worst";
   const through = (level: number) =>
-    !noTargets && (plan.side === "long" ? bar.high > level : bar.low < level);
+    !noTargets && !targetsBeforeFill && (plan.side === "long" ? bar.high > level : bar.low < level);
   const hitT1 = through(level.target1);
   const hitT2 = through(level.target2);
   const closedPastStop = past(bar.close, level.stop) <= 0;
@@ -172,7 +181,7 @@ export function gradeDay(
     fill: round4(fill),
     exit: round4(exit),
     r: Math.round(((size * perShare) / risk) * 1000) / 1000,
-    pnl: Math.round(size * pnl * 100) / 100,
+    pnl: Math.round(size * pnl * 100) / 100 || 0, // never -0
     ...excursions(plan.side, fill, risk, [bar], status === "stop" ? rest : null),
   };
 }
@@ -298,12 +307,16 @@ export function gradeHold(
           ? "stop"
           : "close";
   const exit = (a + b) / 2;
-  const perShare = dir * (exit - fill) - 2 * costs.commissionPerShare;
+  // A short held overnight pays to borrow the shares, by the calendar day.
+  const daysHeld = Math.round((Date.parse(exitDate) - Date.parse(first0.date)) / 86_400_000);
+  const borrow =
+    plan.side === "short" ? (fill * (costs.borrowPctPerYear ?? 0) * Math.max(0, daysHeld)) / 100 / 365 : 0;
+  const perShare = dir * (exit - fill) - 2 * costs.commissionPerShare - borrow;
   const half = Number.isInteger(plan.shares) ? Math.floor(plan.shares / 2) : plan.shares / 2;
   const pnl =
     half * (dir * (a - fill)) +
     (plan.shares - half) * (dir * (b - fill)) -
-    2 * costs.commissionPerShare * plan.shares;
+    (2 * costs.commissionPerShare + borrow) * plan.shares;
   // Half size on a gapper (Genes.gapHalf): it opened past the entry range on the entry day.
   const nearEntry = plan.side === "long" ? plan.entryLow : plan.entryHigh;
   const gapped = !anchored && plan.anchor !== "pullback" && past(first0.open, nearEntry) > 0;
@@ -316,7 +329,7 @@ export function gradeHold(
     fill: round4(fill),
     exit: round4(exit),
     r: risk > 0 ? Math.round(((size * perShare) / risk) * 1000) / 1000 : 0,
-    pnl: Math.round(size * pnl * 100) / 100,
+    pnl: Math.round(size * pnl * 100) / 100 || 0, // never -0
     ...excursions(plan.side, fill, risk, held, stopped ? b : null),
   };
 }
