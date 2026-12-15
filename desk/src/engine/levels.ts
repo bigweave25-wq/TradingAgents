@@ -58,5 +58,7 @@ export function levels(
       : text.why,
     ...(open ? { anchor: "open" as const } : pullback ? { anchor: "pullback" as const } : {}),
     ...(g.exit === "time" || g.exit === "trail" ? { exit: g.exit } : {}),
+    ...(g.breakEvenR ? { breakEvenR: g.breakEvenR } : {}),
+    ...(g.gapHalf ? { gapHalf: true as const } : {}),
   };
 }

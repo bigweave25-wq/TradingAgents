@@ -458,6 +458,18 @@
   {
     "date": "2026-12-15",
     "change": "added",
+    "what": "Trade autopsy: each grade records the best and worst price reached (MFE and MAE, in R), and the weekly league run prints how much of the best price each recipe kept",
+    "why": "Shows whether a rule's exits give back its winners."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "The Doctor also tries a break-even stop after +1R, a trailing stop and half size on gappers, and the grader supports them",
+    "why": "The exits the autopsy points at, tested the same in-sample-then-School way."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
     "what": "Linked-trade limit: no new trade on the same side as an open one it moves with (correlation 0.8+ over 60 sessions, or 0.6+ in the same sector), live and in the backtest",
     "why": "Two longs that move together, like NVDA and AMD, are one bet at twice the size."
   }
