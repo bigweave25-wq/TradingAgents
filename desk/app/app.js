@@ -264,6 +264,23 @@ function lessonsCard() {
     .join("")}</ul></div>`;
 }
 
+function deskCheck() {
+  const p = feed.health?.problems ?? [];
+  return `<div class="card"><h3>Desk check</h3>${
+    p.length
+      ? `<ul>${p.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
+      : `<div>All scheduled runs fired. No problems found.</div>`
+  }<div class="muted">From the Chief after each run. Next run due by ${esc(
+    feed.health
+      ? new Date(feed.health.nextUpdateBy).toLocaleString([], {
+          weekday: "short",
+          hour: "numeric",
+          minute: "2-digit",
+        })
+      : "–",
+  )}.</div></div>`;
+}
+
 function weightsCard() {
   const j = feed.journal;
   if (!j?.weights?.length) return "";
@@ -517,7 +534,7 @@ function advanced() {
 <p><a href="../league.html">Strategy league</a>: the lab, research scout and changelog.</p>
 <p><a href="../lessons.html">Lessons learned</a>.</p>
 <p><a href="#journal">Journal</a>: every alerted idea, its score before and after, and the outlier reviews.</p></div>
-${weightsCard()}${runLog()}
+${deskCheck()}${weightsCard()}${runLog()}
 <div class="card"><h3>Words used</h3><dl>${Object.values(GLOSSARY)
     .map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`)
     .join("")}</dl></div>`;
@@ -557,6 +574,24 @@ const TITLES = {
   journal: "Journal",
   review: "Review",
 };
+// The desk can only report problems when it runs. If GitHub stops running it, the app notices on its
+// own: the data is older than the Chief said the next run would be.
+function healthBanner(now = Date.now()) {
+  const h = feed?.health;
+  if (!h) return "";
+  if (now > Date.parse(h.nextUpdateBy) + 30 * 60_000) {
+    const since = new Date(feed.updated_at).toLocaleString([], {
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    return `<div class="banner bad"><b>The desk has stopped running.</b> Nothing new since ${esc(since)}. Its scheduled runs may be switched off: on GitHub, open Actions, then Desk alerts, and enable it or tap Run workflow.</div>`;
+  }
+  if (h.problems.length)
+    return `<div class="banner warn"><b>Desk check:</b> ${esc(h.problems[0])}${h.problems.length > 1 ? ` <span class="muted">(+${h.problems.length - 1} more on Advanced)</span>` : ""}</div>`;
+  return "";
+}
+
 function render() {
   const [tab, arg] = (location.hash.slice(1) || "today").split("/");
   const name = TITLES[tab] ? tab : "today";
@@ -573,6 +608,7 @@ function render() {
     $("#view").innerHTML = `<p class="muted pad">No data yet. It appears after the desk's next run.</p>`;
     return;
   }
+  $("#health").innerHTML = healthBanner();
   $("#updated").textContent = feed
     ? `updated ${new Date(feed.updated_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
     : "";
