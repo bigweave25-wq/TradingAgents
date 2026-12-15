@@ -87,7 +87,9 @@ Two more checks sit beside the Risk Desk:
   first. In a downtrend the desk leans into the downside instead of sitting out: shorts go first, and
   longs are cut to one a day at half size (a second is Hank's veto). The strongest setups on the trend's
   side (3R or more) show an options idea, a put below the trend or a call above it, marked UNPROVEN: it is
-  never graded, sized or counted toward the money gate until there is options data to test it. Shorts are
+  never graded, sized or counted toward the money gate until there is options data to test it. Every alert also shows the stock's likely 5, 20 and 60-day range (where it closed in 80% of
+  its past year's moves, `src/engine/range.ts`), how often that range held when drawn before, and
+  flags a target 1 beyond even the 5-day range as a stretch. It is a sanity check, never a veto. Shorts are
   paper traded and backtested now. The backtest and walk-forward replay the same dial. Each alert says
   where SPY stands.
 - **The case against (Ivan)**, `src/agents/ivan.ts`: with `ANTHROPIC_API_KEY` set, each alert is

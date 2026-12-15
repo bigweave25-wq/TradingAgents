@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "Likely price range on every alert (5, 20 and 60-day, with how often past ranges held)",
+    "why": "A quick sanity check on targets: one beyond even the stock's usual 5-day move is flagged as a stretch."
+  },
+  {
     "date": "2026-12-14",
     "change": "added",
     "what": "Market holiday calendar, encrypted daily ledger backup, workflow keep-alive",
