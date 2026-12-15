@@ -457,8 +457,10 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   if (result.alerts.length === 0 && !result.watchOnly) console.log("No alerts this morning.");
   if (result.vetoed.length) {
     console.log("\nTurned down by the Risk Desk or the market-mood check:");
-    for (const v of result.vetoed)
+    for (const v of result.vetoed) {
       console.log(`  ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
+      for (const f of v.flips ?? []) console.log(`    would flip it: ${f}`);
+    }
   }
   const notes = [
     result.moonshotIdeas ? `${result.moonshotIdeas} moonshot setups found` : "",

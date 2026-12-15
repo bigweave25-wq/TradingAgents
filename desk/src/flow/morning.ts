@@ -9,12 +9,14 @@ import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { savedSector } from "../data/sec.ts";
+import { rangeLine } from "../engine/range.ts";
 import { type Idea, runSetup } from "../engine/setups.ts";
 import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts";
 import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
+import { flips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position } from "../risk/linked.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
@@ -33,7 +35,8 @@ export interface ScanResult {
   /** The paper ticket filed for each alert, in the same order. */
   tickets: OrderTicket[];
   /** Champion ideas the Risk Desk turned down, with why. */
-  vetoed: { proposal: Proposal; reasons: string[] }[];
+  /** flips: what would have made each check say yes (risk/flip.ts), a learning aid only. */
+  vetoed: { proposal: Proposal; reasons: string[]; flips?: string[] }[];
   /** Challengers' ideas, logged in shadow. */
   shadow: number;
   /** Ideas already logged by an earlier scan of the same session. */
@@ -262,6 +265,12 @@ export async function morningScan(opts: {
       result.vetoed.push({
         proposal,
         reasons: [...ruling.vetoes, ...(mood ? [mood] : []), ...(link ? [link] : [])],
+        flips: [
+          ...flips(proposal, state, config, holdOf(proposal.recipeId), regime),
+          ...(link
+            ? ["Risk Desk: no open trade it moves closely with (close or skip the linked one first)"]
+            : []),
+        ],
       });
       continue;
     }
@@ -422,11 +431,14 @@ export async function issueAlert(
     shares: ticket.quantity,
     riskDollars: ticket.riskDollars,
     outBy: config.outBy,
-    text: withOptionsIdea(
-      how.extra
-        ? `HIGH-CONVICTION EXTRA (over the daily budget of ${config.risk.maxAlertsPerDay}): ${HIGH_CONVICTION_BAR}\n${text}`
-        : text,
-      optionsIdea(proposal, regime),
+    text: withLine(
+      withOptionsIdea(
+        how.extra
+          ? `HIGH-CONVICTION EXTRA (over the daily budget of ${config.risk.maxAlertsPerDay}): ${HIGH_CONVICTION_BAR}\n${text}`
+          : text,
+        optionsIdea(proposal, regime),
+      ),
+      rangeLine(proposal, bars),
     ),
     createdAt: now.toISOString(),
   };
@@ -545,7 +557,10 @@ function writeAlertFile(dir: string, session: string, alerts: readonly Alert[], 
   if (result.vetoed.length) {
     lines.push("## Turned down by the Risk Desk", "");
     for (const v of result.vetoed)
-      lines.push(`- ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
+      lines.push(
+        `- ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`,
+        ...(v.flips ?? []).map((f) => `  - would flip it: ${f}`),
+      );
     lines.push("");
   }
   writeFileSync(path, lines.join("\n"));
@@ -556,3 +571,6 @@ function writeAlertFile(dir: string, session: string, alerts: readonly Alert[], 
 function withOptionsIdea(text: string, idea: string | null): string {
   return idea ? `${text}\n${idea}` : text;
 }
+
+/** Another line at the end of the alert, when there is one. */
+const withLine = (text: string, line: string | null) => (line ? `${text}\n${line}` : text);
