@@ -1,8 +1,11 @@
-import type { Bar } from "../core/types.ts";
+import type { Bar, Proposal } from "../core/types.ts";
 
 /**
- * Hank, market mood, version 0: is SPY above or below its long average? Below it, the desk takes no new
- * longs. A plain rule, so it can be replayed in the lab exactly as it runs live.
+ * Hank, market mood: the trend dial. SPY against its long average tilts the desk. Above it, longs come
+ * first. Below it the desk leans into the downside instead of sitting in cash: shorts come first, longs
+ * are cut to one a day at half size, and the strongest setups on the trend's side carry an options idea
+ * (a put below, a call above) that is shown but never graded or sized until there is options data to test
+ * it. A plain rule, so it can be replayed in the lab exactly as it runs live.
  */
 export interface Regime {
   symbol: string;
@@ -10,36 +13,91 @@ export interface Regime {
   close: number;
   average: number;
   days: number;
-  /** "up": closed at or above the average. "down": below it. */
+  /** "up" or "down", with a buffer: it turns only when the close is BUFFER beyond the average. */
   trend: "up" | "down";
 }
+
+/** The dial turns only when SPY closes this far past its average, so it doesn't flip-flop around it. */
+export const TREND_BUFFER = 0.02;
+/** Below the trend: at most this many long alerts a day, each at this share of its usual size. */
+export const LONGS_BELOW_TREND = 1;
+export const LONG_SIZE_BELOW_TREND = 0.5;
 
 /** The regime as of the last bar on or before `date`, or null without enough history. */
 export function regimeOn(symbol: string, bars: readonly Bar[], days: number, date: string): Regime | null {
   let end = bars.length;
   while (end > 0 && (bars[end - 1] as Bar).date > date) end--;
   if (end < days) return null;
-  const window = bars.slice(end - days, end);
-  const average = window.reduce((sum, b) => sum + b.close, 0) / days;
-  const last = window[window.length - 1] as Bar;
+  // Walk the dial forward so it carries its state, like a thermostat. Prefix sums keep it quick.
+  const sums = [0];
+  for (let i = 0; i < end; i++) sums.push((sums[i] as number) + (bars[i] as Bar).close);
+  let trend: "up" | "down" | null = null;
+  let average = 0;
+  for (let i = days - 1; i < end; i++) {
+    average = ((sums[i + 1] as number) - (sums[i + 1 - days] as number)) / days;
+    const close = (bars[i] as Bar).close;
+    if (trend === null) trend = close >= average ? "up" : "down";
+    else if (trend === "up" && close < average * (1 - TREND_BUFFER)) trend = "down";
+    else if (trend === "down" && close > average * (1 + TREND_BUFFER)) trend = "up";
+  }
+  const last = bars[end - 1] as Bar;
   return {
     symbol,
     date: last.date,
     close: last.close,
     average: Math.round(average * 100) / 100,
     days,
-    trend: last.close >= average ? "up" : "down",
+    trend: trend ?? "up",
   };
 }
 
-/** Why a trade on this side is refused in this regime, or null. Only longs are held back. */
-export function regimeVeto(side: "long" | "short", regime: Regime): string | null {
+/**
+ * Why a trade on this side is refused in this regime, or null. Below the trend a long is allowed only while
+ * the day's longs are under LONGS_BELOW_TREND (and it is sized down: see trendSize).
+ */
+export function regimeVeto(side: "long" | "short", regime: Regime, longsToday = 0): string | null {
   if (side !== "long" || regime.trend === "up") return null;
-  return `${regime.symbol} closed $${regime.close.toFixed(2)}, under its ${regime.days}-day average $${regime.average.toFixed(2)}: no new longs`;
+  if (longsToday < LONGS_BELOW_TREND) return null;
+  return `${regime.symbol} closed $${regime.close.toFixed(2)}, in a downtrend under its ${regime.days}-day average $${regime.average.toFixed(2)}: ${LONGS_BELOW_TREND} long a day at most, and today's is out`;
+}
+
+/** The share of normal size for this side: a long against a downtrend is cut. */
+export function trendSize(side: "long" | "short", regime: Regime | null): number {
+  return regime && regime.trend === "down" && side === "long" ? LONG_SIZE_BELOW_TREND : 1;
+}
+
+/** Ideas on the trend's side first (shorts below it, longs above), keeping the order within each side. */
+export function trendFirst<T extends { side: "long" | "short" }>(
+  ideas: readonly T[],
+  regime: Regime | null,
+): T[] {
+  if (!regime) return [...ideas];
+  const favored = regime.trend === "up" ? "long" : "short";
+  return [...ideas.filter((i) => i.side === favored), ...ideas.filter((i) => i.side !== favored)];
+}
+
+/**
+ * An options idea for the strongest setups on the trend's side: a put on a short below the trend, a call on
+ * a long above it, when the plan offers at least 3R. Shown only: UNPROVEN, never graded, sized or counted
+ * toward the money gate, since testing options needs paid data.
+ */
+export function optionsIdea(
+  p: Pick<Proposal, "side" | "entryLow" | "entryHigh" | "stop" | "target1">,
+  regime: Regime | null,
+): string | null {
+  if (!regime) return null;
+  const withTrend =
+    (p.side === "short" && regime.trend === "down") || (p.side === "long" && regime.trend === "up");
+  if (!withTrend) return null;
+  const far = p.side === "long" ? p.entryHigh : p.entryLow;
+  const risk = Math.abs(far - p.stop);
+  if (!(risk > 0) || Math.abs(p.target1 - far) < 3 * risk) return null;
+  const kind = p.side === "short" ? "put" : "call";
+  return `OPTIONS IDEA (UNPROVEN: not graded, sized or counted): instead of the ${p.side === "short" ? "short" : "shares"}, a ${kind} 30 to 45 days out with a strike near $${far.toFixed(2)}. Risk only the premium you can lose in full.`;
 }
 
 /** One line for the alert. */
 export function regimeLine(regime: Regime): string {
-  const where = regime.trend === "up" ? "above" : "below";
-  return `${regime.symbol} is ${where} its ${regime.days}-day average ($${regime.close.toFixed(2)} vs $${regime.average.toFixed(2)})`;
+  const where = regime.trend === "up" ? "uptrend: longs first" : "downtrend: shorts first, longs cut";
+  return `${regime.symbol} ${where} (the ${regime.days}-day average $${regime.average.toFixed(2)}, last $${regime.close.toFixed(2)})`;
 }

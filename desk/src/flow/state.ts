@@ -49,9 +49,11 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
   // Moonshots have their own small daily budget; they don't spend the normal one.
   const moonshots = alertsThisSession.filter((a) => bucketOf(a.proposalId) === "moonshot").length;
   const symbolsToday = new Set<string>();
+  let longsToday = 0;
   for (const a of alertsThisSession) {
     const symbol = a.proposalId.split(":")[1];
     if (symbol) symbolsToday.add(symbol);
+    if (ledger.proposal(a.proposalId)?.side === "long") longsToday++;
   }
 
   return {
@@ -62,6 +64,7 @@ export function deskState(ledger: Ledger, config: DeskConfig, session: string, n
     lossesToday,
     alertsToday: alertsThisSession.length - moonshots,
     moonshotsToday: moonshots,
+    longsToday,
     openTrades: 0, // intraday tracking arrives with Sam and minute bars (step 4)
     symbolsToday,
     stoppedToday,
