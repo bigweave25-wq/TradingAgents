@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "Grading fixes: a pullback filled at its limit no longer gets credit in the worst case for a target that may have come before the fill; the minute grader now handles pullback entries and time or trail exits; paper tickets carry the idea's plan so paper and journal grade the same way; shorts held overnight pay a borrow fee (3% a year by default); the crypto council members now vote on crypto pairs in shadow; new tests for the clock, report formats, indicators, the alert text, setup records and the Tauric key check",
+  "why": "Ryan asked to fix everything that was wrong, then test and retest. These were the known issues left from earlier reviews: each one made results look better than they were or left a part of the desk idle."
+}

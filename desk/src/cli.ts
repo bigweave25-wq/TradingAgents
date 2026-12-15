@@ -1788,6 +1788,13 @@ async function sideReport(ledger: Ledger, label: string, result: SideResult): Pr
   console.log(
     `${label}, day after ${result.day}: ${result.ideas.length} ideas, ${result.logged} logged only, ${result.repeats} already logged.`,
   );
+  const c = result.council;
+  if (c)
+    console.log(
+      c.held
+        ? `${label} council: held today (${c.held}).`
+        : `${label} council: ${c.voting} of ${c.members} members voting, ${c.memberIdeas} solo ideas and ${c.logged} picks logged in shadow.`,
+    );
   const desk = buttonDesk(ledger);
   for (const idea of result.ideas) {
     console.log(`\n${idea.text}`);

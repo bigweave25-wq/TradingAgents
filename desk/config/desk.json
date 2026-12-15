@@ -26,7 +26,7 @@
     "prices": { "inputPerMTok": 4, "outputPerMTok": 20 }
   },
   "filings": { "lookbackDays": 3 },
-  "costs": { "slippageBps": 5, "commissionPerShare": 0 },
+  "costs": { "slippageBps": 5, "commissionPerShare": 0, "borrowPctPerYear": 3 },
   "protections": { "cooldownDays": 3, "streakPause": 4 },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"],
   "universe": { "allStocks": true, "maxSymbols": 1500 },

@@ -33,6 +33,11 @@ export interface OrderTicket {
    * `outBy` in the desk's time zone. On an early-close day `outBy` is 15 minutes before the close.
    */
   timeLimit: { after: string; session?: string; outBy: string; timezone: string };
+  /**
+   * How the idea's rule plays the trade (Proposal.anchor, exit, breakEvenR, gapHalf), so the paper
+   * engine grades the ticket the way the journal grades the idea. Absent on plain range-entry ideas.
+   */
+  plan?: Pick<Proposal, "anchor" | "exit" | "breakEvenR" | "gapHalf">;
   createdAt: string;
 }
 
@@ -91,6 +96,12 @@ export function buildTicket(
   const session = nextTradingDay(p.basedOn);
   const far = p.side === "long" ? p.entryHigh : p.entryLow;
   const half = Math.floor(quantity / 2);
+  const plan = {
+    ...(p.anchor ? { anchor: p.anchor } : {}),
+    ...(p.exit ? { exit: p.exit } : {}),
+    ...(p.breakEvenR !== undefined ? { breakEvenR: p.breakEvenR } : {}),
+    ...(p.gapHalf ? { gapHalf: p.gapHalf } : {}),
+  };
   return {
     id: `ticket:${p.id}`,
     alertId: `alert:${p.id}`,
@@ -113,6 +124,7 @@ export function buildTicket(
       outBy: outByFor(session, config.outBy, config.timezone),
       timezone: config.timezoneLabel,
     },
+    ...(Object.keys(plan).length > 0 ? { plan } : {}),
     createdAt,
   };
 }
