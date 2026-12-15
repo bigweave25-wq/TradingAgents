@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "Ask about any stock with /ask TSLA (score out of 10, why, setup now or not) and keep a watch list with /watch; a watched stock's score move of 1.5 points sends a ping inside the daily alert limit; the app shows the latest answers and the watch list",
+  "why": "Ryan asked to check any stock on demand and be told when a stock he watches changes, without the desk sending more than its daily limit."
+}

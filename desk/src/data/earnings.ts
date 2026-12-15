@@ -214,3 +214,15 @@ export function reportsOn(
     .map(([symbol, , time]) => ({ symbol, time }))
     .sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
+
+/** Calendar days from `today` to the stock's next report in the stored calendar, or null if none is known. */
+export function daysToReport(ledger: Ledger, symbol: string, today: string, now = new Date()): number | null {
+  const c = storedCalendar(ledger);
+  if (!c || isStale(c, newYorkNow(now).date)) return null;
+  const next = c.reports
+    .filter(([s, d]) => s === symbol && d >= today)
+    .map(([, d]) => d)
+    .sort()[0];
+  if (!next) return null;
+  return Math.round((Date.parse(`${next}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000);
+}

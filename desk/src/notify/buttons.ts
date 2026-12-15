@@ -5,6 +5,7 @@
 
 import type { Ledger } from "../core/db.ts";
 import type { Alert } from "../core/types.ts";
+import { lastScores, parseTicker, queueAsk, unwatch, WATCH, watch, watchList } from "../flow/watchList.ts";
 import { realVsPaper, scorecardText } from "../report/scorecard.ts";
 import { alertButtons } from "./fancy.ts";
 import {
@@ -276,6 +277,8 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
     await bot.send(chatId, 'KILL SWITCH ON. No alerts until you run "npm run desk -- resume" on the desk.');
     return "KILL SWITCH ON from your phone (/kill)";
   }
+  const command = /^\/(ask|watch|unwatch|watchlist|help)(?:@\w+)?(?:\s+(.*))?$/i.exec(text);
+  if (command) return stockCommand(desk, (command[1] as string).toLowerCase(), command[2] ?? "");
   if (/^\/scorecard(@\w+)?$/i.test(text)) {
     await bot.send(chatId, scorecardText(realVsPaper(ledger.myFills(), ledger.tickets())));
     return "sent your real vs paper scorecard";
@@ -304,6 +307,98 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
     }
   }
   return null;
+}
+
+const HELP = [
+  "What I understand:",
+  "/ask TSLA: a score out of 10, why, and whether a setup exists now",
+  "/watch TSLA NVDA: ping me when a watched stock's score moves a lot",
+  "/unwatch TSLA: stop watching it",
+  "/watchlist: what you're watching",
+  "/scorecard: your real fills against the paper trades",
+  "/kill: stop all alerts",
+  "Answers come on the desk's next run: within 15 minutes in market hours, else the next morning scan.",
+].join("\n");
+
+const SENTENCE_WORDS = new Set(
+  "what is this the how about should i buy sell do you think of it on for and or to me my can will".split(
+    " ",
+  ),
+);
+
+/** /ask, /watch, /unwatch, /watchlist and /help: queued here, answered on the desk's next run. */
+async function stockCommand(desk: ButtonDesk, name: string, rest: string): Promise<string | null> {
+  const { ledger, bot, chatId } = desk;
+  const words = rest.split(/[\s,]+/).filter(Boolean);
+  // "what is this", "should I buy tsla": a sentence, not a list of tickers.
+  if (words.length > 1 && words.some((w) => SENTENCE_WORDS.has(w.toLowerCase()))) {
+    await bot.send(
+      chatId,
+      `Send just the ticker, like /${name} TSLA (several are fine: /${name} TSLA NVDA).`,
+    );
+    return null;
+  }
+  const tickers = words.map(parseTicker);
+  const bad = words.filter((_, i) => tickers[i] === null);
+  const good = tickers.filter((t): t is string => t !== null);
+  if (name === "help") {
+    await bot.send(chatId, HELP);
+    return "sent the command list";
+  }
+  if (name === "watchlist") {
+    const list = watchList(ledger);
+    const last = lastScores(ledger);
+    await bot.send(
+      chatId,
+      list.length
+        ? `Watching ${list.length} of ${WATCH.maxSymbols}: ${list.map((s) => (last[s] === undefined ? s : `${s} ${last[s].toFixed(2)}`)).join(", ")}. A score move of ${WATCH.moveBy} points sends a ping, at most ${WATCH.maxPerDay} a day, inside the daily alert limit.`
+        : "Your watch list is empty. Add stocks with /watch TSLA NVDA.",
+    );
+    return "sent the watch list";
+  }
+  if (good.length === 0) {
+    await bot.send(
+      chatId,
+      bad.length
+        ? `"${bad.join(" ")}" doesn't look like a ticker. Try /${name} TSLA.`
+        : `Which stock? Try /${name} TSLA.`,
+    );
+    return null;
+  }
+  const skipped = bad.length ? ` (skipped ${bad.join(", ")}: not tickers)` : "";
+  if (name === "ask") {
+    const queued = good.filter((s) => queueAsk(ledger, s));
+    const full = good.filter((s) => !queued.includes(s));
+    await bot.send(
+      chatId,
+      `${queued.length ? `Got it: I'll check ${queued.join(", ")} on the desk's next run and reply here.` : ""}${full.length ? ` The question list is full, so not ${full.join(", ")}: ask again after the next run.` : ""}${skipped}`.trim(),
+    );
+    return `queued /ask ${queued.join(" ")}`;
+  }
+  if (name === "watch") {
+    const { added, full } = watch(ledger, good);
+    const already = good.filter((s) => !added.includes(s) && watchList(ledger).includes(s));
+    await bot.send(
+      chatId,
+      [
+        added.length
+          ? `Watching ${added.join(", ")}. Its first check sets the starting score; a move of ${WATCH.moveBy} points from there sends a ping.`
+          : "",
+        already.length ? `Already watching ${already.join(", ")}.` : "",
+        full ? `The watch list is full at ${WATCH.maxSymbols}: /unwatch one first.` : "",
+        skipped,
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+    return `watching ${added.join(" ")}`;
+  }
+  const gone = good.filter((s) => unwatch(ledger, s));
+  await bot.send(
+    chatId,
+    gone.length ? `Stopped watching ${gone.join(", ")}.` : `${good.join(", ")} wasn't on your watch list.`,
+  );
+  return `unwatched ${gone.join(" ")}`;
 }
 
 /** Reads "101.25", "$101.25", or an entry and exit like "101.25 104.10" or "101.25 -> 104.10". */

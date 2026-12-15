@@ -8,6 +8,7 @@ import { earningsBlackout } from "../data/earnings.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import type { DeskState } from "../risk/riskDesk.ts";
 import { onProbation } from "./probation.ts";
+import { watchPingsOn } from "./watchList.ts";
 
 /**
  * The paper account and today's limits, read from the ledger. Only alerted ideas count toward the
@@ -103,7 +104,8 @@ export function deskState(
     pnlToday,
     pnlThisWeek,
     lossesToday,
-    alertsToday: alertsThisSession.length - moonshots,
+    // Watch-list pings (flow/stockChecks.ts) spend the same daily budget as alerts.
+    alertsToday: alertsThisSession.length - moonshots + watchPingsOn(ledger, today),
     moonshotsToday: moonshots,
     longsToday,
     openTrades,

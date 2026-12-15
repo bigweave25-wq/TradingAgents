@@ -69,7 +69,9 @@ import {
 } from "./flow/scoring.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
+import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
+import { answers, lastScores, watchList } from "./flow/watchList.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
@@ -406,6 +408,9 @@ async function main(): Promise<number> {
               return journalFeed(ledger, w.weights, w.fittedOn);
             })(),
             health,
+            checks: answers(ledger),
+            watching: watchList(ledger),
+            watchScores: lastScores(ledger),
           }),
         );
         console.log(`Dashboard written to ${join(dir, "index.html")}, phone app to ${join(dir, "app")}`);
@@ -442,6 +447,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
       console.error(`  telegram: ${(error as Error).message}`);
     }
   }
+  await stockChecks(ledger, config, desk);
   const wide = await widen(ledger, config);
   console.log(
     `Scanning ${wide.watchlist.length} symbols with ${recipes.filter((r) => r.status !== "retired").length} recipes...`,
@@ -767,6 +773,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
       console.error(`  telegram: ${(error as Error).message}`);
     }
   }
+  await stockChecks(ledger, config, desk);
   const keys = alpacaKeys();
   if (!keys) {
     console.log(
@@ -1265,6 +1272,36 @@ function paperAdapter(config: DeskConfig): PaperAdapter {
 }
 
 /** The bot and your chat, or null when phone alerts aren't set up. */
+/** Answers /ask questions and pings watched stocks whose score moved (flow/stockChecks.ts). */
+async function stockChecks(ledger: Ledger, config: DeskConfig, desk: ButtonDesk | null): Promise<void> {
+  try {
+    const run = await runStockChecks({
+      ledger,
+      config,
+      recipes: leagueRecipes(loadRecipes(), ledger),
+      bars: (symbol) => data().provider.dailyBars(symbol),
+      send: desk
+        ? async (text) => {
+            await desk.bot.send(desk.chatId, text);
+          }
+        : null,
+    });
+    const total = run.answered.length + run.failed.length + run.pinged.length + run.held.length;
+    if (total === 0) return;
+    // Actions logs are public: there, say how many and nothing about which stocks.
+    if (process.env.GITHUB_ACTIONS)
+      console.log(
+        `Stock checks: ${run.answered.length} answered, ${run.failed.length} failed, ${run.pinged.length} watch pings, ${run.held.length} held.`,
+      );
+    else
+      console.log(
+        `Stock checks: answered ${run.answered.join(" ") || "none"}; failed ${run.failed.join(" ") || "none"}; pinged ${run.pinged.join(" ") || "none"}; held by the limit ${run.held.join(" ") || "none"}.`,
+      );
+  } catch (error) {
+    console.error(`  stock checks: ${(error as Error).message}`);
+  }
+}
+
 function buttonDesk(ledger: Ledger): ButtonDesk | null {
   const token = telegramToken();
   const chatId = telegramChatId();
@@ -1447,6 +1484,7 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
     // Actions logs are public: there, say how many and nothing about what.
     if (!process.env.GITHUB_ACTIONS) for (const line of lines) console.log(line);
     console.log(lines.length ? `Handled ${lines.length} taps and replies.` : "No taps waiting.");
+    await stockChecks(ledger, config, { ledger, bot, chatId });
     return 0;
   }
   // Ctrl+C stops it at any point: each tap is saved as it's handled, so nothing is lost or repeated.

@@ -10,8 +10,10 @@ import { DESK_ROOT } from "../core/config.ts";
 import type { GradedRow, ProposalRow, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome, Verdict } from "../core/types.ts";
 import { gateScore } from "../exec/engine.ts";
+import { WATCH } from "../flow/watchList.ts";
 import { scoreRank } from "../notify/plain.ts";
 import type { JournalFeed } from "./journal.ts";
+import type { StockCheck } from "./stockCheck.ts";
 
 /** Minutes before the out-by time that new ideas stop (the intraday scan's last run). */
 export const CUTOFF_BEFORE_OUT_MIN = 30;
@@ -91,6 +93,17 @@ export interface AppFeed {
   lesson: string | null;
   /** The journal, reviews, calibration, stats, run log and lessons learned. */
   journal: JournalFeed | null;
+  /** Latest /ask answers, newest first. */
+  checks: StockCheck[];
+  /** The watch list with each stock's last score, and the ping rules. */
+  watch: AppWatch;
+}
+
+export interface AppWatch {
+  stocks: { symbol: string; score: number | null }[];
+  moveBy: number;
+  maxPerDay: number;
+  max: number;
 }
 
 /** One line on each desk member, for the How it's doing screen. */
@@ -163,6 +176,11 @@ export interface AppInput {
   journal?: JournalFeed | null;
   /** From the Chief (agents/chief.ts). */
   health?: { nextUpdateBy: string; problems: readonly string[] } | null;
+  /** Latest /ask answers (flow/watchList.ts). */
+  checks?: readonly StockCheck[];
+  /** Watched stocks and their last scores. */
+  watching?: readonly string[];
+  watchScores?: Readonly<Record<string, number>>;
   now?: Date;
 }
 
@@ -276,6 +294,16 @@ export function appFeed(input: AppInput): AppFeed {
     },
     lesson: lessonOf(graded),
     journal: input.journal ?? null,
+    checks: [...(input.checks ?? [])],
+    watch: {
+      stocks: (input.watching ?? []).map((symbol) => ({
+        symbol,
+        score: input.watchScores?.[symbol] ?? null,
+      })),
+      moveBy: WATCH.moveBy,
+      maxPerDay: WATCH.maxPerDay,
+      max: WATCH.maxSymbols,
+    },
     health: input.health
       ? { nextUpdateBy: input.health.nextUpdateBy, problems: [...input.health.problems] }
       : null,

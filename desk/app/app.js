@@ -313,6 +313,50 @@ function ideaCard(i) {
 </a>`;
 }
 
+const PART_WORDS = { trend: "Trend", momentum: "Momentum", news: "News", risk: "Risk" };
+
+function checkCard(c) {
+  const parts =
+    level() === "simple"
+      ? ""
+      : `<div class="muted">${Object.entries(c.parts)
+          .map(
+            ([k, p]) =>
+              `${PART_WORDS[k] ?? esc(k)} ${p.value > 0.1 ? "helps" : p.value < -0.1 ? "hurts" : "neutral"}`,
+          )
+          .join(" · ")}</div>`;
+  const setup = c.setup
+    ? `Setup now: ${c.setup.side === "long" ? "buy" : "short"} ${usd(c.setup.entryLow)}–${usd(c.setup.entryHigh)}, sell ${usd(c.setup.target)}, get out ${usd(c.setup.stop)}`
+    : "No setup now: none of the desk's strategies fires on it today.";
+  return `<div class="check"><h3><span>${esc(c.symbol)}</span><span class="score" aria-label="Score ${fmtScore(c.score)} of 10">${fmtScore(c.score)}/10</span></h3>
+<div class="muted">${esc(c.why)}</div>${parts}
+<div class="${c.setup ? "levels" : "muted"}">${esc(setup)}</div>
+<div class="muted">As of ${esc(c.asOf)}</div></div>`;
+}
+
+function checksCard() {
+  const list = feed.checks ?? [];
+  const body = list.length
+    ? list.slice(0, 5).map(checkCard).join("")
+    : `<p class="muted">No questions yet. Send <b>/ask TSLA</b> to your desk bot in Telegram; the answer comes on the desk's next run and shows here too.</p>`;
+  return `<div class="card"><h3>Stock checks</h3>${body}</div>`;
+}
+
+function watchCard() {
+  const w = feed.watch ?? { stocks: [], moveBy: 1.5, maxPerDay: 2, max: 20 };
+  const rows = w.stocks.length
+    ? `<div class="levels">${w.stocks
+        .map((x) => `${esc(x.symbol)} ${x.score === null ? "(first check soon)" : `${fmtScore(x.score)}/10`}`)
+        .join(" · ")}</div>`
+    : `<p class="muted">You're not watching any stocks yet.</p>`;
+  return `<div class="card"><h3>Watch list</h3>${rows}
+<p class="muted">When a watched stock's score moves ${w.moveBy} points, the bot messages you, at most ${w.maxPerDay} a day and inside the daily alert limit.</p>
+<label class="muted" for="ticker">Stock to add or ask about</label>
+<div class="row"><input id="ticker" autocomplete="off" autocapitalize="characters" maxlength="10" placeholder="TSLA" /><button type="button" data-cmd="watch">Copy /watch</button><button type="button" class="ghost" data-cmd="ask">Copy /ask</button></div>
+<div class="muted copied" id="cmd-note"></div>
+<p class="muted">The app can't message the bot itself: paste the copied command into your chat with the desk bot.</p></div>`;
+}
+
 function today() {
   const waiting = feed.today.filter((i) => i.status === "Waiting" && !callOf(i));
   const decided = feed.today.filter((i) => calls()[i.id]);
@@ -338,7 +382,7 @@ ${waiting
   const ideas = feed.today.length
     ? feed.today.map(ideaCard).join("")
     : `<p class="muted">No ideas today. The desk only sends one when a setup meets every rule.</p>`;
-  return `${needs}${market}<h2>Today's ideas</h2>${ideas}${
+  return `${needs}${market}<h2>Today's ideas</h2>${ideas}${checksCard()}${watchCard()}${
     feed.recent.length ? `<h2>Earlier</h2>${feed.recent.slice(0, 8).map(ideaCard).join("")}` : ""
   }`;
 }
@@ -646,9 +690,26 @@ window.matchMedia("(min-width: 760px)").addEventListener("change", () => render(
 
 document.addEventListener("click", async (e) => {
   const t = e.target.closest(
-    "[data-term], [data-set], [data-jf], [data-copy-trade], [data-call], #copy, #sheet-close, #tour-again",
+    "[data-term], [data-set], [data-jf], [data-copy-trade], [data-call], [data-cmd], #copy, #sheet-close, #tour-again",
   );
   if (!t) return;
+  if (t.dataset.cmd) {
+    const note = $("#cmd-note");
+    const symbol = ($("#ticker")?.value ?? "").trim().toUpperCase().replace(/^\$/, "");
+    if (!/^[A-Z]{1,5}([.-][A-Z]{1,2})?$/.test(symbol)) {
+      note.textContent = "Type a ticker like TSLA first.";
+      return;
+    }
+    const text = `/${t.dataset.cmd} ${symbol}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      note.textContent = `Copied "${text}". Paste it into your chat with the desk bot.`;
+    } catch {
+      note.textContent = `Copy didn't work here; send "${text}" to the desk bot yourself.`;
+    }
+    e.preventDefault();
+    return;
+  }
   if (t.dataset.jf) {
     store.set("jf", t.dataset.jf);
     for (const b of document.querySelectorAll("[data-jf]")) b.setAttribute("aria-pressed", String(b === t));
