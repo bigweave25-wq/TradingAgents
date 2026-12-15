@@ -102,6 +102,7 @@ jobs:
       actions: read
     outputs:
       site: ${{ steps.site.outcome }}
+      vault: ${{ steps.save.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,6 +238,7 @@ jobs:
           PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
         run: .github/scripts/ledger-vault.sh pack
       - name: Save the ledger
+        id: save
         if: always() && steps.lock.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -269,6 +271,26 @@ jobs:
           name: desk-ledger-backup
           path: ${{ steps.pack.outputs.path }}
           retention-days: 90
+
+  # The plain ledger caches from before the encrypted vault can be read by pull-request runs in a
+  # public repository. Once a run has saved the vault, they are deleted, so nobody has to do it by hand.
+  tidy:
+    needs: desk
+    if: always() && needs.desk.outputs.vault == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=desk-ledger-&per_page=100" --paginate \
+            --jq '.actions_caches[] | select(.key | startswith("desk-ledger-")) | .id')
+          for id in $ids; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" && echo "deleted old plain cache $id"
+          done
+          echo "deleted $(echo $ids | wc -w) old plain ledger caches"
 
   # GitHub switches off scheduled workflows in a public repository after 60 days without a commit, and
   # in a fork it starts with them off. Re-enabling this workflow through the API each morning, on each
