@@ -27,9 +27,9 @@ import {
 } from "./agents/team.ts";
 import { dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
-import { Ledger, type TicketRow } from "./core/db.ts";
+import { Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
-import type { Alert, Bar, DeskConfig, Outcome, Recipe } from "./core/types.ts";
+import type { Alert, Bar, DeskConfig, Outcome, Proposal, Recipe } from "./core/types.ts";
 import { alpacaKeys, alpacaMinutes, alpacaPreMarket, alpacaSnapshots } from "./data/alpaca.ts";
 import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./data/alpacaDaily.ts";
 import { insiderLine, loadCatalysts, refreshCatalysts } from "./data/catalysts.ts";
@@ -38,6 +38,7 @@ import { type DailyBarsProvider, DataError } from "./data/provider.ts";
 import { recentFilings, savedSector, secGetter, sectorOf } from "./data/sec.ts";
 import { tauric } from "./data/tauric.ts";
 import { scanSymbols } from "./data/universe.ts";
+import { likelyRange } from "./engine/range.ts";
 import { runSetup } from "./engine/setups.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
@@ -72,8 +73,16 @@ import {
 } from "./lab/league.ts";
 import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
-import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } from "./notify/buttons.ts";
-import { alertCard, cardPng } from "./notify/card.ts";
+import {
+  type ButtonDesk,
+  type Fancy,
+  handleUpdates,
+  sendAlert,
+  sendAlerts,
+  TEST_ALERT_ID,
+} from "./notify/buttons.ts";
+import { alertCard, type CardInput, cardPng, followPng } from "./notify/card.ts";
+import { alertCaption, followCaption, linkRow } from "./notify/fancy.ts";
 import { appUrl, cardLink, followUp, plainAlert, plainLine, scoreRank } from "./notify/plain.ts";
 import { answerTapsQuickly } from "./notify/quickTaps.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
@@ -599,6 +608,43 @@ function phoneText(ledger: Ledger, proposalId: string, detail: string): string {
   );
 }
 
+/** An idea's 1-10 score: where its setup strength ranks among every idea logged. */
+function score10(ledger: Ledger, score: number): number {
+  return scoreRank(
+    ledger.proposals().map((p) => p.score),
+    score,
+  );
+}
+
+/** The chart card's content for a logged idea: levels, score meter and likely 5-day range. */
+function cardInput(
+  ledger: Ledger,
+  config: DeskConfig,
+  proposal: Proposal,
+  bars: Bar[],
+  test = false,
+): CardInput {
+  const upTo = bars.filter((b) => b.date <= proposal.basedOn);
+  return alertCard(proposal, upTo, config, test, {
+    score: test ? 7.5 : score10(ledger, proposal.score),
+    range: likelyRange(upTo, 5),
+  });
+}
+
+/** The dressed-up caption and app link for an idea's alert. */
+function fancyOf(input: CardInput, proposal: Proposal, hold?: string): Fancy {
+  const base = appUrl();
+  return {
+    html: alertCaption({
+      p: proposal,
+      score: input.score ?? 5,
+      range: input.range ?? null,
+      hold: hold ?? input.hold,
+    }),
+    link: base && proposal.id !== "test" ? cardLink(base, proposal.id) : null,
+  };
+}
+
 /** Sends alerts with their chart cards, or says why phone alerts are off. */
 async function sendToPhone(
   desk: ButtonDesk | null,
@@ -616,11 +662,27 @@ async function sendToPhone(
     ...a,
     text: phoneText(ledger, a.proposalId, a.text),
   }));
-  const { sent, errors } = await sendAlerts(desk, withNotes, async (alert) => {
+  // One fetch of bars per symbol serves both the card and the caption.
+  const bars = new Map<string, Promise<Bar[]>>();
+  const inputFor = async (alert: Alert) => {
     const proposal = ledger.proposal(alert.proposalId);
     if (!proposal) throw new Error("idea not in the ledger");
-    return cardPng(alertCard(proposal, await data().provider.dailyBars(proposal.symbol), config));
-  });
+    let b = bars.get(proposal.symbol);
+    if (!b) {
+      b = data().provider.dailyBars(proposal.symbol);
+      bars.set(proposal.symbol, b);
+    }
+    return { proposal, input: cardInput(ledger, config, proposal, await b) };
+  };
+  const { sent, errors } = await sendAlerts(
+    desk,
+    withNotes,
+    async (alert) => cardPng((await inputFor(alert)).input),
+    async (alert) => {
+      const { proposal, input } = await inputFor(alert);
+      return fancyOf(input, proposal);
+    },
+  );
   for (const e of errors) console.error(`  telegram: ${e}`);
   console.log(`Sent ${sent} of ${alerts.length} alerts to Telegram.`);
   // A run that didn't reach the phone must not look green: the health ping fails, and the next run
@@ -1213,8 +1275,44 @@ Add this line to .env (use another ID above if that isn't you):`);
   return 0;
 }
 
-/** A test card: SPY's real recent bars with made-up levels around the last close, marked TEST. */
-async function testCard(config: DeskConfig): Promise<Uint8Array> {
+/**
+ * A follow-up for an alert that hit its target or stop: a small green or orange card with a short
+ * caption and the Open card button. If the card can't be drawn or sent, the plain text goes instead.
+ */
+async function sendFollowUp(
+  desk: ButtonDesk,
+  proposal: ProposalRow,
+  worst: Outcome,
+  text: string,
+  base: string | null,
+): Promise<void> {
+  const caption = followCaption(proposal, worst);
+  try {
+    if (!caption) throw new Error("no caption");
+    const png = followPng({
+      symbol: proposal.symbol,
+      side: proposal.side,
+      kind: worst.status === "stop" ? "stop" : "target",
+      r: worst.r,
+      fill: worst.fill,
+      exit: worst.exit,
+      day: dayLabel(worst.tradeDate),
+    });
+    const link = linkRow(base ? cardLink(base, proposal.id) : null, false);
+    await desk.bot.sendPhoto(desk.chatId, png, caption, link.length ? link : undefined, true);
+    return;
+  } catch {
+    // Fall through to plain text.
+  }
+  try {
+    await desk.bot.send(desk.chatId, text);
+  } catch (error) {
+    console.error(`  telegram: ${(error as Error).message}`);
+  }
+}
+
+/** A test card and caption: SPY's real recent bars with made-up levels around the last close, marked TEST. */
+async function testCard(ledger: Ledger, config: DeskConfig): Promise<{ card: Uint8Array; fancy: Fancy }> {
   const bars = await tauric.dailyBars("SPY");
   const last = bars.at(-1);
   if (!last) throw new Error("no SPY bars");
@@ -1240,9 +1338,10 @@ async function testCard(config: DeskConfig): Promise<Uint8Array> {
     lastClose: c,
     avgVolume: 0,
     score: 0,
-    why: "test",
+    why: "A test alert with made-up levels. Nothing here is a real idea.",
   };
-  return cardPng(alertCard(proposal, bars, config, true));
+  const input = cardInput(ledger, config, proposal, bars, true);
+  return { card: cardPng(input), fancy: fancyOf(input, proposal) };
 }
 
 async function telegram(sub: string | undefined, ledger: Ledger, config: DeskConfig): Promise<number> {
@@ -1256,12 +1355,13 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
   const desk: ButtonDesk = { ledger, bot, chatId };
   if (sub === "test") {
     let card: Uint8Array | null = null;
+    let fancy: Fancy | null = null;
     try {
-      card = await testCard(config);
+      ({ card, fancy } = await testCard(ledger, config));
     } catch (error) {
       console.error(`  No chart card (${(error as Error).message}); sending the test as text.`);
     }
-    await sendAlert(desk, TEST_ALERT_ID, TEST_ALERT, card);
+    await sendAlert(desk, TEST_ALERT_ID, TEST_ALERT, card, fancy);
     console.log(
       `Test alert${card ? " with its chart card" : ""} sent from ${name} to chat ${chatId}. Check your phone.`,
     );
@@ -1337,16 +1437,12 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
   const base = appUrl();
   const followUps = result.graded
     .filter((g) => g.proposal.status === "alerted")
-    .map((g) => followUp(g.proposal, g.worst, base ? cardLink(base, g.proposal.id) : null))
-    .filter((t): t is string => t !== null);
-  for (const text of followUps) {
+    .map((g) => ({ g, text: followUp(g.proposal, g.worst, base ? cardLink(base, g.proposal.id) : null) }))
+    .filter((f): f is { g: (typeof result.graded)[number]; text: string } => f.text !== null);
+  for (const { g, text } of followUps) {
     console.log(text.split("\n")[0]);
     if (!desk) continue;
-    try {
-      await desk.bot.send(desk.chatId, text);
-    } catch (error) {
-      console.error(`  telegram: ${(error as Error).message}`);
-    }
+    await sendFollowUp(desk, g.proposal, g.worst, text, base);
   }
   if (result.halted)
     console.log(`\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high.`);
@@ -1417,7 +1513,19 @@ async function afterCloseSwings(
         continue;
       }
       try {
-        await sendAlert(desk, `alert:${a.proposal.id}`, phoneText(ledger, a.proposal.id, text));
+        let fancy: Fancy | null = null;
+        try {
+          const input = cardInput(
+            ledger,
+            config,
+            a.proposal,
+            await data().provider.dailyBars(a.proposal.symbol),
+          );
+          fancy = fancyOf(input, a.proposal, `Swing · up to ${a.holdDays} days`);
+        } catch (error) {
+          console.error(`  swing: ${a.proposal.symbol}: plain caption (${(error as Error).message})`);
+        }
+        await sendAlert(desk, `alert:${a.proposal.id}`, phoneText(ledger, a.proposal.id, text), null, fancy);
       } catch (error) {
         console.error(`  telegram: ${a.proposal.symbol}: ${(error as Error).message}`);
       }

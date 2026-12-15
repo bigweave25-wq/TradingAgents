@@ -1,0 +1,76 @@
+// The dressed-up phone alert: a Telegram HTML caption with bold labels and a few icons, and the rows of
+// buttons under it (the three tap buttons, then Open card and Details). The numbers a beginner acts on
+// come first, one per line. Paper only: nothing here can trade.
+
+import type { Outcome, Proposal } from "../core/types.ts";
+import type { LikelyRange } from "../engine/range.ts";
+import { type Button, type Buttons, CAPTION_MAX } from "./telegram.ts";
+
+/** Escapes text for Telegram HTML. */
+export const html = (s: string) =>
+  s.replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch] ?? ch);
+
+const usd = (x: number) => `$${x.toFixed(2)}`;
+
+export interface CaptionInput {
+  p: Pick<Proposal, "symbol" | "side" | "agent" | "entryLow" | "entryHigh" | "target1" | "stop" | "why">;
+  /** The 1-10 score, shown as given. */
+  score: number;
+  /** The likely 5-day range, when one could be drawn. */
+  range?: LikelyRange | null;
+  /** e.g. "Out by 1:45 PM MT". */
+  hold?: string;
+}
+
+/** Score as text: whole numbers plain, anything else to two places. */
+export const scoreText = (score: number) => (Number.isInteger(score) ? String(score) : score.toFixed(2));
+
+/**
+ * The alert caption, e.g.
+ *   🟢 AAPL · BUY · 8/10
+ *   💵 Buy near $190.00
+ *   🎯 Sell at $196.00
+ *   🛑 Out at $187.00
+ * then the range, why, and hold. The why is shortened so the whole caption fits Telegram's limit.
+ */
+export function alertCaption({ p, score, range, hold }: CaptionInput): string {
+  const long = p.side === "long";
+  const head = `${long ? "🟢" : "🟣"} <b>${html(p.symbol)} · ${long ? "BUY" : "SHORT"}</b> · score <b>${scoreText(score)}/10</b>`;
+  const lines = [
+    head,
+    long ? `💵 Buy near <b>${usd(p.entryHigh)}</b>` : `💵 Sell short near <b>${usd(p.entryLow)}</b>`,
+    long ? `🎯 Sell at <b>${usd(p.target1)}</b>` : `🎯 Buy back at <b>${usd(p.target1)}</b>`,
+    `🛑 Out at <b>${usd(p.stop)}</b>`,
+  ];
+  if (range) lines.push(`📏 Likely ${range.days}-day range ${usd(range.low)}–${usd(range.high)}`);
+  const tail = [`⏰ ${html(hold ?? "Day trade")} · paper only`];
+  const why = p.why.replace(/\s+/g, " ").trim();
+  const fixed = [...lines, "💡 <i></i>", ...tail].join("\n").length;
+  const room = Math.max(0, CAPTION_MAX - fixed - 20);
+  const short = why.length > room ? `${why.slice(0, Math.max(0, room - 1)).trimEnd()}…` : why;
+  return [...lines, `💡 <i>${html(short)}</i>`, ...tail].join("\n");
+}
+
+/** The follow-up caption for an alerted idea that hit its target or stop; null for anything else. */
+export function followCaption(p: Pick<Proposal, "symbol" | "side">, worst: Outcome): string | null {
+  const r = `${worst.r >= 0 ? "+" : ""}${worst.r.toFixed(2)}R`;
+  const dir = p.side === "long" ? "Buy" : "Short";
+  if (worst.status === "target1" || worst.status === "target2")
+    return `🎯 <b>${html(p.symbol)} hit its target</b> (${dir})\n✅ <b>${r}</b> on paper`;
+  if (worst.status === "stop")
+    return `🛑 <b>${html(p.symbol)} was stopped out</b> (${dir})\n🟠 <b>${r}</b> on paper. The small loss was the plan.`;
+  return null;
+}
+
+/** The second row under an alert: Open card (when the app's address is known) and Details. */
+export function linkRow(link: string | null, details = true): Button[] {
+  return [
+    ...(link ? [{ text: "📱 Open card", url: link }] : []),
+    ...(details ? [["📋 Details", "details"] as Button] : []),
+  ];
+}
+
+/** The alert's buttons: the three taps, then Open card and Details. */
+export function alertButtons(taps: Button[], link: string | null): Buttons {
+  return [taps, linkRow(link)];
+}

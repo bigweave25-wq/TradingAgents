@@ -8,8 +8,10 @@ export class TelegramError extends Error {}
 
 type Fetcher = (url: string, init?: { method?: string; body?: FormData }) => Promise<Response>;
 
-/** A row of tap buttons under a message: [label, data sent back when tapped]. */
-export type Buttons = [label: string, data: string][];
+/** A tap button ([label, data sent back when tapped]) or a link button that opens a page. */
+export type Button = [label: string, data: string] | { text: string; url: string };
+/** Buttons under a message: one row, or several rows. */
+export type Buttons = Button[] | Button[][];
 
 export interface TgChat {
   id: number;
@@ -26,6 +28,7 @@ export interface TgMessage {
   from?: { id: number };
   text?: string;
   reply_to_message?: { message_id: number };
+  reply_markup?: { inline_keyboard?: { text: string; url?: string; callback_data?: string }[][] };
 }
 
 export interface TgUpdate {
@@ -38,8 +41,10 @@ export interface TgUpdate {
 
 const ALLOWED_UPDATES = JSON.stringify(["message", "callback_query"]);
 
+const isRows = (b: Buttons): b is Button[][] => Array.isArray(b[0]) && typeof b[0][0] !== "string";
+const button = (b: Button) => (Array.isArray(b) ? { text: b[0], callback_data: b[1] } : b);
 const keyboard = (buttons: Buttons) =>
-  JSON.stringify({ inline_keyboard: [buttons.map(([text, callback_data]) => ({ text, callback_data }))] });
+  JSON.stringify({ inline_keyboard: (isRows(buttons) ? buttons : [buttons]).map((row) => row.map(button)) });
 
 /** Telegram's limit on a photo caption. */
 export const CAPTION_MAX = 1024;
@@ -132,7 +137,7 @@ export class Telegram {
   async send(
     chatId: string,
     text: string,
-    options: { buttons?: Buttons; askReply?: string } = {},
+    options: { buttons?: Buttons; askReply?: string; html?: boolean } = {},
   ): Promise<number> {
     const params: Record<string, string> = {
       chat_id: chatId,
@@ -140,6 +145,7 @@ export class Telegram {
       text: text.length > 4096 ? `${text.slice(0, 4093)}...` : text,
       disable_web_page_preview: "true",
     };
+    if (options.html) params.parse_mode = "HTML";
     if (options.buttons) params.reply_markup = keyboard(options.buttons);
     else if (options.askReply !== undefined)
       params.reply_markup = JSON.stringify({ force_reply: true, input_field_placeholder: options.askReply });
@@ -150,9 +156,20 @@ export class Telegram {
   /**
    * Sends a PNG as a photo with a caption (Telegram allows 1024 characters) and tap buttons, and
    * returns the new message's ID. The image is uploaded; everything else rides in the URL as usual.
+   * With `html`, the caption is Telegram HTML (bold, italics) and must fit whole: it is never cut.
    */
-  async sendPhoto(chatId: string, png: Uint8Array, caption: string, buttons?: Buttons): Promise<number> {
-    const params: Record<string, string> = { chat_id: chatId, caption: caption.slice(0, CAPTION_MAX) };
+  async sendPhoto(
+    chatId: string,
+    png: Uint8Array,
+    caption: string,
+    buttons?: Buttons,
+    html = false,
+  ): Promise<number> {
+    const params: Record<string, string> = {
+      chat_id: chatId,
+      caption: html ? caption : caption.slice(0, CAPTION_MAX),
+    };
+    if (html) params.parse_mode = "HTML";
     if (buttons) params.reply_markup = keyboard(buttons);
     const form = new FormData();
     form.append("photo", new Blob([png], { type: "image/png" }), "card.png");
