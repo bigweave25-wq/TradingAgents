@@ -417,7 +417,10 @@
     "date": "2026-12-15",
     "change": "changed",
     "what": "Yardsticks wait for a complete sector list instead of saving an idea without a peer; the guard test catches more ways to reach the network",
-    "why": "One idea could spend the run's 200 SEC lookups and leave later ideas peerless for good.",
+    "why": "One idea could spend the run's 200 SEC lookups and leave later ideas peerless for good."
+  },
+  {
+    "date": "2026-12-15",
     "change": "added",
     "what": "No-margin cash check and the overnight-position limit (maxOpenTrades) in the Risk Desk, live and in the backtest",
     "why": "The limit was set but never checked, so multi-day holds could stack past what the account could pay for, flattering paper results and drawdowns."
