@@ -352,10 +352,14 @@ test("ideas before the morning list's time are held, then sent once, with the li
     assert.ok(due.key);
     ledger.setState(due.key, "sent");
 
-    // Later runs send only their own alerts, as they come.
+    // Later runs send their own alerts as they come, plus any that never reached the phone (here the
+    // list's alert, since this test sends nothing), until its out-by time.
     const later = morningDelivery(ledger, QUIET, [], at("10:00"));
     assert.equal(later.header, null);
-    assert.equal(later.alerts.length, 0);
+    assert.equal(later.alerts.length, 1);
+    const outBy = pre.alerts[0]?.outBy ?? "13:45";
+    const past = new Date(zonedInstant(TODAY, outBy, QUIET.timezone).getTime() + 60_000);
+    assert.equal(morningDelivery(ledger, QUIET, [], past).alerts.length, 0);
   } finally {
     ledger.close();
   }

@@ -105,19 +105,18 @@ async function submissions(
 
 /**
  * A stock's sector: the first two digits of its SEC industry code (SIC "major group", about 80 of them),
- * kept in the ledger for good. "" when the SEC has none (funds, some foreign listings); null for an
- * unknown ticker.
+ * kept in the ledger for good. "" when the SEC has none (funds, some foreign listings, tickers it
+ * doesn't know), so no lookup is spent on it twice. A failed request throws and is tried again later.
  */
 export async function sectorOf(
   symbol: string,
   opts: { ledger: Ledger; get: Getter; now?: Date },
-): Promise<string | null> {
+): Promise<string> {
   const key = `sector:${symbol.toUpperCase()}`;
   const saved = opts.ledger.getState(key);
   if (saved !== null) return saved;
   const found = await submissions(symbol, opts);
-  if (!found) return null;
-  const sector = found.sic ? found.sic.slice(0, 2) : "";
+  const sector = found?.sic ? found.sic.slice(0, 2) : "";
   opts.ledger.setState(key, sector);
   return sector;
 }

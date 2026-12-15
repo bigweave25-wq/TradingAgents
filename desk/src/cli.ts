@@ -391,7 +391,9 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     return;
   }
   if (!result.session) {
+    // A trading day with no prices is a broken data source, not a quiet day: fail so the health ping says so.
     console.log("\nNo market data, so no scan.");
+    process.exitCode = 1;
     return;
   }
   console.log(`\nSession after ${dayLabel(result.session)}:`);
@@ -551,6 +553,9 @@ async function sendToPhone(
   });
   for (const e of errors) console.error(`  telegram: ${e}`);
   console.log(`Sent ${sent} of ${alerts.length} alerts to Telegram.`);
+  // A run that didn't reach the phone must not look green: the health ping fails, and the next run
+  // sends the missing alerts again (flow/digest.ts).
+  if (sent < alerts.length) process.exitCode = 1;
 }
 
 /** Mo's short list for today, or undefined when moonshots are off. Either source may fail alone. */
@@ -719,13 +724,19 @@ async function yardsticks(ledger: Ledger, config: DeskConfig): Promise<string> {
   const get = secGetter();
   const universe = JSON.parse(ledger.getState("universe:last") ?? "[]") as string[];
   let lookups = 0;
+  let owed = false; // a sector this run couldn't read: budget spent or the SEC failed
   const sector = async (symbol: string): Promise<string | null> => {
     const saved = savedSector(ledger, symbol);
-    if (saved !== null || !get || lookups >= SECTOR_LOOKUPS) return saved;
+    if (saved !== null || !get) return saved;
+    if (lookups >= SECTOR_LOOKUPS) {
+      owed = true;
+      return null;
+    }
     lookups++;
     try {
       return await sectorOf(symbol, { ledger, get });
     } catch {
+      owed = true;
       return null;
     }
   };
@@ -741,12 +752,15 @@ async function yardsticks(ledger: Ledger, config: DeskConfig): Promise<string> {
     }
     return cache.get(symbol) ?? null;
   };
-  const pool = async (symbol: string): Promise<string[]> => {
+  // The draw must come from a complete sector list, or it isn't random: while lookups are still owed,
+  // the idea waits for a later run instead of being saved without a peer.
+  const pool = async (symbol: string): Promise<string[] | null> => {
     const own = await sector(symbol);
+    if (own === null) return owed ? null : [];
     if (!own) return [];
     const out: string[] = [];
     for (const s of universe) if (s !== symbol && (await sector(s)) === own) out.push(s);
-    return out;
+    return owed ? null : out;
   };
   const made = await benchmarkGraded({ ledger, spy: await spyBars(config), barsFor, pool });
   const note = get
