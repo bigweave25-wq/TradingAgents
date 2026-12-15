@@ -1,0 +1,18 @@
+# Temporary: proves GitHub starts timed runs on this repo now that it has left the fork network.
+# It only prints the time, reads no secrets and touches nothing. Remove it once a run marked
+# "schedule" shows up in the Actions tab.
+name: Schedule test
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo "Timed runs work. Triggered by ${{ github.event_name }} at $(date -u)."
