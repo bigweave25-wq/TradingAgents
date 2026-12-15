@@ -313,6 +313,17 @@ function ideaCard(i) {
 </a>`;
 }
 
+function askCard() {
+  const w = feed.watch ?? { moveBy: 1.5, maxPerDay: 2, max: 20 };
+  return `<div class="card"><h3>Ask about a stock</h3>
+<p class="muted">Send <b>/ask TSLA</b> to your desk bot in Telegram for a score out of 10, why, and whether there's a setup now. <b>/watch TSLA</b> adds it to your watch list (up to ${w.max}): when its score moves ${w.moveBy} points the bot messages you, at most ${w.maxPerDay} a day and inside the daily alert limit. Answers come on the desk's next run.</p>
+<p class="muted">Your answers and watch list stay in Telegram: this app's data is public, so it never lists them.</p>
+<label class="muted" for="ticker">Stock</label>
+<div class="row"><input id="ticker" autocomplete="off" autocapitalize="characters" maxlength="10" placeholder="TSLA" /><button type="button" data-cmd="ask">Copy /ask</button><button type="button" class="ghost" data-cmd="watch">Copy /watch</button></div>
+<div class="muted copied" id="cmd-note"></div>
+<p class="muted">The app can't message the bot itself: paste the copied command into your chat with the desk bot.</p></div>`;
+}
+
 function today() {
   const waiting = feed.today.filter((i) => i.status === "Waiting" && !callOf(i));
   const decided = feed.today.filter((i) => calls()[i.id]);
@@ -338,7 +349,7 @@ ${waiting
   const ideas = feed.today.length
     ? feed.today.map(ideaCard).join("")
     : `<p class="muted">No ideas today. The desk only sends one when a setup meets every rule.</p>`;
-  return `${needs}${market}<h2>Today's ideas</h2>${ideas}${
+  return `${needs}${market}<h2>Today's ideas</h2>${ideas}${askCard()}${
     feed.recent.length ? `<h2>Earlier</h2>${feed.recent.slice(0, 8).map(ideaCard).join("")}` : ""
   }`;
 }
@@ -646,9 +657,26 @@ window.matchMedia("(min-width: 760px)").addEventListener("change", () => render(
 
 document.addEventListener("click", async (e) => {
   const t = e.target.closest(
-    "[data-term], [data-set], [data-jf], [data-copy-trade], [data-call], #copy, #sheet-close, #tour-again",
+    "[data-term], [data-set], [data-jf], [data-copy-trade], [data-call], [data-cmd], #copy, #sheet-close, #tour-again",
   );
   if (!t) return;
+  if (t.dataset.cmd) {
+    const note = $("#cmd-note");
+    const symbol = ($("#ticker")?.value ?? "").trim().toUpperCase().replace(/^\$/, "");
+    if (!/^[A-Z]{1,5}([.-][A-Z]{1,2})?$/.test(symbol)) {
+      note.textContent = "Type a ticker like TSLA first.";
+      return;
+    }
+    const text = `/${t.dataset.cmd} ${symbol}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      note.textContent = `Copied "${text}". Paste it into your chat with the desk bot.`;
+    } catch {
+      note.textContent = `Copy didn't work here; send "${text}" to the desk bot yourself.`;
+    }
+    e.preventDefault();
+    return;
+  }
   if (t.dataset.jf) {
     store.set("jf", t.dataset.jf);
     for (const b of document.querySelectorAll("[data-jf]")) b.setAttribute("aria-pressed", String(b === t));

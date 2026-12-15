@@ -10,6 +10,7 @@ import { DESK_ROOT } from "../core/config.ts";
 import type { GradedRow, ProposalRow, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome, Verdict } from "../core/types.ts";
 import { gateScore } from "../exec/engine.ts";
+import { WATCH } from "../flow/watchList.ts";
 import { scoreRank } from "../notify/plain.ts";
 import type { JournalFeed } from "./journal.ts";
 
@@ -91,6 +92,14 @@ export interface AppFeed {
   lesson: string | null;
   /** The journal, reviews, calibration, stats, run log and lessons learned. */
   journal: JournalFeed | null;
+  /** The watch list's ping rules. Which stocks are asked about or watched stays in Telegram: this file is public. */
+  watch: AppWatch;
+}
+
+export interface AppWatch {
+  moveBy: number;
+  maxPerDay: number;
+  max: number;
 }
 
 /** One line on each desk member, for the How it's doing screen. */
@@ -276,6 +285,11 @@ export function appFeed(input: AppInput): AppFeed {
     },
     lesson: lessonOf(graded),
     journal: input.journal ?? null,
+    watch: {
+      moveBy: WATCH.moveBy,
+      maxPerDay: WATCH.maxPerDay,
+      max: WATCH.maxSymbols,
+    },
     health: input.health
       ? { nextUpdateBy: input.health.nextUpdateBy, problems: [...input.health.problems] }
       : null,

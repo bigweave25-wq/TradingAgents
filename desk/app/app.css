@@ -530,3 +530,17 @@ a.linkcard {
   border-color: var(--warn);
   background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
+
+/* The ticker box on the Ask about a stock card (Today). */
+#ticker {
+  flex: 1 1 6em;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-transform: uppercase;
+}
