@@ -161,6 +161,8 @@ export interface RiskLimits {
   weeklyStopPct: number;
   maxAlertsPerDay: number;
   maxOpenTrades: number;
+  /** Linked trades (risk/linked.ts): refuse a new trade that moves this closely with an open one (default 0.8). */
+  maxCorrelation?: number;
   maxPositionPct: number;
   drawdownHaltPct: number;
   minPrice: number;

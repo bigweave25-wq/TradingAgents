@@ -7,6 +7,7 @@ import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { type Costs, gradeHold } from "../engine/grade.ts";
 import { needOf } from "../engine/library.ts";
 import { runSetup } from "../engine/setups.ts";
+import { LINKED, linkedTo, type Position } from "../risk/linked.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import { LONGS_BELOW_TREND, regimeOn, trendSeries } from "../risk/regime.ts";
 import { type DeskState, rule } from "../risk/riskDesk.ts";
@@ -98,7 +99,20 @@ export function replay(
   }
   const trades: ReplayTrade[] = [];
   const past: PastTrade[] = [];
+  // Open positions for the linked-trade check, each until its exit day; prices only up to the idea's day.
+  let openPos: (Position & { until: string })[] = [];
+  const indexOf = new Map(
+    [...series].map(([s, bars]) => [s, new Map(bars.map((b, i) => [b.date, i] as const))] as const),
+  );
+  const upTo = (basedOn: string) =>
+    new Map(
+      [...series].map(([s, bars]) => {
+        const i = indexOf.get(s)?.get(basedOn);
+        return [s, i === undefined ? [] : bars.slice(Math.max(0, i - LINKED.lookback - 1), i + 1)] as const;
+      }),
+    );
   for (const date of [...mornings.keys()].sort()) {
+    openPos = openPos.filter((o) => o.until >= date);
     const guard = protectionsOn(past, date, config.protections);
     const basedOn = (mornings.get(date) ?? [])[0]?.proposal.basedOn ?? date;
     const trend = trendAt(basedOn);
@@ -119,6 +133,11 @@ export function replay(
       if (trend === "down" && proposal.side === "long" && longs >= LONGS_BELOW_TREND) continue;
       const ruling = rule(proposal, state, config);
       if (!ruling.approved) continue;
+      if (
+        openPos.some((o) => o.side === proposal.side) &&
+        linkedTo(proposal, openPos, upTo(proposal.basedOn), () => null, config.risk.maxCorrelation)
+      )
+        continue;
       if (proposal.side === "long") longs++;
       state.alertsToday++;
       (state.symbolsToday as Set<string>).add(proposal.symbol);
@@ -131,6 +150,8 @@ export function replay(
         worst,
         best: gradeHold(proposal.id, plan, held, costs, "best", hold),
       });
+      if (worst.fill !== null)
+        openPos.push({ symbol: proposal.symbol, side: proposal.side, until: worst.tradeDate });
       past.push({
         symbol: proposal.symbol,
         tradeDate: worst.tradeDate,
