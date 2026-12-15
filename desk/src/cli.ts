@@ -76,13 +76,14 @@ import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } 
 import { alertCard, cardPng } from "./notify/card.ts";
 import { answerTapsQuickly } from "./notify/quickTaps.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
+import { appFeed, writeAppSite } from "./report/app.ts";
 import { buildDashboard } from "./report/dashboard.ts";
 import { deskFeed } from "./report/feed.ts";
 import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. It never trades: you place every order yourself.
 import { lessonsHtml } from "./report/lessons.ts";
-import { regimeOn } from "./risk/regime.ts";
+import { regimeLine, regimeOn } from "./risk/regime.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
@@ -339,7 +340,40 @@ async function main(): Promise<number> {
             2,
           )}\n`,
         );
-        console.log(`Dashboard written to ${join(dir, "index.html")}`);
+        // The phone app: the same public data, shaped for five small screens.
+        const shown = new Set(
+          ledger
+            .proposals()
+            .filter((p) => p.status === "alerted")
+            .slice(-30)
+            .map((p) => p.symbol),
+        );
+        const ideaBars = new Map<string, Bar[]>();
+        for (const symbol of shown) {
+          try {
+            ideaBars.set(symbol, await data().provider.dailyBars(symbol));
+          } catch {
+            // No chart for this one; the card still shows its levels.
+          }
+        }
+        const mood =
+          config.regime && spy
+            ? regimeOn(config.regime.symbol, spy, config.regime.days, spy.at(-1)?.date ?? "")
+            : null;
+        writeAppSite(
+          dir,
+          appFeed({
+            ideas: ledger.proposals(),
+            graded: ledger.graded(),
+            tickets: ledger.tickets(),
+            config,
+            spy,
+            ivan: ledger.verdictsBy("ivan"),
+            market: mood ? regimeLine(mood) : null,
+            bars: ideaBars,
+          }),
+        );
+        console.log(`Dashboard written to ${join(dir, "index.html")}, phone app to ${join(dir, "app")}`);
         return 0;
       }
       case "telegram":

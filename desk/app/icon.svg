@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Desk</title>
+  <rect width="512" height="512" rx="96" fill="#0b0f17"/>
+  <path d="M96 352 L200 248 L272 304 L416 160" fill="none" stroke="#22c55e" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M352 160 H416 V224" fill="none" stroke="#22c55e" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="96" y="392" width="320" height="24" rx="12" fill="#60a5fa"/>
+</svg>
