@@ -304,5 +304,71 @@
     "change": "changed",
     "what": "The MORNING LIST carries the market",
     "why": "SPY and QQQ pre-market moves, the market mood, the watch list's biggest movers, today's earnings and the open swing trades, so the desk's own list is the complete morning briefing."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "Strategy library: 30 plain-code rules, long and short",
+    "why": "Six families of rules from the trading literature, each tested both ways, so the desk can find what works instead of relying on one setup."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "Strategy lab with a luck filter",
+    "why": "Harsh costs, walk-forward by market condition, a deflated Sharpe ratio counting every try, a bootstrap floor, beating SPY after the luck haircut, a look-ahead check and Monte Carlo: most rules should fail, and that is the point."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "Team-ups and entry and exit refining in the lab",
+    "why": "Pairs fire only when both rules agree, and survivors are retried with a pullback or open entry and a time or trailing exit, all counted against luck."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "The council: up to 10 lab survivors vote on paper",
+    "why": "A plain majority picks a stock, only members in their winning market conditions vote, sizing is the fixed rule, and picks are graded in shadow beside the best single member and SPY."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "Kill rule: bench at 8R below the best",
+    "why": "A council member or league champion that falls 8R below its best live total is benched at once; a reserve takes a council seat."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "Saved data behind every alert, and a replay command",
+    "why": "The exact bars and recipe behind each idea are kept, so any alert can be replayed and checked."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "Pullback entries and time and trailing exits in grading",
+    "why": "The lab's refined variants need them graded the same way everywhere."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "The public run log no longer shows tickers, levels or ideas",
+    "why": "The repository is public. The desk's output goes to a private file kept in the encrypted ledger; the log shows a masked tail."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "The ledger kept between runs is encrypted",
+    "why": "Pull-request runs can read a public repository's caches, and the ledger holds the owner's taps, notes and own fills."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "AI debates happen once per key window",
+    "why": "Pre-market list, after the open, afternoon and after the close, only on ideas that passed every code check, so early ideas can't use up the day and spend stays near $13 a month."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "Early pre-market scans every 30 minutes instead of 15",
+    "why": "Trading is thin from 1 to 5 AM MT; the scans from 5:30 AM to the close stay every 15 minutes."
   }
 ]

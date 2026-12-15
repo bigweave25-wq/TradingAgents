@@ -38,6 +38,7 @@ import { type DailyBarsProvider, DataError } from "./data/provider.ts";
 import { recentFilings, secGetter } from "./data/sec.ts";
 import { tauric } from "./data/tauric.ts";
 import { scanSymbols } from "./data/universe.ts";
+import { runSetup } from "./engine/setups.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
@@ -53,7 +54,10 @@ import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
+import { councilBoard, councilBoardText, councilWeekly, formCouncil, loadCouncil } from "./lab/council.ts";
 import { diagnose, diagnoses, saveDiagnosis } from "./lab/doctor.ts";
+import { candidateLine, LAB, labDue, labSummary, lastLab, runLab, saveLab } from "./lab/lab.ts";
+import { labGroups } from "./lab/labData.ts";
 import {
   type Course,
   type LeagueChange,
@@ -98,6 +102,9 @@ Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
   backtest    replay recipes over past prices and record each run in the trial ledger
   walkforward pick on a training window, grade on the months after, and compare with random entries
+  lab         the strategy lab: every library rule, long and short, through harsh costs and the luck
+              filter; the survivors become the council (quarterly, or now with --force)
+  replay <id> rerun an idea from the exact bars and recipe saved with it, and check the plan matches
 Phone alerts (Telegram):
   telegram chat-id   find your chat ID: message your bot first, then run this
                      (--send: the bot sends it to you in Telegram instead of printing it)
@@ -145,6 +152,7 @@ async function main(): Promise<number> {
       runs: { type: "string" },
       out: { type: "string" },
       send: { type: "boolean" },
+      force: { type: "boolean" },
       minutes: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -224,6 +232,11 @@ async function main(): Promise<number> {
       case "league":
         await league(ledger, config, loadRecipes());
         return 0;
+      case "lab":
+        await lab(ledger, config, values.force ?? false);
+        return 0;
+      case "replay":
+        return replayIdea(ledger, positionals[1]);
       case "scout":
         await runScout(ledger);
         return 0;
@@ -283,6 +296,9 @@ async function main(): Promise<number> {
             changes: leagueChanges(ledger),
             scout: lastScout(ledger),
             changelog: loadChangelog(),
+            lab: lastLab(ledger),
+            council: councilBoard(ledger, config, spy),
+            councilChanges: loadCouncil(ledger)?.changes ?? [],
           }),
         );
         // Paper results only, for other apps to read. Your own fills are never in it.
@@ -680,7 +696,108 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   ].join("\n\n");
   console.log(`\n${holds}`);
   if (desk) await desk.bot.send(desk.chatId, holds);
+  // The council's weekly check: the kill rule and losers swapped for the next survivor.
+  const seats = councilWeekly(ledger).map((c) => `COUNCIL: ${c.name} ${c.action}: ${c.reason}.`);
+  const council = [...seats, councilBoardText(councilBoard(ledger, config, await spyBars(config)))].join(
+    "\n",
+  );
+  console.log(`\n${council}`);
+  if (desk && loadCouncil(ledger)) await desk.bot.send(desk.chatId, council);
   return changes;
+}
+
+/**
+ * The strategy lab: a full rebuild once a quarter (or now with --force). Plain code only: no AI.
+ * Records every test in the trial ledger and seats the survivors on the council.
+ */
+async function lab(ledger: Ledger, config: DeskConfig, force: boolean): Promise<void> {
+  const now = new Date();
+  const day = now.getUTCDay();
+  const hour = now.getUTCHours();
+  if (day >= 1 && day <= 5 && hour >= 11 && hour < 22) {
+    console.log(
+      "The lab takes up to two hours and would hold up the market-hours scans, so it doesn't run on weekdays between 11:00 and 22:00 UTC. Run it in the evening or at the weekend.",
+    );
+    return;
+  }
+  if (!force && !labDue(ledger)) {
+    const last = lastLab(ledger);
+    console.log(
+      `The lab ran on ${last?.at.slice(0, 10)}; the next full retest is due ${LAB.retestDays} days after that. Use --force to run it now.`,
+    );
+    return;
+  }
+  const source = data();
+  const groups = await labGroups({
+    provider: source.provider,
+    batch: source.batch,
+    ledger,
+    config,
+    log: console.log,
+  });
+  if (groups.length === 0) {
+    console.log("No market data, so no lab run.");
+    return;
+  }
+  const started = Date.now();
+  const report = runLab({ groups, ledger, log: console.log });
+  saveLab(ledger, report);
+  const seats = formCouncil(ledger, report);
+  console.log(`Lab finished in ${Math.round((Date.now() - started) / 1000)} seconds.\n`);
+  table(
+    ["Rule", "Market", "Kind", "OOS trades", "Avg R", "Deflated Sharpe", "Haircut Sharpe", "SPY", "Verdict"],
+    [...report.candidates]
+      .sort((a, b) => (b.dsr ?? 0) - (a.dsr ?? 0))
+      .slice(0, 40)
+      .map((c) => [
+        c.recipe.name,
+        c.market,
+        c.kind,
+        String(c.oos.trades),
+        fmtR(c.oos.avgR),
+        c.dsr === null ? "-" : `${Math.round(c.dsr * 100)}%`,
+        String(c.haircut ?? "-"),
+        String(c.spySharpe ?? "-"),
+        c.verdict === "survivor" ? "passed" : c.reason.slice(0, 60),
+      ]),
+  );
+  const lines = [...labSummary(report), ...seats.map((c) => `COUNCIL: ${c.name} ${c.action}: ${c.reason}.`)];
+  console.log(`\n${lines.join("\n")}`);
+  for (const c of report.survivors) console.log(`  ${candidateLine(c)}`);
+  const desk = buttonDesk(ledger);
+  if (desk) await desk.bot.send(desk.chatId, lines.join("\n"));
+}
+
+/** Reruns an idea's setup on the bars saved with it and compares the plan with the one logged. */
+function replayIdea(ledger: Ledger, id: string | undefined): number {
+  if (!id) {
+    console.log("Usage: npm run desk -- replay <idea id>, e.g. 2026-12-14:AAPL:rico-breakout-long@1a2b3c4d");
+    return 2;
+  }
+  const snap = ledger.snapshot(id);
+  const logged = ledger.proposal(id);
+  if (!snap || !logged) {
+    console.log(`No saved bars for ${id}: bars are kept for alerts and council picks from this version on.`);
+    return 1;
+  }
+  const again = runSetup(logged.symbol, snap.bars, snap.recipe);
+  const fields = ["entryLow", "entryHigh", "stop", "target1", "target2"] as const;
+  console.log(
+    `${id}: ${snap.bars.length} bars saved ${snap.createdAt.slice(0, 16).replace("T", " ")} UTC, from ${snap.bars[0]?.date} to ${snap.bars.at(-1)?.date}; recipe ${snap.recipe.name}.`,
+  );
+  if (!again) {
+    console.log("The rule does not fire on these bars any more: the code changed since. Logged plan kept.");
+    return 1;
+  }
+  const diff = fields.filter((f) => Math.abs(again[f] - logged[f]) > 0.005);
+  for (const f of fields)
+    console.log(`  ${f.padEnd(9)} logged ${logged[f].toFixed(2)}  replayed ${again[f].toFixed(2)}`);
+  console.log(
+    diff.length
+      ? `Differs in ${diff.join(", ")}: the code changed since.`
+      : "Same plan: the idea replays exactly.",
+  );
+  return diff.length ? 1 : 0;
 }
 
 /** The weekly research scout: new repositories and papers, listed for you, never added by itself. */
@@ -789,7 +906,7 @@ function specialistBriefs(ledger: Ledger, recipes: readonly Recipe[]): Briefs {
  */
 async function withDebate(ledger: Ledger, alerts: Alert[], ai: AiDesk | null): Promise<Alert[]> {
   if (!ai?.hasKey || ai.overBudget() || alerts.length === 0) return alerts;
-  if (!takeDebateSlot(ledger, ai.settings.debatesPerDay ?? 3)) return alerts;
+  if (!takeDebateSlot(ledger, ai.settings.debatesPerDay ?? 4)) return alerts;
   const recipes = leagueRecipes(loadRecipes(), ledger);
   const byId = new Map(recipes.map((r) => [r.id, r]));
   const ideas: DebateIdea[] = alerts.flatMap((a) => {

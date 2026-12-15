@@ -68,3 +68,19 @@ test("every execution adapter in the desk is a paper adapter", () => {
     assert.doesNotMatch(readFileSync(file, "utf8"), /paper\s*[=:]\s*false/, relative(SRC, file));
   }
 });
+
+test("the strategy lab and its rules import no AI agent: the past is graded by code only", () => {
+  const lab = [
+    ...sourceFiles(join(SRC, "lab")),
+    join(SRC, "engine", "library.ts"),
+    join(SRC, "engine", "levels.ts"),
+  ];
+  for (const file of lab) {
+    const text = readFileSync(file, "utf8");
+    assert.doesNotMatch(
+      text,
+      /from "\.\.\/agents\/|from "\.\/agents\//,
+      `${relative(SRC, file)} imports an AI agent`,
+    );
+  }
+});

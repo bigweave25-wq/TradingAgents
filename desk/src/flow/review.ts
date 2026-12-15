@@ -14,7 +14,8 @@ export function holdsOf(
   recipes: readonly { id: string; genes: { holdDays?: number } }[],
 ): (id: string) => number {
   const map = new Map(recipes.map((r) => [r.id, r.genes.holdDays ?? 1]));
-  return (id) => map.get(id) ?? 1;
+  // A council pick carries its hold in its id: "council-h3" holds three sessions (lab/council.ts).
+  return (id) => map.get(id) ?? Number(/^council-h(\d+)$/.exec(id)?.[1] ?? 1);
 }
 
 export interface ReviewResult {

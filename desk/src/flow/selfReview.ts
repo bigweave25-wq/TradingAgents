@@ -6,6 +6,8 @@ import { endProbation, PROBATION, probations, startProbation } from "./probation
 
 /** How many of a recipe's latest graded ideas the self-review looks at. */
 export const REVIEW_WINDOW = 20;
+/** A champion that falls this many R below its best live total is benched (the kill rule). */
+export const KILL_DRAWDOWN_R = 8;
 /** Graded ideas a challenger needs before the desk suggests promoting it. */
 export const PROMOTE_MIN = 30;
 
@@ -20,6 +22,17 @@ export interface SelfReviewNote {
     | "passed probation"
     | "failed probation";
   reason: string;
+}
+
+/** How far the running total of R now sits below its best (0 at a new high). */
+export function belowBest(rs: readonly number[]): number {
+  let total = 0;
+  let best = 0;
+  for (const r of rs) {
+    total += r;
+    best = Math.max(best, total);
+  }
+  return Math.round((best - total) * 100) / 100;
 }
 
 const benchKey = (id: string) => `benched:${id}`;
@@ -54,6 +67,7 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[]): SelfRevi
       ledger
         .graded({ recipeId: r.id })
         .filter((g) => g.worst.fill !== null)
+        .sort((a, b) => a.worst.tradeDate.localeCompare(b.worst.tradeDate))
         .map((g) => g.worst.r),
     );
   }
@@ -61,6 +75,14 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[]): SelfRevi
     const rs = results.get(r.id);
     if (!rs) continue;
     const recent = rs.slice(-REVIEW_WINDOW);
+    // The kill rule: a champion now KILL_DRAWDOWN_R below its best live total is benched at once.
+    const fall = belowBest(rs);
+    if (r.status === "champion" && !isBenched(ledger, r.id) && fall >= KILL_DRAWDOWN_R) {
+      const reason = `it fell ${fall.toFixed(1)}R below its best (the limit is ${KILL_DRAWDOWN_R}R)`;
+      ledger.setState(benchKey(r.id), reason);
+      notes.push({ recipeId: r.id, name: r.name, action: "benched", reason });
+      continue;
+    }
     if (r.status === "champion" && recent.length >= REVIEW_WINDOW) {
       const rolling = avg(recent);
       const benched = isBenched(ledger, r.id);

@@ -30,12 +30,47 @@ export function saveVotes(ledger: Ledger, votes: readonly Vote[]): void {
   ledger.setState(KEY, JSON.stringify(all));
 }
 
-/** May the desk hold another debate today (UTC day)? Counts it when it may. */
+export type DebateWindow = "pre-market" | "open" | "afternoon" | "after-close";
+
+/**
+ * The times a debate is worth its cost, in New York market time: the morning list (before 9:30), the
+ * first batch after the open (to noon), the afternoon, and the after-close swing alerts.
+ */
+export function debateWindow(now = new Date()): { day: string; window: DebateWindow } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  const minutes = Number(get("hour")) * 60 + Number(get("minute"));
+  const window: DebateWindow =
+    minutes < 9 * 60 + 30
+      ? "pre-market"
+      : minutes < 12 * 60
+        ? "open"
+        : minutes < 16 * 60
+          ? "afternoon"
+          : "after-close";
+  return { day: `${get("year")}-${get("month")}-${get("day")}`, window };
+}
+
+/**
+ * May the desk hold a debate now? One per window a day (so early pre-market ideas can't use up the day),
+ * and no more than `perDay` in all. Counts it when it may.
+ */
 export function takeDebateSlot(ledger: Ledger, perDay: number, now = new Date()): boolean {
-  const key = `debate:count:${now.toISOString().slice(0, 10)}`;
+  const { day, window } = debateWindow(now);
+  const key = `debate:count:${day}`;
+  const windowKey = `debate:window:${day}:${window}`;
   const n = Number(ledger.getState(key) ?? "0");
-  if (n >= perDay) return false;
+  if (n >= perDay || ledger.getState(windowKey)) return false;
   ledger.setState(key, String(n + 1));
+  ledger.setState(windowKey, "1");
   return true;
 }
 

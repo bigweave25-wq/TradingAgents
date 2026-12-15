@@ -57,19 +57,25 @@ jobs:
       # The paper results, read from the desk's saved ledger and never saved back. Only the public
       # dashboard files are built from it: no taps, notes, fills or chat IDs reach Claude or the PR.
       - name: Restore the ledger (read only)
+        id: ledger
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: desk/data
-          key: desk-ledger-overseer-${{ github.run_id }}
-          restore-keys: desk-ledger-
+          path: desk/vault
+          key: desk-vault-overseer-${{ github.run_id }}
+          restore-keys: desk-vault-
+      - name: Open the cached ledger
+        if: steps.ledger.outputs.cache-matched-key != ''
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: .github/scripts/ledger-vault.sh unpack
       - name: Build the public dashboard for Claude to read
         env:
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
         run: |
-          npm run desk -- dashboard --out "$RUNNER_TEMP/site"
+          npm run -s desk -- dashboard --out "$RUNNER_TEMP/site" > /dev/null
           mkdir -p overseer-input
           cp "$RUNNER_TEMP/site/desk.json" "$RUNNER_TEMP/site/index.html" "$RUNNER_TEMP/site/league.html" overseer-input/
-          rm -rf desk/data
+          rm -rf desk/data desk/vault
 
       - name: Claude reviews the week
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
