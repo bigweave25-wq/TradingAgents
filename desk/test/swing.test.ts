@@ -186,8 +186,9 @@ test("the kill switch and the market mood hold swing alerts back", async () => {
       provider: fakeProvider(data),
       now: afterClose(lastDate(data)),
     });
-    assert.equal(moody.alerts.length, 0, "no swing longs while SPY is under its average");
-    assert.ok(moody.skipped.some((s) => s.reasons.some((r) => /no new longs/.test(r))));
+    // In a downtrend a long is still allowed, one a day at half size: the trend dial leans, it doesn't ban.
+    assert.ok(moody.alerts.length <= 1, "one swing long at most while SPY is in a downtrend");
+    for (const a of moody.alerts) assert.equal(a.proposal.side, "long");
   } finally {
     ledger2.close();
   }
@@ -245,7 +246,7 @@ test("the morning list adds the market, mood, movers, earnings and open swings",
   });
   assert.deepEqual(lines, [
     "MARKET (pre-market, may be delayed): SPY +0.5% at $603.00, QQQ -0.4% at $498.00.",
-    "MOOD: SPY is above its 200-day average ($600.00 vs $580.00): longs and shorts allowed.",
+    "MOOD: SPY uptrend: longs first (the 200-day average $580.00, last $600.00).",
     "MOVERS (watch list, pre-market): NVDA +3.2%, TSLA -3.0%.",
     "EARNINGS TODAY: MSFT after the close, AMD.",
     "SWINGS OPEN (paper): AMD long, out by the close of Wed, Dec 16.",

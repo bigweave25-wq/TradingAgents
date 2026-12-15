@@ -91,10 +91,7 @@ export function morningContextLines(ctx: MorningContext): string[] {
     lines.push(
       `MARKET (pre-market, may be delayed): ${market.map((m) => `${m.symbol} ${signed(pctMove(m))} at $${m.last.toFixed(2)}`).join(", ")}.`,
     );
-  if (ctx.regime)
-    lines.push(
-      `MOOD: ${regimeLine(ctx.regime)}: ${ctx.regime.trend === "up" ? "longs and shorts allowed" : "no new longs today"}.`,
-    );
+  if (ctx.regime) lines.push(`MOOD: ${regimeLine(ctx.regime)}.`);
   const movers = (ctx.movers ?? []).filter((m) => m.prevClose > 0 && Math.abs(pctMove(m)) >= 1);
   if (movers.length)
     lines.push(

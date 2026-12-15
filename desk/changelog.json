@@ -370,5 +370,23 @@
     "change": "changed",
     "what": "Early pre-market scans every 30 minutes instead of 15",
     "why": "Trading is thin from 1 to 5 AM MT; the scans from 5:30 AM to the close stay every 15 minutes."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "The trend dial: below SPY's 200-day average the desk leans short instead of sitting out",
+    "why": "The owner's call. A 2% buffer stops flip-flopping; in a downtrend shorts go first and longs are cut to one a day at half size; strong setups on the trend's side show a put or call idea marked UNPROVEN, never graded or sized until options data exists."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "Yardsticks: every graded alert beside a random same-sector stock, SPY and a 50-day trend rule, plus a market-vs-skill split per agent",
+    "why": "Studies of AI trading agents found most of their gains were just the market and their picks did no better than a random stock from the same sector. Weekly on the phone and on the league page, averages only."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "The strategy lab also fails a strategy that doesn't beat being in every day, or a one-line forecast from the last five days",
+    "why": "An earnings or dip play that only rode the market's drift isn't an edge."
   }
 ]

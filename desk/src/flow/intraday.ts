@@ -11,7 +11,7 @@ import { runSetup } from "../engine/setups.ts";
 import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { PaperAdapter } from "../exec/paper.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
-import { type Regime, regimeOn, regimeVeto } from "../risk/regime.ts";
+import { type Regime, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { budgetOnly, highConvictionExtra, issueAlert, memoProvider } from "./morning.ts";
 import { isBenched } from "./selfReview.ts";
@@ -137,6 +137,7 @@ export async function intradayScan(opts: {
     result.regime = spy ? regimeOn(config.regime.symbol, spy, config.regime.days, session) : null;
   }
   const state = deskState(ledger, config, session, now);
+  if (result.regime) state.trend = result.regime.trend;
   const runId = ledger.startRun("intraday", `${phase} after ${session}`);
   const spottedAt = wallClock(now, tz);
 
@@ -194,13 +195,18 @@ export async function intradayScan(opts: {
   candidates.sort(
     (a, b) => b.proposal.score - a.proposal.score || a.proposal.symbol.localeCompare(b.proposal.symbol),
   );
+  // The trend dial: ideas on the trend's side first.
+  const ordered = trendFirst(
+    candidates.map((c) => ({ ...c, side: c.proposal.side })),
+    result.regime ?? null,
+  );
 
-  for (const c of candidates) {
+  for (const c of ordered) {
     const { proposal } = c;
     if (ledger.hasProposal(proposal.recipeId, proposal.symbol, session)) continue;
     const ruling = c.moonshot ? ruleMoonshot(proposal, state, config) : rule(proposal, state, config);
     result.watchOnly ??= ruling.watchOnly;
-    const mood = result.regime ? regimeVeto(proposal.side, result.regime) : null;
+    const mood = result.regime ? regimeVeto(proposal.side, result.regime, state.longsToday ?? 0) : null;
     if (!c.moonshot && !ruling.approved && !mood && budgetOnly(ruling)) {
       const ctx = {
         ledger,

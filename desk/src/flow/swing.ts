@@ -304,6 +304,7 @@ export async function swingScan(opts: {
       proposal,
       {
         ...state,
+        ...(regime ? { trend: regime.trend } : {}),
         alertsToday: 0,
         symbolsToday: new Set(),
         earnings: earningsInHold(ledger, today, sessions, now),
@@ -311,7 +312,8 @@ export async function swingScan(opts: {
       swingConfig,
     );
     const reasons = [...ruling.vetoes];
-    const mood = regime ? regimeVeto(proposal.side, regime) : null;
+    const swingLongs = result.alerts.filter((a) => a.proposal.side === "long").length;
+    const mood = regime ? regimeVeto(proposal.side, regime, swingLongs) : null;
     if (mood) reasons.push(mood);
     if (openSymbols.has(proposal.symbol) || sentToday.has(proposal.symbol))
       reasons.push(`${proposal.symbol} already has a swing trade on`);

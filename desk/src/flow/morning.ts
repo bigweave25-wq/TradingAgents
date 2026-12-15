@@ -14,7 +14,7 @@ import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts"
 import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
-import { type Regime, regimeLine, regimeOn, regimeVeto } from "../risk/regime.ts";
+import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { formatAlert } from "./alert.ts";
 import { MIN_GRADED, recipeRecord } from "./record.ts";
@@ -179,9 +179,11 @@ export async function morningScan(opts: {
 
   const runId = ledger.startRun("scan", `session after ${session}`);
   const state = deskState(ledger, config, session, now);
+  if (regime) state.trend = regime.trend;
   const byId = new Map(recipes.map((r) => [r.id, r]));
 
-  for (const idea of ricoPropose(bars, recipes)) {
+  // The trend dial: ideas on the trend's side get the day's alerts first.
+  for (const idea of trendFirst(ricoPropose(bars, recipes), regime)) {
     if (alreadyPlanned(ledger, idea)) {
       result.repeats++;
       continue;
@@ -208,7 +210,7 @@ export async function morningScan(opts: {
       result.shadow++;
       continue;
     }
-    const mood = regime ? regimeVeto(proposal.side, regime) : null;
+    const mood = regime ? regimeVeto(proposal.side, regime, state.longsToday ?? 0) : null;
     const ctx: AlertContext = {
       ledger,
       config,
@@ -302,7 +304,7 @@ export async function morningScan(opts: {
         runId,
       };
       const ruling = ruleMoonshot(proposal, state, config);
-      const mood = regime ? regimeVeto(proposal.side, regime) : null;
+      const mood = regime ? regimeVeto(proposal.side, regime, state.longsToday ?? 0) : null;
       if (!ruling.approved || mood) {
         ledger.addProposal(proposal, ruling.shares, "vetoed");
         const reasons = [...ruling.vetoes, ...(mood ? [mood] : [])];
@@ -404,12 +406,16 @@ export async function issueAlert(
     shares: ticket.quantity,
     riskDollars: ticket.riskDollars,
     outBy: config.outBy,
-    text: how.extra
-      ? `HIGH-CONVICTION EXTRA (over the daily budget of ${config.risk.maxAlertsPerDay}): ${HIGH_CONVICTION_BAR}\n${text}`
-      : text,
+    text: withOptionsIdea(
+      how.extra
+        ? `HIGH-CONVICTION EXTRA (over the daily budget of ${config.risk.maxAlertsPerDay}): ${HIGH_CONVICTION_BAR}\n${text}`
+        : text,
+      optionsIdea(proposal, regime),
+    ),
     createdAt: now.toISOString(),
   };
   ledger.addProposal(proposal, ruling.shares, "alerted");
+  if (proposal.side === "long") state.longsToday = (state.longsToday ?? 0) + 1;
   ledger.addVerdict({
     proposalId: proposal.id,
     by: "risk-desk",
@@ -477,7 +483,7 @@ export async function highConvictionExtra(
   const risk = Math.abs(far - proposal.stop);
   const reward = Math.abs(proposal.target1 - far);
   if (!(risk > 0) || reward < 3 * risk) return null;
-  if (regime && regimeVeto(proposal.side, regime)) return null;
+  if (regime && regimeVeto(proposal.side, regime, state.longsToday ?? 0)) return null;
   const ruling = rule(proposal, { ...state, alertsToday: 0 }, config);
   if (!ruling.approved) return null;
   if (!config.caseAgainst || !ctx.ai) return null;
@@ -525,4 +531,9 @@ function writeAlertFile(dir: string, session: string, alerts: readonly Alert[], 
   }
   writeFileSync(path, lines.join("\n"));
   return path;
+}
+
+/** The options idea, when there is one, as its own line at the end of the alert. */
+function withOptionsIdea(text: string, idea: string | null): string {
+  return idea ? `${text}\n${idea}` : text;
 }

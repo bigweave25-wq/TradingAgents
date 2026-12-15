@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScoutLead } from "../agents/scout.ts";
+import { type Benchmark, benchText } from "../lab/benchmarks.ts";
 import type { CouncilBoard, CouncilChange } from "../lab/council.ts";
 import { type LabReport, MARKET_LABEL } from "../lab/lab.ts";
 import type { LeagueChange, LeagueTable } from "../lab/league.ts";
@@ -32,6 +33,8 @@ export function leagueHtml(input: {
   lab?: LabReport | null;
   council?: CouncilBoard | null;
   councilChanges?: readonly CouncilChange[];
+  /** Each graded alert beside a random same-sector stock, SPY and a trend rule (lab/benchmarks.ts). */
+  yardsticks?: readonly Benchmark[];
 }): string {
   const { table, changes, scout, changelog } = input;
   const lab = input.lab ?? null;
@@ -111,6 +114,9 @@ ${labSection(lab)}
 <h2>Council</h2>
 ${councilSection(board)}
 
+<h2>Yardsticks</h2>
+${yardstickSection(input.yardsticks ?? [])}
+
 <h2>Research scout</h2>
 ${
   scout?.leads.length
@@ -178,4 +184,14 @@ ${b.members
   )
   .join("\n")}
 </tbody></table></div>`;
+}
+
+/** Averages only: no symbols, prices or dates of single trades. */
+function yardstickSection(rows: readonly Benchmark[]): string {
+  const [head, ...lines] = benchText(rows).split("\n");
+  if (!lines.length)
+    return `<p class="muted">No graded alerts benchmarked yet. They are checked on Saturdays.</p>`;
+  return `<p class="sub">${esc((head ?? "").replace(/^YARDSTICKS /, "").replace(/:$/, ""))}. Studies of AI trading agents found most of their gains were just the market, so each idea is held against plain alternatives.</p><ul class="log">${lines
+    .map((l) => `<li>${esc(l.replace(/^- /, ""))}</li>`)
+    .join("")}</ul>`;
 }

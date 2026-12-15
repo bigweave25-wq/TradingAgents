@@ -71,25 +71,29 @@ test("the market-mood rule reads SPY against its average and holds back longs on
   const r = regimeOn("SPY", bars, 50, bars.at(-1)?.date ?? "");
   assert.ok(r);
   assert.equal(r.trend, "down");
-  assert.match(regimeVeto("long", r) ?? "", /under its 50-day average/);
-  assert.equal(regimeVeto("short", r), null);
+  assert.equal(regimeVeto("long", r), null, "below the trend, one long a day is still allowed");
+  assert.match(regimeVeto("long", r, 1) ?? "", /downtrend under its 50-day average/);
+  assert.equal(regimeVeto("short", r, 5), null);
   assert.equal(regimeOn("SPY", bars.slice(0, 10), 50, "2099-01-01"), null, "too little history");
   // As of an earlier date it only sees the bars up to then.
   assert.equal(regimeOn("SPY", bars, 50, bars[49]?.date ?? "")?.date, bars[49]?.date);
 });
 
-test("with SPY under its average the scan vetoes the long as Hank and still alerts the short", async () => {
+test("with SPY in a downtrend the short goes first and the long goes out at half size", async () => {
   const { ledger, result } = await scanWith("down");
+  const up = await scanWith("up");
   assert.equal(result.regime?.trend, "down");
   assert.deepEqual(
     result.alerts.map((a) => ledger.proposal(a.proposalId)?.side),
-    ["short"],
+    ["short", "long"],
   );
-  const long = result.vetoed.find((v) => v.proposal.side === "long");
-  assert.ok(long);
-  assert.ok(ledger.verdicts(long.proposal.id).some((v) => v.by === "hank" && v.kind === "veto"));
+  const longDown = result.alerts.find((a) => ledger.proposal(a.proposalId)?.side === "long");
+  const longUp = up.result.alerts.find((a) => up.ledger.proposal(a.proposalId)?.side === "long");
+  assert.ok(longDown && longUp);
+  assert.ok(longDown.shares <= Math.ceil(longUp.shares / 2), `${longDown.shares} vs ${longUp.shares}`);
+  up.ledger.close();
   const text = result.alerts[0]?.text ?? "";
-  assert.match(text, /MARKET \(Hank\): SPY is below its 50-day average/);
+  assert.match(text, /MARKET \(Hank\): SPY downtrend: shorts first, longs cut/);
   assert.doesNotMatch(text, /NOT YET CHECKED:.*Hank/);
   assert.match(text, /NOT YET CHECKED:.*Ivan/, "no key, so no case against");
   ledger.close();
@@ -157,4 +161,39 @@ test("the AI guard allows only a POST to the Messages endpoint", () => {
   ] as const) {
     assert.throws(() => checkAiRequest(url, method), GuardError, `${method} ${url}`);
   }
+});
+
+test("the trend dial has a 2% buffer, puts the trend's side first, and offers options ideas only as unproven", async () => {
+  const { optionsIdea, trendFirst, TREND_BUFFER } = await import("../src/risk/regime.ts");
+  // 60 days flat at 100, then a dip to 99: under the average, but inside the buffer, so still up.
+  const flat = series(61, (i) => (i < 60 ? 100 : 100 * (1 - TREND_BUFFER / 2)));
+  assert.equal(regimeOn("SPY", flat, 50, "2099-01-01")?.trend, "up");
+  const deep = series(61, (i) => (i < 60 ? 100 : 100 * (1 - TREND_BUFFER * 2)));
+  assert.equal(regimeOn("SPY", deep, 50, "2099-01-01")?.trend, "down");
+  const down = regimeOn("SPY", deep, 50, "2099-01-01");
+  assert.ok(down);
+  const ideas = [
+    { side: "long" as const, n: 1 },
+    { side: "short" as const, n: 2 },
+    { side: "long" as const, n: 3 },
+  ];
+  assert.deepEqual(
+    trendFirst(ideas, down).map((i) => i.n),
+    [2, 1, 3],
+  );
+  const shortPlan = {
+    side: "short" as const,
+    entryLow: 50,
+    entryHigh: 50.2,
+    stop: 51,
+    target1: 47,
+    target2: 46,
+  };
+  assert.match(optionsIdea(shortPlan, down) ?? "", /UNPROVEN.*a put 30 to 45 days out/);
+  assert.equal(optionsIdea({ ...shortPlan, target1: 49 }, down), null, "under 3R: no options idea");
+  assert.equal(
+    optionsIdea({ ...shortPlan, side: "long", stop: 49, target1: 53 }, down),
+    null,
+    "against the trend",
+  );
 });

@@ -13,7 +13,7 @@ import { secFetch } from "../core/guard.ts";
 
 export class SecError extends Error {}
 
-type Getter = (url: string) => Promise<Response>;
+export type Getter = (url: string) => Promise<Response>;
 
 /** What 8-K item numbers mean, in plain words. */
 export const ITEM_WORDS: Record<string, string> = {
@@ -94,14 +94,37 @@ interface Recent {
 async function submissions(
   symbol: string,
   opts: { ledger: Ledger; get: Getter; now?: Date },
-): Promise<{ cik: number; recent: Recent | null } | null> {
+): Promise<{ cik: number; recent: Recent | null; sic: string | null } | null> {
   const cik = await cikFor(symbol, opts.ledger, opts.get, opts.now ?? new Date());
   if (cik === null) return null;
   const res = await opts.get(`https://data.sec.gov/submissions/CIK${String(cik).padStart(10, "0")}.json`);
   if (!res.ok) throw new SecError(`SEC filings for ${symbol}: HTTP ${res.status}`);
-  const body = (await res.json()) as { filings?: { recent?: Recent } };
-  return { cik, recent: body.filings?.recent ?? null };
+  const body = (await res.json()) as { filings?: { recent?: Recent }; sic?: string };
+  return { cik, recent: body.filings?.recent ?? null, sic: body.sic ? String(body.sic) : null };
 }
+
+/**
+ * A stock's sector: the first two digits of its SEC industry code (SIC "major group", about 80 of them),
+ * kept in the ledger for good. "" when the SEC has none (funds, some foreign listings); null for an
+ * unknown ticker.
+ */
+export async function sectorOf(
+  symbol: string,
+  opts: { ledger: Ledger; get: Getter; now?: Date },
+): Promise<string | null> {
+  const key = `sector:${symbol.toUpperCase()}`;
+  const saved = opts.ledger.getState(key);
+  if (saved !== null) return saved;
+  const found = await submissions(symbol, opts);
+  if (!found) return null;
+  const sector = found.sic ? found.sic.slice(0, 2) : "";
+  opts.ledger.setState(key, sector);
+  return sector;
+}
+
+/** The sector already saved for a stock, without asking the SEC. */
+export const savedSector = (ledger: Ledger, symbol: string): string | null =>
+  ledger.getState(`sector:${symbol.toUpperCase()}`);
 
 const archiveUrl = (cik: number, accession: string, doc: string) =>
   `https://www.sec.gov/Archives/edgar/data/${cik}/${accession.replaceAll("-", "")}/${doc}`;

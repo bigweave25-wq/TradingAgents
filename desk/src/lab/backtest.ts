@@ -8,7 +8,7 @@ import { type Costs, gradeHold } from "../engine/grade.ts";
 import { needOf } from "../engine/library.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
-import { regimeOn } from "../risk/regime.ts";
+import { LONGS_BELOW_TREND, regimeOn, trendSeries } from "../risk/regime.ts";
 import { type DeskState, rule } from "../risk/riskDesk.ts";
 import { type DeflatedSharpe, deflatedSharpe, groupBy, summarize } from "./stats.ts";
 
@@ -60,6 +60,21 @@ export function replay(
   opts: ReplayOptions = {},
 ): ReplayTrade[] {
   const mood = config.regime && regimeBars ? config.regime : null;
+  // The trend dial, as live: in a downtrend shorts go first and longs are cut to LONGS_BELOW_TREND a day
+  // at half size (the Risk Desk applies the size from state.trend).
+  const trendOn = mood && regimeBars ? trendSeries(regimeBars, mood.days) : null;
+  const trendAt = (date: string): "up" | "down" | undefined => {
+    if (!trendOn || !regimeBars) return undefined;
+    let found: "up" | "down" | undefined;
+    for (let i = regimeBars.length - 1; i >= 0; i--) {
+      const d = (regimeBars[i] as Bar).date;
+      if (d <= date && trendOn.has(d)) {
+        found = trendOn.get(d);
+        break;
+      }
+    }
+    return found;
+  };
   // Each morning's ideas across the watch list, before the Risk Desk.
   const mornings = new Map<string, { proposal: Proposal; bar: Bar; held: Bar[] }[]>();
   const hold = recipe.genes.holdDays ?? 1;
@@ -72,10 +87,6 @@ export function replay(
       if (day.date < from || (to && day.date > to)) continue;
       const idea = runSetup(symbol, bars.slice(Math.max(0, i - span), i), recipe);
       if (!idea) continue;
-      if (mood && idea.side === "long" && regimeBars) {
-        const r = regimeOn(mood.symbol, regimeBars, mood.days, idea.basedOn);
-        if (r?.trend === "down") continue;
-      }
       const proposal: Proposal = { ...idea, id: `${idea.basedOn}:${symbol}:${recipe.id}`, runId: "replay" };
       const list = mornings.get(day.date) ?? [];
       const held = bars.slice(i, i + hold);
@@ -89,11 +100,26 @@ export function replay(
   const past: PastTrade[] = [];
   for (const date of [...mornings.keys()].sort()) {
     const guard = protectionsOn(past, date, config.protections);
-    const state = { ...freshState(config), coolingOff: guard.coolingOff, pause: guard.pause };
-    const ideas = (mornings.get(date) ?? []).sort((a, b) => b.proposal.score - a.proposal.score);
+    const basedOn = (mornings.get(date) ?? [])[0]?.proposal.basedOn ?? date;
+    const trend = trendAt(basedOn);
+    const state = {
+      ...freshState(config),
+      coolingOff: guard.coolingOff,
+      pause: guard.pause,
+      ...(trend ? { trend } : {}),
+    };
+    const favored = trend === "down" ? "short" : "long";
+    const ideas = (mornings.get(date) ?? []).sort(
+      (a, b) =>
+        Number(b.proposal.side === favored) - Number(a.proposal.side === favored) ||
+        b.proposal.score - a.proposal.score,
+    );
+    let longs = 0;
     for (const { proposal, held } of ideas) {
+      if (trend === "down" && proposal.side === "long" && longs >= LONGS_BELOW_TREND) continue;
       const ruling = rule(proposal, state, config);
       if (!ruling.approved) continue;
+      if (proposal.side === "long") longs++;
       state.alertsToday++;
       (state.symbolsToday as Set<string>).add(proposal.symbol);
       const plan = { ...proposal, shares: ruling.shares };
@@ -148,7 +174,7 @@ export async function backtest(opts: BacktestOptions): Promise<void> {
   );
   if (config.regime && regimeBars)
     console.log(
-      `Market mood: longs skipped while ${config.regime.symbol} is under its ${config.regime.days}-day average`,
+      `Trend dial: while ${config.regime.symbol} is in a downtrend under its ${config.regime.days}-day average, shorts go first and longs are cut to one a day at half size`,
     );
   const through =
     [...series.values()]

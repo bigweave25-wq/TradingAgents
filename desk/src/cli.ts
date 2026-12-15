@@ -35,7 +35,7 @@ import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./
 import { insiderLine, loadCatalysts, refreshCatalysts } from "./data/catalysts.ts";
 import { refreshEarnings, reportsOn } from "./data/earnings.ts";
 import { type DailyBarsProvider, DataError } from "./data/provider.ts";
-import { recentFilings, secGetter } from "./data/sec.ts";
+import { recentFilings, savedSector, secGetter, sectorOf } from "./data/sec.ts";
 import { tauric } from "./data/tauric.ts";
 import { scanSymbols } from "./data/universe.ts";
 import { runSetup } from "./engine/setups.ts";
@@ -54,6 +54,7 @@ import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
+import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
 import { councilBoard, councilBoardText, councilWeekly, formCouncil, loadCouncil } from "./lab/council.ts";
 import { diagnose, diagnoses, saveDiagnosis } from "./lab/doctor.ts";
 import { candidateLine, LAB, labDue, labSummary, lastLab, runLab, saveLab } from "./lab/lab.ts";
@@ -299,6 +300,7 @@ async function main(): Promise<number> {
             lab: lastLab(ledger),
             council: councilBoard(ledger, config, spy),
             councilChanges: loadCouncil(ledger)?.changes ?? [],
+            yardsticks: benchmarks(ledger),
           }),
         );
         // Paper results only, for other apps to read. Your own fills are never in it.
@@ -703,7 +705,55 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   );
   console.log(`\n${council}`);
   if (desk && loadCouncil(ledger)) await desk.bot.send(desk.chatId, council);
+  // Yardsticks: each graded alert beside a random same-sector stock, SPY and a plain trend rule.
+  const yard = await yardsticks(ledger, config);
+  console.log(`\n${yard}`);
+  if (desk) await desk.bot.send(desk.chatId, yard);
   return changes;
+}
+
+/** Most SEC sector lookups one weekly run makes; the rest are filled on later runs. */
+const SECTOR_LOOKUPS = 200;
+
+async function yardsticks(ledger: Ledger, config: DeskConfig): Promise<string> {
+  const get = secGetter();
+  const universe = JSON.parse(ledger.getState("universe:last") ?? "[]") as string[];
+  let lookups = 0;
+  const sector = async (symbol: string): Promise<string | null> => {
+    const saved = savedSector(ledger, symbol);
+    if (saved !== null || !get || lookups >= SECTOR_LOOKUPS) return saved;
+    lookups++;
+    try {
+      return await sectorOf(symbol, { ledger, get });
+    } catch {
+      return null;
+    }
+  };
+  const cache = new Map<string, Bar[] | null>();
+  const barsFor = async (symbol: string): Promise<Bar[] | null> => {
+    if (!cache.has(symbol)) {
+      try {
+        cache.set(symbol, await data().provider.dailyBars(symbol));
+      } catch (error) {
+        if (!(error instanceof DataError)) throw error;
+        cache.set(symbol, null);
+      }
+    }
+    return cache.get(symbol) ?? null;
+  };
+  const pool = async (symbol: string): Promise<string[]> => {
+    const own = await sector(symbol);
+    if (!own) return [];
+    const out: string[] = [];
+    for (const s of universe) if (s !== symbol && (await sector(s)) === own) out.push(s);
+    return out;
+  };
+  const made = await benchmarkGraded({ ledger, spy: await spyBars(config), barsFor, pool });
+  const note = get
+    ? ""
+    : "\n(No SEC_CONTACT_EMAIL, so no same-sector comparison; SPY and the trend rule still run.)";
+  console.log(`Yardsticks: ${made.length} new alerts benchmarked.`);
+  return `${benchText(benchmarks(ledger))}${note}`;
 }
 
 /**

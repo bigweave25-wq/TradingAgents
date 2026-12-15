@@ -1,5 +1,6 @@
 import type { DeskConfig, Proposal } from "../core/types.ts";
 import { PROBATION } from "../flow/probation.ts";
+import { LONG_SIZE_BELOW_TREND } from "./regime.ts";
 
 /**
  * The Risk Desk: plain code that no agent can talk past. It sizes every trade and vetoes anything that
@@ -32,6 +33,10 @@ export interface DeskState {
   earnings?: ReadonlyMap<string, string>;
   /** Recipes on probation (flow/probation.ts): their alerts are sized at half. */
   probation?: ReadonlySet<string>;
+  /** The trend dial (risk/regime.ts): in a downtrend, longs are sized down and counted. */
+  trend?: "up" | "down";
+  /** Long alerts already out today. */
+  longsToday?: number;
   killSwitch: boolean;
   /** Set when the account fell `drawdownHaltPct` from its high; only `desk resume` clears it. */
   halted: boolean;
@@ -115,6 +120,7 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig): RiskRul
     const byPosition = Math.floor((state.equity * r.maxPositionPct) / 100 / far);
     shares = Math.max(0, Math.min(byRisk, byPosition));
     if (state.probation?.has(p.recipeId)) shares = Math.floor(shares * PROBATION.sizeFactor);
+    if (state.trend === "down" && p.side === "long") shares = Math.floor(shares * LONG_SIZE_BELOW_TREND);
     if (shares === 0) vetoes.push("the account is too small for even one share at this risk");
   }
   return {
