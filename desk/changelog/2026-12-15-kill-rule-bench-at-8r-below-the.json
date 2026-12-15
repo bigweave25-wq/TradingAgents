@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "Kill rule: bench at 8R below the best",
+  "why": "A council member or league champion that falls 8R below its best live total is benched at once; a reserve takes a council seat."
+}

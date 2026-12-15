@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "The Chief: a health check after every run, a missed-run monitor, and a health report in desk.json",
+  "why": "A skipped morning scan or review is sent to your phone once, and any reader (Claude Duet) can tell from nextUpdateBy when the desk itself has stopped."
+}

@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "changed",
+  "what": "Dashboard rebuilds on every merge; the schedule is switched on from any run",
+  "why": "The dashboard hadn't updated since 13:26 UTC: GitHub starts a forked repository with scheduled runs off, so only runs started by hand had rebuilt it."
+}

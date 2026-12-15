@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Backtests split results by quarter of the year",
+  "why": "A recipe that only works in one season shows it, before anyone builds a season-specific strategy."
+}

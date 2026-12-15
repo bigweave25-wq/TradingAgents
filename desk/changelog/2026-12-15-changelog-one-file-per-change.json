@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "Changelog is now one small file per change in desk/changelog/",
+  "why": "Pull requests built side by side all added to the same changelog.json and conflicted on every merge; separate files never collide."
+}

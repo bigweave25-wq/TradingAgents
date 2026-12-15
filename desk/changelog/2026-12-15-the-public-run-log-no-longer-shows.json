@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "The public run log no longer shows tickers, levels or ideas",
+  "why": "The repository is public. The desk's output goes to a private file kept in the encrypted ledger; the log shows a masked tail."
+}

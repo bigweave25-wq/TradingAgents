@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "removed",
+  "what": "Phone replies in the public Actions logs",
+  "why": "Pass notes and taps were printed in logs anyone can read; now only counts are."
+}
