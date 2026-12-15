@@ -5,6 +5,7 @@ import { type Benchmark, benchText } from "../lab/benchmarks.ts";
 import type { CouncilBoard, CouncilChange } from "../lab/council.ts";
 import { type LabReport, MARKET_LABEL } from "../lab/lab.ts";
 import type { LeagueChange, LeagueTable } from "../lab/league.ts";
+import { SITE_NAV_CSS, siteNav } from "./siteNav.ts";
 
 /**
  * A hand-written change to the desk: one file per change in desk/changelog/, named
@@ -101,7 +102,7 @@ ul.log li { background:var(--panel); border:1px solid var(--line); border-radius
 .tag { font-size:12px; font-weight:600; padding:1px 8px; border-radius:999px; background:var(--line); margin-right:6px; }
 .tag.added, .tag.promoted { color:var(--pos); } .tag.removed, .tag.retired, .tag.demoted { color:var(--warn); } .tag.changed { color:var(--entry); }
 footer { color:var(--muted); font-size:13px; margin-top:28px; }
-</style>
+${SITE_NAV_CSS}</style>
 </head>
 <body>
 <main>
@@ -151,6 +152,7 @@ ${events
 </ul>
 <footer><p>Not investment advice. The desk places no orders.</p></footer>
 </main>
+${siteNav("league")}
 </body>
 </html>
 `;

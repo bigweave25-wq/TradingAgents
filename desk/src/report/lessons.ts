@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { SITE_NAV_CSS, siteNav } from "./siteNav.ts";
 
 /**
  * The lessons page: what has gone wrong for other trading bots and backtests, and what this desk does
@@ -77,7 +78,7 @@ a { color:var(--entry); }
 .status.not-fixed { background:rgba(245,158,11,.18); color:var(--warn); }
 .src { margin:8px 0 0; padding-left:18px; font-size:14px; }
 footer { color:var(--muted); font-size:13px; margin-top:28px; }
-</style>
+${SITE_NAV_CSS}</style>
 </head>
 <body>
 <main>
@@ -87,6 +88,7 @@ footer { color:var(--muted); font-size:13px; margin-top:28px; }
 ${cards}
 <footer><p>"Seen in search" means only the search summary was read, not the full page. Not investment advice.</p></footer>
 </main>
+${siteNav("lessons")}
 </body>
 </html>
 `;
