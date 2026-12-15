@@ -1,0 +1,198 @@
+// The desk's side of the trade score: works out and keeps each idea's pre score when it is alerted,
+// adds the post score once it is graded, refits the weights once a week, and writes the review of
+// every outlier. The maths is in report/tradeScore.ts. Paper only: nothing here can trade.
+import { addDays } from "../core/calendar.ts";
+import type { Ledger, ProposalRow } from "../core/db.ts";
+import type { Bar, DeskConfig } from "../core/types.ts";
+import { insiderLine, loadCatalysts } from "../data/catalysts.ts";
+import {
+  calibration,
+  DEFAULT_WEIGHTS,
+  FACTORS,
+  type Factors,
+  factorsOf,
+  fitWeights,
+  outliers,
+  postScore,
+  preScore,
+  type Review,
+  reviewOf,
+  SCORE,
+  type ScoreContext,
+  type Weights,
+} from "../report/tradeScore.ts";
+
+const WEIGHTS_KEY = "score_weights";
+
+interface StoredWeights {
+  weights: Weights;
+  fittedOn: string;
+  trades: number;
+}
+
+/** The weights in use: the last weekly fit, or the starting ones. */
+export function currentWeights(ledger: Ledger): StoredWeights {
+  try {
+    const raw = ledger.getState(WEIGHTS_KEY);
+    if (raw) {
+      const w = JSON.parse(raw) as StoredWeights;
+      if (FACTORS.every((k) => typeof w.weights?.[k] === "number")) return w;
+    }
+  } catch {
+    // Fall back to the starting weights.
+  }
+  return { weights: { ...DEFAULT_WEIGHTS }, fittedOn: "", trades: 0 };
+}
+
+function context(
+  ledger: Ledger,
+  config: DeskConfig,
+  spy: readonly Bar[] | null,
+  bars?: readonly Bar[] | null,
+): ScoreContext {
+  return {
+    ideas: ledger.proposals(),
+    graded: ledger.graded({ alertedOnly: true }),
+    verdicts: (id) => ledger.verdicts(id),
+    bars: bars ?? null,
+    spy,
+    regime: config.regime ? { symbol: config.regime.symbol, days: config.regime.days } : null,
+  };
+}
+
+/**
+ * An idea's pre score: the stored one when it has one, else worked out now and kept. Kept on first
+ * use, so the score an alert went out with never changes afterwards.
+ */
+export function preFor(
+  ledger: Ledger,
+  config: DeskConfig,
+  p: ProposalRow,
+  spy: readonly Bar[] | null,
+  bars?: readonly Bar[] | null,
+  backfilled = false,
+): number {
+  const stored = ledger.scoreOf(p.id);
+  if (stored) return stored.pre;
+  const ctx = context(ledger, config, spy, bars ?? ledger.snapshot(p.id)?.bars ?? null);
+  const { weights } = currentWeights(ledger);
+  const f = factorsOf(p, ctx);
+  const pre = preScore(f, weights);
+  ledger.savePre(p.id, pre, f, weights, backfilled);
+  return pre;
+}
+
+/** True once the score has enough graded trades behind it to drop the "rough" label. */
+export const scoreIsRough = (ledger: Ledger) =>
+  ledger.graded({ alertedOnly: true }).length < SCORE.roughUntil;
+
+/** Refits the weights when the last fit is a week old (or there was none). Returns the new weights, or null. */
+export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null {
+  const last = currentWeights(ledger);
+  if (last.fittedOn && last.fittedOn > addDays(today, -SCORE.refitDays)) return null;
+  const graded = new Map(ledger.graded({ alertedOnly: true }).map((g) => [g.proposal.id, g]));
+  const samples = ledger
+    .scores()
+    .filter((s) => graded.get(s.proposalId)?.worst.fill != null)
+    .map((s) => ({ f: s.factors as Factors, win: (graded.get(s.proposalId)?.worst.r ?? 0) > 0 }));
+  const fitted: StoredWeights = { weights: fitWeights(samples), fittedOn: today, trades: samples.length };
+  ledger.setState(WEIGHTS_KEY, JSON.stringify(fitted));
+  return fitted;
+}
+
+/** Score samples for the calibration table: each graded trade's pre score and result. */
+export function scoreSamples(ledger: Ledger): { id: string; pre: number; post: number | null; r: number }[] {
+  const graded = new Map(ledger.graded({ alertedOnly: true }).map((g) => [g.proposal.id, g]));
+  return ledger.scores().flatMap((s) => {
+    const g = graded.get(s.proposalId);
+    if (!g || g.worst.fill === null) return [];
+    return [{ id: s.proposalId, pre: s.pre, post: s.post, r: g.worst.r }];
+  });
+}
+
+/** Catalyst lines for a symbol on a day: insiders and a nearby earnings date, when the file has them. */
+function catalystLines(symbol: string, day: string): string[] {
+  const c = loadCatalysts(day)?.symbols[symbol];
+  const out: string[] = [];
+  const insiders = insiderLine(c);
+  if (insiders) out.push(insiders);
+  if (c?.nextEarnings && c.nextEarnings.date >= addDays(day, -3) && c.nextEarnings.date <= addDays(day, 3))
+    out.push(`Earnings around ${c.nextEarnings.date} (${c.nextEarnings.basis}).`);
+  return out;
+}
+
+/**
+ * After grading: backfills any missing pre score, adds post scores, flags outliers and writes a review
+ * for each new one. Returns the new reviews. `barsFor` fetches a symbol's daily bars for the review.
+ */
+export async function scoreGraded(
+  ledger: Ledger,
+  config: DeskConfig,
+  spy: readonly Bar[] | null,
+  barsFor: (symbol: string) => Promise<readonly Bar[] | null>,
+): Promise<Review[]> {
+  const graded = ledger.graded({ alertedOnly: true }).filter((g) => g.worst.fill !== null);
+  for (const g of graded) {
+    preFor(ledger, config, g.proposal, spy, null, true);
+    const post = postScore(g.worst);
+    if (post && ledger.scoreOf(g.proposal.id)?.post == null)
+      ledger.savePost(g.proposal.id, post.score, post.parts);
+  }
+  const samples = scoreSamples(ledger).filter((s): s is typeof s & { post: number } => s.post !== null);
+  const flagged = outliers(samples);
+  const bands = calibration(samples);
+  const known = new Set(ledger.reviews().map((r) => r.proposalId));
+  const out: Review[] = [];
+  for (const g of graded) {
+    const kind = flagged.get(g.proposal.id);
+    if (!kind || known.has(g.proposal.id)) continue;
+    const s = ledger.scoreOf(g.proposal.id);
+    if (!s || s.post === null) continue;
+    const band = bands.find((b) => {
+      const [lo, hi] = b.label.split("-").map(Number) as [number, number];
+      return s.pre >= lo && s.pre < (hi === 10 ? 10.01 : hi);
+    });
+    let bars: readonly Bar[] | null = null;
+    try {
+      bars = await barsFor(g.proposal.symbol);
+    } catch {
+      bars = ledger.snapshot(g.proposal.id)?.bars ?? null;
+    }
+    const review = reviewOf({
+      p: g.proposal,
+      kind,
+      pre: s.pre,
+      post: s.post,
+      factors: s.factors as Factors,
+      outcome: g.worst,
+      verdicts: ledger.verdicts(g.proposal.id),
+      bars,
+      spy,
+      catalysts: catalystLines(g.proposal.symbol, g.worst.tradeDate),
+      expectedR: band?.avgR ?? null,
+    });
+    if (ledger.saveReview(g.proposal.id, kind, review)) out.push(review);
+  }
+  return out;
+}
+
+/** The short Telegram note for a new review, in Telegram HTML. */
+export function reviewNote(r: Review): string {
+  const esc = (s: string) =>
+    s.replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch] ?? ch);
+  const head =
+    r.kind === "missed"
+      ? `🔍 <b>${esc(r.title)}</b>: scored ${r.pre.toFixed(2)} before, ${r.post.toFixed(2)} after`
+      : `🌟 <b>${esc(r.title)}</b>: scored ${r.pre.toFixed(2)} before, ${r.post.toFixed(2)} after`;
+  const lead = r.kind === "missed" ? r.wrong[0] : r.right[0];
+  return [
+    head,
+    `${r.r >= 0 ? "+" : ""}${r.r.toFixed(2)}R on paper${r.expectedR !== null ? ` (its score band averages ${r.expectedR >= 0 ? "+" : ""}${r.expectedR.toFixed(2)}R)` : ""}`,
+    ...(lead ? [`${r.kind === "missed" ? "Called it wrong" : "Called it right"}: ${esc(lead)}`] : []),
+    `🧪 For the lab: ${esc(r.suggestion.rule)}`,
+  ].join("\n");
+}
+
+/** The idea a review is about, for links. */
+export const reviewLink = (base: string, proposalId: string) =>
+  `${base}/#review/${encodeURIComponent(proposalId)}`;

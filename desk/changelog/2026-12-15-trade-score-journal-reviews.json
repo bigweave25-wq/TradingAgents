@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "A 0-10 trade score to two places from seven weighted checks that refit weekly, a post score after grading, an app Journal with search and filters, score-band win rates, mean and median R per strategy and desk member, a run log, and a review of every big miss or big beat with a rule suggestion for the lab and a short Telegram note",
+  "why": "Ryan wanted finer scores, a better way to rate ideas, a before-and-after record, and a full look at why an outlier missed or worked so the desk keeps learning."
+}

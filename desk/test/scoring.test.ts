@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Ledger } from "../src/core/db.ts";
+import type { Outcome, Proposal } from "../src/core/types.ts";
+import { preFor, scoreGraded } from "../src/flow/scoring.ts";
+import { plainLine } from "../src/notify/plain.ts";
+import { journalFeed } from "../src/report/journal.ts";
+import { DEFAULT_WEIGHTS } from "../src/report/tradeScore.ts";
+import { CONFIG } from "./helpers.ts";
+
+const prop = (id: string, symbol: string): Proposal => ({
+  id,
+  runId: "r",
+  recipeId: "rico-breakout",
+  agent: "rico",
+  symbol,
+  side: "long",
+  basedOn: "2026-03-10",
+  entryLow: 99,
+  entryHigh: 101,
+  stop: 97,
+  target1: 108,
+  target2: 112,
+  atr: 2,
+  lastClose: 100,
+  avgVolume: 1e6,
+  score: 5,
+  why: "test",
+});
+
+const out = (id: string, r: number, mfeR: number, maeR: number): Outcome =>
+  ({
+    proposalId: id,
+    order: "worst",
+    tradeDate: "2026-03-11",
+    status: r < 0 ? "stop" : "target1",
+    fill: 100,
+    exit: 100 + r * 3,
+    r,
+    pnl: r * 30,
+    mfeR,
+    maeR,
+  }) as Outcome;
+
+function seeded(): Ledger {
+  const ledger = new Ledger(":memory:");
+  for (const [id, sym] of [
+    ["a", "AAA"],
+    ["b", "BBB"],
+    ["c", "CCC"],
+  ] as const) {
+    ledger.addProposal(prop(id, sym), 10, "alerted");
+    ledger.addAlert({
+      id: `al-${id}`,
+      proposalId: id,
+      shares: 10,
+      riskDollars: 30,
+      outBy: "13:45",
+      text: "",
+      createdAt: "2026-03-10T21:00:00Z",
+    });
+  }
+  ledger.saveOutcome(out("a", -1, 0, -1));
+  ledger.saveOutcome(out("b", 0.4, 0.8, -0.3));
+  ledger.saveOutcome(out("c", 2, 2.2, -0.1));
+  return ledger;
+}
+
+test("an idea keeps the score it was first given", () => {
+  const ledger = seeded();
+  const p = ledger.proposal("a");
+  assert.ok(p);
+  const first = preFor(ledger, CONFIG, p, null);
+  ledger.addProposal({ ...prop("z", "ZZZ"), score: 99 }, 10, "alerted");
+  assert.equal(preFor(ledger, CONFIG, p, null), first);
+  assert.equal(ledger.scoreOf("a")?.backfilled, false);
+});
+
+test("grading adds post scores, reviews each outlier once, and feeds the journal", async () => {
+  const ledger = seeded();
+  // A high score that lost: the kind of miss Ryan wants explained.
+  ledger.savePre("a", 9.4, { setup: 1 }, DEFAULT_WEIGHTS);
+  const first = await scoreGraded(ledger, CONFIG, null, async () => null);
+  assert.equal(first.length, 1);
+  assert.equal(first[0]?.proposalId, "a");
+  assert.equal(first[0]?.kind, "missed");
+  assert.equal((await scoreGraded(ledger, CONFIG, null, async () => null)).length, 0);
+  assert.ok(ledger.scoreOf("b")?.post !== null);
+  assert.equal(ledger.scoreOf("b")?.backfilled, true);
+
+  const feed = journalFeed(ledger, DEFAULT_WEIGHTS, null);
+  assert.equal(feed.rough, true);
+  assert.equal(feed.entries.length, 3);
+  const a = feed.entries.find((e) => e.id === "a");
+  assert.equal(a?.outlier, "missed");
+  assert.equal(a?.pre, 9.4);
+  assert.equal(feed.reviews.length, 1);
+  assert.equal(feed.lessons.length, 1);
+  assert.equal(feed.stats.strategies[0]?.trades, 3);
+  assert.equal(
+    feed.calibration.reduce((n, b) => n + b.trades, 0),
+    3,
+  );
+  // Public file: none of the words the privacy tests block.
+  assert.doesNotMatch(JSON.stringify(feed), /dentist|passed|paper traded/i);
+});
+
+test("the plain alert line shows a fractional score to two places", () => {
+  const line = plainLine(prop("x", "XYZ"), 9.5);
+  assert.match(line, /9\.50\/10/);
+});

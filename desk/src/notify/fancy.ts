@@ -16,6 +16,8 @@ export interface CaptionInput {
   p: Pick<Proposal, "symbol" | "side" | "agent" | "entryLow" | "entryHigh" | "target1" | "stop" | "why">;
   /** The 1-10 score, shown as given. */
   score: number;
+  /** Marks the score rough: too few graded trades behind it yet. */
+  rough?: boolean;
   /** The likely 5-day range, when one could be drawn. */
   range?: LikelyRange | null;
   /** e.g. "Out by 1:45 PM MT". */
@@ -33,9 +35,9 @@ export const scoreText = (score: number) => (Number.isInteger(score) ? String(sc
  *   🛑 Out at $187.00
  * then the range, why, and hold. The why is shortened so the whole caption fits Telegram's limit.
  */
-export function alertCaption({ p, score, range, hold }: CaptionInput): string {
+export function alertCaption({ p, score, range, hold, rough }: CaptionInput): string {
   const long = p.side === "long";
-  const head = `${long ? "🟢" : "🟣"} <b>${html(p.symbol)} · ${long ? "BUY" : "SHORT"}</b> · score <b>${scoreText(score)}/10</b>`;
+  const head = `${long ? "🟢" : "🟣"} <b>${html(p.symbol)} · ${long ? "BUY" : "SHORT"}</b> · score <b>${scoreText(score)}/10</b>${rough ? " (rough)" : ""}`;
   const lines = [
     head,
     long ? `💵 Buy near <b>${usd(p.entryHigh)}</b>` : `💵 Sell short near <b>${usd(p.entryLow)}</b>`,
