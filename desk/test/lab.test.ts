@@ -17,12 +17,14 @@ import { runSetup } from "../src/engine/setups.ts";
 import { holdsOf } from "../src/flow/review.ts";
 import { replay } from "../src/lab/backtest.ts";
 import { councilVote, councilWeekly, formCouncil, loadCouncil, type Member } from "../src/lab/council.ts";
+import { diagnose } from "../src/lab/doctor.ts";
 import {
   type Candidate,
   harshCosts,
   LAB,
   type LabGroup,
   type LabReport,
+  lockFrom,
   lookAheadCheck,
   refinements,
   regimeLookup,
@@ -282,8 +284,37 @@ test("a small lab run records every try, judges with every try counted, and is q
     assert.ok(c.verdict === "survivor" || c.reason.length > 0);
     assert.ok(c.oos.from >= g.testFrom);
   }
-  for (const c of report.survivors) assert.equal(c.verdict, "survivor");
+  for (const c of report.survivors) {
+    assert.equal(c.verdict, "survivor");
+    assert.ok(
+      (c.lock.avgR ?? 0) > 0 && c.lock.trades >= LAB.minLockTrades,
+      "survivors win in the lock box too",
+    );
+  }
+  for (const c of report.candidates) assert.equal(c.pick.trades + c.lock.trades, c.oos.trades);
   assert.ok(seconds < 60, `took ${seconds}s`);
+});
+
+test("the lock box is the newest 12 months, or half the out-of-sample span when that is short", () => {
+  assert.equal(lockFrom({ testFrom: "2018-01-01", to: "2025-12-31" }), "2024-12-31");
+  assert.equal(lockFrom({ testFrom: "2025-01-01", to: "2026-01-01" }), "2025-07-02");
+});
+
+test("every Doctor replay is logged as a try", () => {
+  const ledger = new Ledger(":memory:");
+  const r = libraryRecipe(strategy("donchian-20") as (typeof STRATEGIES)[number], "long");
+  const g = group();
+  const dates = g.calendar.filter((d) => d >= g.testFrom).slice(0, 12);
+  const graded = dates.map((d) => ({ worst: { fill: 1, tradeDate: d, r: 0 } }));
+  const fake = Object.assign(Object.create(Ledger.prototype), {
+    graded: () => graded,
+    addTrial: (t: Parameters<Ledger["addTrial"]>[0]) => ledger.addTrial(t),
+  }) as Ledger;
+  const d = diagnose({ recipe: r, ledger: fake, series: g.series, regimeBars: null, config: g.config });
+  assert.ok(d);
+  const trials = ledger.trials();
+  assert.ok(trials.length >= 2, "the recipe as it is plus its one-change variants");
+  assert.ok(trials.every((t) => t.kind === "doctor"));
 });
 
 // --- The council ---
@@ -332,6 +363,8 @@ function candidate(name: string, setup: string): Candidate {
     kind: "single",
     allTrades: 60,
     oos: { trades: 40, avgR: 0.2, totalR: 8, winRate: 0.5, maxDrawdownR: 3, from: "2022-01-01" },
+    pick: { trades: 28, avgR: 0.2 },
+    lock: { trades: 12, avgR: 0.2, from: "2023-01-01" },
     regimes: ["bull"],
     byRegime: {
       bull: { trades: 40, avgR: 0.2 },

@@ -436,5 +436,23 @@
     "change": "changed",
     "what": "A champion benched by the kill rule is reinstated only once it is also back within 8R of its best",
     "why": "Reinstatement looked only at its last 20 trades, so it could be benched and reinstated on alternate scans, restarting probation each time."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "The strategy lab keeps the newest 12 months as a lock box: team-ups, refinements and the best variant are chosen on the months before it, and a survivor must also make money in it",
+    "why": "Choosing on the same months a rule is judged on makes luck look like skill."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "Every one-change replay the Doctor runs now goes to the trial ledger",
+    "why": "The luck haircut should count every variant tried, not only the lab's."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "League promotion also needs a hold-out deflated Sharpe of 90% counting every variant ever bred",
+    "why": "Every variant is tested on the same newest six months, so the best of many can win by luck."
   }
 ]

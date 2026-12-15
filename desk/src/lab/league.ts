@@ -4,7 +4,7 @@ import type { Bar, DeskConfig, Genes, Recipe, RecipeStatus } from "../core/types
 import { startProbation } from "../flow/probation.ts";
 import { replay } from "./backtest.ts";
 import { type MonteCarloResult, monteCarlo } from "./montecarlo.ts";
-import { seeded } from "./stats.ts";
+import { deflatedSharpe, seeded } from "./stats.ts";
 import { addMonths } from "./walkforward.ts";
 
 /**
@@ -25,6 +25,11 @@ export const LEAGUE = {
   minHoldoutTrades: 30,
   /** How far a challenger must beat the champion on the hold-out, in R a trade. */
   promoteMarginR: 0.1,
+  /**
+   * Every variant ever bred is tested on the same newest months, so the best of many looks good by luck.
+   * A challenger's hold-out deflated Sharpe, with every variant counted, must reach this.
+   */
+  promoteDsr: 0.9,
   /** Share of Monte Carlo runs with a positive average a challenger needs to be promoted. */
   promoteMcShare: 0.7,
   /** Below this share, with a losing hold-out, a challenger is retired. */
@@ -60,7 +65,8 @@ export interface LeagueRow {
   name: string;
   side: "long" | "short";
   status: RecipeStatus;
-  holdout: { trades: number; avgR: number | null };
+  /** dsr: the chance the hold-out edge is real, with every variant ever bred counted (null: too few trades). */
+  holdout: { trades: number; avgR: number | null; dsr?: number | null };
   mc: Pick<MonteCarloResult, "medianAvgR" | "positiveShare" | "p10AvgR">;
   forward: { graded: number; avgR: number | null };
 }
@@ -243,7 +249,14 @@ export function runLeague(opts: {
       name: r.name,
       side: r.genes.side,
       status: r.status,
-      holdout: { trades: held.length, avgR: avg(held.map((t) => t.worst.r)) },
+      holdout: {
+        trades: held.length,
+        avgR: avg(held.map((t) => t.worst.r)),
+        dsr: holdoutDsr(
+          held.map((t) => t.worst.r),
+          variants.length + 1,
+        ),
+      },
       mc: { medianAvgR: mc.medianAvgR, positiveShare: mc.positiveShare, p10AvgR: mc.p10AvgR },
       forward: { graded: fwd.length, avgR: avg(fwd) },
     };
@@ -323,6 +336,12 @@ export function runLeague(opts: {
   return { table, changes };
 }
 
+/** The hold-out deflated Sharpe with `trials` variants counted, rounded, or null when too few trades. */
+export function holdoutDsr(rs: readonly number[], trials: number): number | null {
+  const d = deflatedSharpe(rs, Math.max(1, trials));
+  return d ? Math.round(d.probability * 1000) / 1000 : null;
+}
+
 /** A challenger beats the champion only by a clear margin on unseen months, on synthetic histories too. */
 function beats(c: LeagueRow, champ: LeagueRow, recipe?: Recipe): boolean {
   // A School variant was shaped on its parent's recent weeks, which the hold-out also covers. Its final
@@ -334,6 +353,7 @@ function beats(c: LeagueRow, champ: LeagueRow, recipe?: Recipe): boolean {
   }
   if (c.holdout.trades < LEAGUE.minHoldoutTrades || c.holdout.avgR === null) return false;
   if (c.holdout.avgR < (champ.holdout.avgR ?? 0) + LEAGUE.promoteMarginR) return false;
+  if ((c.holdout.dsr ?? 0) < LEAGUE.promoteDsr) return false;
   if ((c.mc.positiveShare ?? 0) < LEAGUE.promoteMcShare) return false;
   if ((c.mc.medianAvgR ?? 0) <= (champ.mc.medianAvgR ?? Number.NEGATIVE_INFINITY)) return false;
   if (c.forward.graded >= 20 && (c.forward.avgR ?? 0) < (champ.forward.avgR ?? 0)) return false;
