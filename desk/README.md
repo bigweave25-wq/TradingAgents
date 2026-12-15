@@ -307,7 +307,8 @@ code, a line count and the last lines with every symbol and number masked. The l
 notes and own fills) is cached between runs encrypted with `LEDGER_BACKUP_PASSPHRASE`, because
 pull-request runs can read a public repository's caches. Without that secret nothing is cached: the
 run fails red and says why, so set it. Old plain caches named `desk-ledger-...` from before the switch
-can be deleted under Actions > Caches once a run has saved an encrypted one. The code and the paper ideas on the dashboard stay public.
+are deleted by the workflow itself once a run on main has saved an encrypted one (the `desk-vault-...`
+caches); don't delete those by hand. The code and the paper ideas on the dashboard stay public.
 
 No alerts are made on market holidays or weekends (`src/core/calendar.ts` knows the NYSE calendar,
 and early closes move the out-by time to 15 minutes before a 1 PM ET close); grading still runs. A
