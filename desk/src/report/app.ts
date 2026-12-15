@@ -70,6 +70,8 @@ export interface AppStrategy {
 
 export interface AppFeed {
   updated_at: string;
+  /** The Chief's check: when the desk should next have run, and any problems it found. */
+  health: { nextUpdateBy: string; problems: string[] } | null;
   cutoff: { session: string; time: string; zone: string; label: string };
   market: string | null;
   limits: { alertsPerDay: number; riskPerTradePct: number };
@@ -159,6 +161,8 @@ export interface AppInput {
   /** Recent bars for the ideas shown, by symbol. */
   bars: ReadonlyMap<string, readonly Bar[]>;
   journal?: JournalFeed | null;
+  /** From the Chief (agents/chief.ts). */
+  health?: { nextUpdateBy: string; problems: readonly string[] } | null;
   now?: Date;
 }
 
@@ -272,6 +276,9 @@ export function appFeed(input: AppInput): AppFeed {
     },
     lesson: lessonOf(graded),
     journal: input.journal ?? null,
+    health: input.health
+      ? { nextUpdateBy: input.health.nextUpdateBy, problems: [...input.health.problems] }
+      : null,
   };
 }
 

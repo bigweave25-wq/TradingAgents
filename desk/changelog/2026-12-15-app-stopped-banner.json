@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "The phone app shows a red banner when the desk has stopped running (its data is older than the Chief's next-run time), with how to switch the schedule back on, and an amber banner with the Chief's first problem; Advanced lists every problem",
+  "why": "The scheduled runs had never fired and nothing said so: the Chief can only report when something runs, so the app now checks on its own."
+}

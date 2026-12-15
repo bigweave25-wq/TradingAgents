@@ -341,20 +341,21 @@ async function main(): Promise<number> {
             yardsticks: benchmarks(ledger),
           }),
         );
+        const health = chiefHealth({
+          ledger,
+          config,
+          recipes,
+          tickets: ledger.tickets(),
+          spy,
+          ai: aiDesk(ledger, config),
+        });
         // Paper results only, for other apps to read. Your own fills are never in it.
         writeFileSync(
           join(dir, "desk.json"),
           `${JSON.stringify(
             {
               ...deskFeed(ledger.tickets(), config, spy),
-              health: chiefHealth({
-                ledger,
-                config,
-                recipes,
-                tickets: ledger.tickets(),
-                spy,
-                ai: aiDesk(ledger, config),
-              }),
+              health,
             },
             null,
             2,
@@ -395,6 +396,7 @@ async function main(): Promise<number> {
               const w = currentWeights(ledger);
               return journalFeed(ledger, w.weights, w.fittedOn);
             })(),
+            health,
           }),
         );
         console.log(`Dashboard written to ${join(dir, "index.html")}, phone app to ${join(dir, "app")}`);

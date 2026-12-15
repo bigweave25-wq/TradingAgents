@@ -162,3 +162,28 @@ test("the app's own code reads only its own data and cannot trade", () => {
     for (const f of fetches) assert.ok(/^"app\.json"|^e\.request/.test(f ?? ""), `${name} fetches ${f}`);
   }
 });
+
+test("the app gets the Chief's next-run time and problems, so it can tell when the desk has stopped", () => {
+  const ledger = new Ledger(":memory:");
+  const feed = appFeed({
+    ideas: [],
+    graded: [],
+    tickets: [],
+    config: CONFIG,
+    spy: SPY,
+    ivan: [],
+    market: null,
+    bars: new Map(),
+    health: {
+      nextUpdateBy: "2024-08-12T13:00:00.000Z",
+      problems: ["The morning scan did not run on 2024-08-09."],
+    },
+    now: new Date("2024-08-10T12:00:00Z"),
+  });
+  assert.equal(feed.health?.nextUpdateBy, "2024-08-12T13:00:00.000Z");
+  assert.deepEqual(feed.health?.problems, ["The morning scan did not run on 2024-08-09."]);
+  assert.equal(build(ledger).health, null);
+  const js = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(js, /function healthBanner/);
+  assert.match(js, /The desk has stopped running/);
+});

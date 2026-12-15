@@ -515,3 +515,18 @@ a.linkcard {
   font-size: 0.85em;
   min-width: 0;
 }
+.banner {
+  margin: 0 16px 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  font-size: 0.95em;
+}
+.banner.bad {
+  border-color: var(--stop);
+  background: color-mix(in srgb, var(--stop) 16%, transparent);
+}
+.banner.warn {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
