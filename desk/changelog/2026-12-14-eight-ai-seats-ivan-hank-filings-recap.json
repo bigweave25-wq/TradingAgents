@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Eight AI seats (Ivan, Hank, filings, recap, Doctor, Coach, scout writer, Chief's memo), off until ANTHROPIC_API_KEY is set",
+  "why": "Plain-words notes on top of the code bots, labeled AI draft, under a $25 monthly budget cap; none of them can place or approve a trade."
+}

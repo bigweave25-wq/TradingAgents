@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Copy-ready order ticket on every alert",
+  "why": "The plan goes into your app whole, with the stop and targets, so nothing is left to memory."
+}

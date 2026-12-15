@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "A champion benched by the kill rule is reinstated only once it is also back within 8R of its best",
+  "why": "Reinstatement looked only at its last 20 trades, so it could be benched and reinstated on alternate scans, restarting probation each time."
+}

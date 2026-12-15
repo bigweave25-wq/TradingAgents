@@ -372,7 +372,9 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   news and filings are read only at scan time, and the lab uses no news at all (a gap on heavy volume
   stands in for it), so nothing is used before it was published. Stops, targets and size come from code
   only: AI agents can veto or comment but never set them.
-- **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
+- **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog/`, one small JSON file per change
+  (`<date>-<short-name>.json` with `date`, `change` (added, changed or removed), `what` and `why`), so pull
+  requests made side by side never collide on it.
 
 ## Strategy lab and council
 

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScoutLead } from "../agents/scout.ts";
 import { type Benchmark, benchText } from "../lab/benchmarks.ts";
@@ -6,7 +6,10 @@ import type { CouncilBoard, CouncilChange } from "../lab/council.ts";
 import { type LabReport, MARKET_LABEL } from "../lab/lab.ts";
 import type { LeagueChange, LeagueTable } from "../lab/league.ts";
 
-/** A hand-written change to the desk, from desk/changelog.json. */
+/**
+ * A hand-written change to the desk: one file per change in desk/changelog/, named
+ * <date>-<short-slug>.json, so pull requests built side by side never edit the same file.
+ */
 export interface CodeChange {
   date: string;
   change: "added" | "changed" | "removed";
@@ -14,8 +17,16 @@ export interface CodeChange {
   why: string;
 }
 
-export function loadChangelog(path = join(import.meta.dirname, "..", "..", "changelog.json")): CodeChange[] {
-  return JSON.parse(readFileSync(path, "utf8")) as CodeChange[];
+export const CHANGELOG_DIR = join(import.meta.dirname, "..", "..", "changelog");
+
+/** Every change, newest first (by date, then by file name within a day). */
+export function loadChangelog(dir = CHANGELOG_DIR): CodeChange[] {
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".json"))
+    .sort()
+    .reverse()
+    .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as CodeChange)
+    .sort((a, b) => b.date.localeCompare(a.date));
 }
 
 const esc = (s: string) =>

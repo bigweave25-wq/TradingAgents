@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "The weekly overseer checks Claude's patch in a job with no write token, and refuses changes to the paper-only guard",
+  "why": "Its tests are code Claude wrote; they ran beside a token that could push to main. Outsiders' scout text is also kept out of what Claude reads."
+}

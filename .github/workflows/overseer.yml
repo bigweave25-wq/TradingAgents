@@ -96,13 +96,14 @@ jobs:
           prompt: |
             You are the weekly overseer of a paper-trading desk in this repository (desk/). The desk's
             Chief already sends the owner a weekly memo, so do not write one. Your only job is to propose
-            fixes. Read desk/README.md, desk/docs/self-improvement.md and desk/changelog.json, then this
+            fixes. Read desk/README.md, desk/docs/self-improvement.md and desk/changelog/, then this
             week's public results in overseer-input/ (desk.json, index.html, league.html).
 
             Look for at most two problems the evidence shows clearly: a bug, a check that misses, a
             strategy that keeps losing over 30 or more graded trades, a result that contradicts the docs.
-            Fix each with the smallest change and a test, and add an entry to desk/changelog.json
-            ("change" is added, changed or removed). Run "npm run -s typecheck" and
+            Fix each with the smallest change and a test, and add one new file per fix in desk/changelog/,
+            named <date>-<short-name>.json, holding {"date", "change", "what", "why"} ("change" is
+            added, changed or removed). Run "npm run -s typecheck" and
             "npm run -s test:desk" after each change. If nothing clearly needs fixing, change nothing:
             no pull request is opened then, and that is a fine outcome.
 

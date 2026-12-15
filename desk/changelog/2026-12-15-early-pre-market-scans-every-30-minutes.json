@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "Early pre-market scans every 30 minutes instead of 15",
+  "why": "Trading is thin from 1 to 5 AM MT; the scans from 5:30 AM to the close stay every 15 minutes."
+}

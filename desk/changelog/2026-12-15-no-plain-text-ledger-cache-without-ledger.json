@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "No plain-text ledger cache: without LEDGER_BACKUP_PASSPHRASE the run fails red instead",
+  "why": "Pull-request runs in a public repository can read caches, and the ledger holds taps, notes and fills."
+}

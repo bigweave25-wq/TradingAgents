@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "changed",
+  "what": "Crypto profit and loss with fractional quantities",
+  "why": "The audit found that half of a position under 2 coins rounded to zero at target 1, so the crypto record showed the wrong P&L."
+}

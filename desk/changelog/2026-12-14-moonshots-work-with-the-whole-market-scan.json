@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "changed",
+  "what": "Moonshots work with the whole-market scan; the high-conviction extra is per session, with at most 3 tries of Ivan",
+  "why": "The audit found Mo's names were skipped once every stock was scanned, a late hand-run scan could allow a second extra, and the search for the extra could make many paid AI calls."
+}
