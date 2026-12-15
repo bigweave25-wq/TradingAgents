@@ -42,6 +42,31 @@ export function trendSeries(bars: readonly Bar[], days: number): Map<string, "up
   return out;
 }
 
+/**
+ * The three-step dial, lab only: "caution" while the two-step dial hasn't turned yet but SPY is on the
+ * wrong side of its average (an uptrend that dipped under it, or a downtrend that climbed back over it).
+ * In caution neither side goes first and longs are sized down, with no daily cap. Live alerts keep the
+ * two-step dial until `npm run desk -- dial-test` shows this one doing better (src/lab/dialTest.ts).
+ */
+export type Dial3 = "up" | "caution" | "down";
+
+export function threeStepSeries(bars: readonly Bar[], days: number): Map<string, Dial3> {
+  const two = trendSeries(bars, days);
+  const out = new Map<string, Dial3>();
+  let sum = 0;
+  for (let i = 0; i < bars.length; i++) {
+    const bar = bars[i] as Bar;
+    sum += bar.close;
+    if (i >= days) sum -= (bars[i - days] as Bar).close;
+    const trend = two.get(bar.date);
+    if (!trend) continue;
+    const average = sum / days;
+    const against = trend === "up" ? bar.close < average : bar.close > average;
+    out.set(bar.date, against ? "caution" : trend);
+  }
+  return out;
+}
+
 /** The regime as of the last bar on or before `date`, or null without enough history. */
 export function regimeOn(symbol: string, bars: readonly Bar[], days: number, date: string): Regime | null {
   let end = bars.length;

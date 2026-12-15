@@ -8,6 +8,7 @@ import { completedBars, dayLabel, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { savedSector } from "../data/sec.ts";
 import { rangeLine } from "../engine/range.ts";
 import { type Idea, runSetup } from "../engine/setups.ts";
 import type { ExecutionAdapter } from "../exec/adapter.ts";
@@ -15,6 +16,7 @@ import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts"
 import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
+import { carriedPositions, linkedTo, type Position } from "../risk/linked.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { formatAlert } from "./alert.ts";
@@ -183,6 +185,12 @@ export async function morningScan(opts: {
   const state = deskState(ledger, config, session, now, holdOf);
   if (regime) state.trend = regime.trend;
   const byId = new Map(recipes.map((r) => [r.id, r]));
+  // Open positions, for the linked-trade check: carried multi-day trades, plus today's alerts as issued.
+  const open: Position[] = carriedPositions(
+    ledger,
+    session,
+    holdsOf([...recipes, ...councilRecipes(ledger)]),
+  );
 
   // The trend dial: ideas on the trend's side get the day's alerts first.
   for (const idea of trendFirst(ricoPropose(bars, recipes), regime)) {
@@ -213,6 +221,7 @@ export async function morningScan(opts: {
       continue;
     }
     const mood = regime ? regimeVeto(proposal.side, regime, state.longsToday ?? 0) : null;
+    const link = linkedTo(proposal, open, bars, (s) => savedSector(ledger, s), config.risk.maxCorrelation);
     const ctx: AlertContext = {
       ledger,
       config,
@@ -224,7 +233,7 @@ export async function morningScan(opts: {
       ...(opts.ai ? { ai: opts.ai } : {}),
     };
     const extra =
-      !ruling.approved && !mood && budgetOnly(ruling)
+      !ruling.approved && !mood && !link && budgetOnly(ruling)
         ? await highConvictionExtra(ctx, proposal, bars.get(proposal.symbol) ?? [])
         : null;
     if (extra) {
@@ -237,9 +246,10 @@ export async function morningScan(opts: {
         recipe,
       });
       state.alertsToday++;
+      open.push(proposal);
       continue;
     }
-    if (!ruling.approved || mood) {
+    if (!ruling.approved || mood || link) {
       ledger.addProposal(proposal, ruling.shares, "vetoed");
       if (ruling.vetoes.length)
         ledger.addVerdict({
@@ -249,7 +259,11 @@ export async function morningScan(opts: {
           reason: ruling.vetoes.join("; "),
         });
       if (mood) ledger.addVerdict({ proposalId: proposal.id, by: "hank", kind: "veto", reason: mood });
-      result.vetoed.push({ proposal, reasons: [...ruling.vetoes, ...(mood ? [mood] : [])] });
+      if (link) ledger.addVerdict({ proposalId: proposal.id, by: "risk-desk", kind: "veto", reason: link });
+      result.vetoed.push({
+        proposal,
+        reasons: [...ruling.vetoes, ...(mood ? [mood] : []), ...(link ? [link] : [])],
+      });
       continue;
     }
 
@@ -262,6 +276,7 @@ export async function morningScan(opts: {
       { recipeName: recipe?.name ?? proposal.recipeId, agents: "Rico", recipe },
     );
     state.alertsToday++;
+    open.push(proposal);
   }
 
   // The council: the strategy lab's survivors vote in shadow on the same bars.

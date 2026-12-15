@@ -40,7 +40,7 @@ export interface DeskState {
   /** Recipes on probation (flow/probation.ts): their alerts are sized at half. */
   probation?: ReadonlySet<string>;
   /** The trend dial (risk/regime.ts): in a downtrend, longs are sized down and counted. */
-  trend?: "up" | "down";
+  trend?: "up" | "down" | "caution";
   /** Long alerts already out today. */
   longsToday?: number;
   killSwitch: boolean;
@@ -138,7 +138,8 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays
     if (byCash === 0 && byRisk > 0 && byPosition > 0)
       vetoes.push(`no cash left: $${Math.round(state.capitalInUse ?? 0)} is already in open paper trades`);
     if (state.probation?.has(p.recipeId)) shares = Math.floor(shares * PROBATION.sizeFactor);
-    if (state.trend === "down" && p.side === "long") shares = Math.floor(shares * LONG_SIZE_BELOW_TREND);
+    if ((state.trend === "down" || state.trend === "caution") && p.side === "long")
+      shares = Math.floor(shares * LONG_SIZE_BELOW_TREND);
     if (shares === 0 && byCash > 0) vetoes.push("the account is too small for even one share at this risk");
   }
   return {
