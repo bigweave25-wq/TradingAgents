@@ -48,6 +48,13 @@ export interface Genes {
    * hold the stop follows the best close by the planned risk. The stop always stands. Graded only for now.
    */
   exit?: "targets" | "time" | "trail";
+  /**
+   * Multi-day holds: once a session has gone this many R your way, the stop moves to the entry from the
+   * next session on (a break-even stop). Within one day the order is unknown, so it never acts the same day.
+   */
+  breakEvenR?: number;
+  /** Half size when the stock opens past the entry range (a gapper): half the risk, half the R. */
+  gapHalf?: true;
   /** Strategy-library settings (lab/library.ts), by name, e.g. { rsiBelow: 10 }. */
   params?: Record<string, number>;
   /** A team-up (lab/library.ts): library strategies that must all fire on the same stock and side. */
@@ -108,6 +115,10 @@ export interface Proposal {
   anchor?: "open" | "pullback";
   /** "time" or "trail": no targets (see Genes.exit). */
   exit?: "time" | "trail";
+  /** See Genes.breakEvenR. */
+  breakEvenR?: number;
+  /** See Genes.gapHalf. */
+  gapHalf?: true;
 }
 
 export type VerdictKind = "approve" | "veto" | "comment";
@@ -153,6 +164,13 @@ export interface Outcome {
   r: number;
   /** Paper profit or loss in dollars, after costs, for the size the Risk Desk gave. */
   pnl: number;
+  /**
+   * The trade autopsy, in R from the fill, on the bars it was held (daily bars: the order within a day
+   * is unknown, so the best price may have come after the stop). mfeR: the furthest it went your way.
+   * maeR: the furthest it went against you, up to the exit. Absent on older grades.
+   */
+  mfeR?: number | null;
+  maeR?: number | null;
 }
 
 export interface RiskLimits {

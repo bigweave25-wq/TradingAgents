@@ -61,6 +61,17 @@ export const ONE_CHANGES: readonly { label: string; apply: (g: Genes) => Genes |
     label: "longer breakout look-back (+5 days)",
     apply: (g) => ({ ...g, breakoutLookback: g.breakoutLookback + 5 }),
   },
+  // From the trade autopsy: exits that keep more of the best price, and less risk on gappers.
+  {
+    label: "break-even stop after +1R (held 3+ days)",
+    apply: (g) => (g.breakEvenR ? null : { ...g, breakEvenR: 1, holdDays: Math.max(3, g.holdDays ?? 1) }),
+  },
+  {
+    label: "trailing stop instead of targets (held 3+ days)",
+    apply: (g) =>
+      g.exit === "trail" ? null : { ...g, exit: "trail", holdDays: Math.max(3, g.holdDays ?? 1) },
+  },
+  { label: "half size on gappers", apply: (g) => (g.gapHalf ? null : { ...g, gapHalf: true }) },
 ];
 
 function round(x: number): number {
