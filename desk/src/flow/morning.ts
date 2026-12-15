@@ -15,6 +15,7 @@ import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts"
 import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
+import { flips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position } from "../risk/linked.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
@@ -33,7 +34,8 @@ export interface ScanResult {
   /** The paper ticket filed for each alert, in the same order. */
   tickets: OrderTicket[];
   /** Champion ideas the Risk Desk turned down, with why. */
-  vetoed: { proposal: Proposal; reasons: string[] }[];
+  /** flips: what would have made each check say yes (risk/flip.ts), a learning aid only. */
+  vetoed: { proposal: Proposal; reasons: string[]; flips?: string[] }[];
   /** Challengers' ideas, logged in shadow. */
   shadow: number;
   /** Ideas already logged by an earlier scan of the same session. */
@@ -262,6 +264,12 @@ export async function morningScan(opts: {
       result.vetoed.push({
         proposal,
         reasons: [...ruling.vetoes, ...(mood ? [mood] : []), ...(link ? [link] : [])],
+        flips: [
+          ...flips(proposal, state, config, holdOf(proposal.recipeId), regime),
+          ...(link
+            ? ["Risk Desk: no open trade it moves closely with (close or skip the linked one first)"]
+            : []),
+        ],
       });
       continue;
     }
@@ -545,7 +553,10 @@ function writeAlertFile(dir: string, session: string, alerts: readonly Alert[], 
   if (result.vetoed.length) {
     lines.push("## Turned down by the Risk Desk", "");
     for (const v of result.vetoed)
-      lines.push(`- ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
+      lines.push(
+        `- ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`,
+        ...(v.flips ?? []).map((f) => `  - would flip it: ${f}`),
+      );
     lines.push("");
   }
   writeFileSync(path, lines.join("\n"));

@@ -80,6 +80,12 @@ Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `con
 | Linked trades (`src/risk/linked.ts`)                         | none on the same side as an open trade it moves with: daily returns correlated 0.8+ over 60 sessions, or 0.6+ in the same sector; also in the backtest |
 | Kill switch                                                  | `npm run desk -- kill`                                                                                                                                 |
 
+**What would flip a no.** Under each idea turned down, the morning's alert file and run output list, for
+each check that said no, the one change that would have made it say yes: a target that would pass, a
+stop close enough for one share, the session a cooldown ends, a day trade instead of a hold when the
+overnight limit is full, or where SPY would have to close for the trend dial. It is a learning aid only:
+nothing is resized, re-levelled or sent because of it.
+
 Two more checks sit beside the Risk Desk:
 
 - **The trend dial (Hank)**, `src/risk/regime.ts`: SPY against its 200-day average (`regime` in
