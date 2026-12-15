@@ -20,7 +20,13 @@ export interface DeskState {
   alertsToday: number;
   /** Moonshot alerts today, which have their own budget (counted apart from `alertsToday`). */
   moonshotsToday?: number;
+  /** Positions in the stock account carried over from earlier sessions (multi-day holds still on). */
   openTrades: number;
+  /**
+   * Dollars tied up in the stock account's positions: the carried ones plus today's alerts. A new trade
+   * gets only the cash that's left (no margin). Missing means none.
+   */
+  capitalInUse?: number;
   /** Symbols already alerted today: one entry per stock per day. */
   symbolsToday: ReadonlySet<string>;
   /** Symbols stopped out today: no re-entry. */
@@ -79,7 +85,11 @@ export function deskStop(state: DeskState, config: DeskConfig): string | null {
   return null;
 }
 
-export function rule(p: Proposal, state: DeskState, config: DeskConfig): RiskRuling {
+/**
+ * `holdDays`: sessions the idea would be held (1 for a day trade). A multi-day idea is held back while
+ * `maxOpenTrades` positions are already carried overnight.
+ */
+export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays = 1): RiskRuling {
   const r = config.risk;
   const watchOnly = deskStop(state, config);
   const vetoes: string[] = watchOnly ? [`watch-only: ${watchOnly}`] : [];
@@ -112,16 +122,24 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig): RiskRul
   const report = state.earnings?.get(p.symbol);
   if (report) vetoes.push(`${p.symbol} ${report}: no new trades around earnings`);
 
+  if (holdDays > 1 && state.openTrades >= r.maxOpenTrades)
+    vetoes.push(`${state.openTrades} trades are already held overnight (the limit is ${r.maxOpenTrades})`);
+
   // Size: lose `riskPerTradePct` of the account at the stop, never more than `maxPositionPct` of it in
-  // one stock, and no margin. Sized on the far end of the entry range, the worst fill allowed.
+  // one stock, and no margin: never more than the cash the open positions leave. Sized on the far end of
+  // the entry range, the worst fill allowed.
   let shares = 0;
   if (riskPerShare > 0 && far > 0) {
     const byRisk = Math.floor((state.equity * r.riskPerTradePct) / 100 / riskPerShare);
     const byPosition = Math.floor((state.equity * r.maxPositionPct) / 100 / far);
-    shares = Math.max(0, Math.min(byRisk, byPosition));
+    const cash = Math.max(0, state.equity - (state.capitalInUse ?? 0));
+    const byCash = Math.floor(cash / far);
+    shares = Math.max(0, Math.min(byRisk, byPosition, byCash));
+    if (byCash === 0 && byRisk > 0 && byPosition > 0)
+      vetoes.push(`no cash left: $${Math.round(state.capitalInUse ?? 0)} is already in open paper trades`);
     if (state.probation?.has(p.recipeId)) shares = Math.floor(shares * PROBATION.sizeFactor);
     if (state.trend === "down" && p.side === "long") shares = Math.floor(shares * LONG_SIZE_BELOW_TREND);
-    if (shares === 0) vetoes.push("the account is too small for even one share at this risk");
+    if (shares === 0 && byCash > 0) vetoes.push("the account is too small for even one share at this risk");
   }
   return {
     approved: vetoes.length === 0,

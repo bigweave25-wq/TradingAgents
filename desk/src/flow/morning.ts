@@ -178,7 +178,8 @@ export async function morningScan(opts: {
   const regime = result.regime;
 
   const runId = ledger.startRun("scan", `session after ${session}`);
-  const state = deskState(ledger, config, session, now);
+  const holdOf = holdsOf([...recipes, ...councilRecipes(ledger)]);
+  const state = deskState(ledger, config, session, now, holdOf);
   if (regime) state.trend = regime.trend;
   const byId = new Map(recipes.map((r) => [r.id, r]));
 
@@ -193,7 +194,7 @@ export async function morningScan(opts: {
       id: `${idea.basedOn}:${idea.symbol}:${idea.recipeId}`,
       runId,
     };
-    const ruling = rule(proposal, state, config);
+    const ruling = rule(proposal, state, config, holdOf(proposal.recipeId));
     result.watchOnly ??= ruling.watchOnly;
 
     const benched = idea.recipeStatus === "champion" && isBenched(ledger, idea.recipeId);
@@ -444,6 +445,9 @@ export async function issueAlert(
   result.tickets.push(ticket);
   result.cases.push(against);
   (state.symbolsToday as Set<string>).add(proposal.symbol);
+  // The cash this position ties up: later ideas today get only what's left.
+  const far = proposal.side === "long" ? proposal.entryHigh : proposal.entryLow;
+  state.capitalInUse = (state.capitalInUse ?? 0) + alert.shares * far;
   return alert;
 }
 
