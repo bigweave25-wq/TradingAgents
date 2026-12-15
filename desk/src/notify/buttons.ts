@@ -6,12 +6,20 @@
 import type { Ledger } from "../core/db.ts";
 import type { Alert } from "../core/types.ts";
 import { realVsPaper, scorecardText } from "../report/scorecard.ts";
-import { type Buttons, CAPTION_MAX, type Telegram, type TgMessage, type TgUpdate } from "./telegram.ts";
+import { alertButtons } from "./fancy.ts";
+import {
+  type Button,
+  type Buttons,
+  CAPTION_MAX,
+  type Telegram,
+  type TgMessage,
+  type TgUpdate,
+} from "./telegram.ts";
 
 /** The alert ID the test alert's buttons point at. Taps on it are answered but change nothing. */
 export const TEST_ALERT_ID = "test";
 
-const ALERT_BUTTONS: Buttons = [
+const ALERT_BUTTONS: Button[] = [
   ["Paper trade it", "take"],
   ["Pass", "pass"],
   ["Kill switch", "kill"],
@@ -30,17 +38,49 @@ export interface ButtonDesk {
 
 const symbolOf = (alertId: string) => alertId.split(":")[2] ?? alertId;
 
+/** The alert's Open card and Details row, kept when its tap buttons change. */
+function linkRowOf(message: TgMessage): Button[] {
+  const row = message.reply_markup?.inline_keyboard?.[1] ?? [];
+  return row.map((b) => (b.url ? { text: b.text, url: b.url } : ([b.text, b.callback_data ?? ""] as Button)));
+}
+
+/** New tap buttons for an alert, with its Open card and Details row still under them. */
+const withLinks = (message: TgMessage, taps: Button[]): Buttons => {
+  const links = linkRowOf(message);
+  return links.length ? [taps, links] : taps;
+};
+
+/** The dressed-up form of an alert: a Telegram HTML caption and the app link for its Open card button. */
+export interface Fancy {
+  html: string;
+  link: string | null;
+}
+
+/** Where an alert's full text is kept for its Details button. */
+const detailKey = (alertId: string) => `details:${alertId}`;
+
 /**
  * Sends one alert with its buttons and remembers which message carries it. With a chart card it goes
  * as a photo with the alert as the caption; an alert longer than a caption allows has its last lines
- * sent right after as a reply, so nothing is cut.
+ * sent right after as a reply, so nothing is cut. With `fancy`, the caption is the short HTML one and
+ * the full text waits behind a Details button, with Open card beside it.
  */
 export async function sendAlert(
   desk: ButtonDesk,
   alertId: string,
   text: string,
   card?: Uint8Array | null,
+  fancy?: Fancy | null,
 ): Promise<void> {
+  if (fancy && fancy.html.length <= CAPTION_MAX) {
+    desk.ledger.setState(detailKey(alertId), text);
+    const buttons = alertButtons(ALERT_BUTTONS, fancy.link);
+    const messageId = card
+      ? await desk.bot.sendPhoto(desk.chatId, card, fancy.html, buttons, true)
+      : await desk.bot.send(desk.chatId, fancy.html, { buttons, html: true });
+    desk.ledger.addAlertMessage(desk.chatId, messageId, alertId, "alert");
+    return;
+  }
   if (!card) {
     const messageId = await desk.bot.send(desk.chatId, text, { buttons: ALERT_BUTTONS });
     desk.ledger.addAlertMessage(desk.chatId, messageId, alertId, "alert");
@@ -66,13 +106,15 @@ export function splitCaption(text: string): { caption: string; rest: string } {
 }
 
 /**
- * Sends the morning's alerts, each with its chart card when `cardFor` can draw one. A card that fails
- * is reported and the alert goes as text; a failed send is reported and never stops the rest.
+ * Sends the morning's alerts, each with its chart card when `cardFor` can draw one and its dressed-up
+ * caption when `fancyFor` can write one. A card or caption that fails is reported and the alert goes
+ * without it (plain text at worst); a failed send is reported and never stops the rest.
  */
 export async function sendAlerts(
   desk: ButtonDesk,
   alerts: Alert[],
   cardFor?: (alert: Alert) => Promise<Uint8Array>,
+  fancyFor?: (alert: Alert) => Promise<Fancy | null>,
 ): Promise<{ sent: number; errors: string[] }> {
   const errors: string[] = [];
   let sent = 0;
@@ -85,8 +127,16 @@ export async function sendAlerts(
         errors.push(`${symbolOf(a.id)}: no chart card (${(error as Error).message}); sent as text`);
       }
     }
+    let fancy: Fancy | null = null;
+    if (fancyFor) {
+      try {
+        fancy = await fancyFor(a);
+      } catch (error) {
+        errors.push(`${symbolOf(a.id)}: plain caption (${(error as Error).message})`);
+      }
+    }
     try {
-      await sendAlert(desk, a.id, a.text, card);
+      await sendAlert(desk, a.id, a.text, card, fancy);
       sent++;
     } catch (error) {
       errors.push(`${symbolOf(a.id)}: ${(error as Error).message}`);
@@ -149,13 +199,25 @@ async function handleTap(
   const test = alertId === TEST_ALERT_ID;
 
   switch (tap.data) {
+    case "details": {
+      const detail = test
+        ? "Details works. On a real alert, this sends the alert's full text."
+        : (ledger.getState(detailKey(alertId)) ?? "This alert's details weren't saved.");
+      await bot.answerTap(tap.id, "Details below.");
+      await bot.send(chatId, detail);
+      return `details for ${symbol}`;
+    }
     case "take":
       if (test) {
         await bot.answerTap(tap.id, "Paper trade it works. On a real alert, this logs your paper trade.");
         return "test tap: Paper trade it";
       }
       ledger.addUserAction(alertId, "paper_trade");
-      await bot.setButtons(chatId, message.message_id, [["✓ Paper traded", "done"], KILL]);
+      await bot.setButtons(
+        chatId,
+        message.message_id,
+        withLinks(message, [["✓ Paper traded", "done"], KILL]),
+      );
       await bot.answerTap(tap.id, `Logged: you paper traded ${symbol}. Nothing is ordered.`);
       {
         const ask = await bot.send(
@@ -172,7 +234,7 @@ async function handleTap(
         return "test tap: Pass";
       }
       ledger.addUserAction(alertId, "pass");
-      await bot.setButtons(chatId, message.message_id, [["✓ Passed", "done"], KILL]);
+      await bot.setButtons(chatId, message.message_id, withLinks(message, [["✓ Passed", "done"], KILL]));
       await bot.answerTap(tap.id, `Logged: you passed on ${symbol}.`);
       const ask = await bot.send(
         chatId,
@@ -192,7 +254,7 @@ async function handleTap(
       }
       ledger.setState("kill_switch", "on");
       ledger.addUserAction(alertId, "kill");
-      await bot.setButtons(chatId, message.message_id, [KILLED]);
+      await bot.setButtons(chatId, message.message_id, withLinks(message, [KILLED]));
       await bot.answerTap(tap.id, "Kill switch ON. No more alerts.");
       await bot.send(
         chatId,

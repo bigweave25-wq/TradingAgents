@@ -141,12 +141,26 @@ function ideaCard(i) {
 }
 
 function today() {
-  const waiting = feed.today.filter((i) => i.status === "Waiting");
+  const waiting = feed.today.filter((i) => i.status === "Waiting" && !callOf(i));
+  const decided = feed.today.filter((i) => calls()[i.id]);
   const needs = waiting.length
     ? `<div class="card needs"><h3>Needs you</h3>
-${waiting.map((i) => `<div>Decide on <b>${esc(i.symbol)}</b> before the ${term("cutoff", "cutoff")} at ${clock(feed.cutoff.time)} ${esc(feed.cutoff.label)}</div>`).join("")}
+${waiting
+  .map(
+    (
+      i,
+    ) => `<div class="need"><div>Decide on <b>${esc(i.symbol)}</b> before the ${term("cutoff", "cutoff")} at ${clock(feed.cutoff.time)} ${esc(feed.cutoff.label)}</div>
+<div class="muted trade">${esc(tradeSentence(i))}</div>
+<div class="row"><button type="button" data-copy-trade="${esc(i.id)}" data-where="need">Copy trade</button><button type="button" class="ghost" data-call="took" data-id="${esc(i.id)}">I took it</button><button type="button" class="ghost" data-call="skipped" data-id="${esc(i.id)}">I skipped it</button></div>
+<div class="muted copied" data-copied="need-${esc(i.id)}"></div></div>`,
+  )
+  .join("")}
 <div class="muted">Cutoff: <span id="count" class="count"></span></div></div>`
-    : `<div class="card"><h3>Nothing needs you</h3><div class="muted">No open ideas waiting on a decision.</div></div>`;
+    : `<div class="card"><h3>Nothing needs you</h3><div class="muted">${
+        decided.length
+          ? decided.map((i) => `${esc(i.symbol)}: ${callLine(calls()[i.id])}`).join(" · ")
+          : "No open ideas waiting on a decision."
+      }</div></div>`;
   const market = feed.market ? `<p class="muted">Market: ${esc(feed.market)}</p>` : "";
   const ideas = feed.today.length
     ? feed.today.map(ideaCard).join("")
@@ -199,6 +213,31 @@ function ticketText(i) {
   ].join("\n");
 }
 
+// One plain sentence to paste into a broker's own assistant, e.g.
+// "Sell short NVDA near $122.00-$137.00, buy back at $100.00, stop out at $133.00".
+function tradeSentence(i) {
+  const range = `${usd(i.buyLow)}-${usd(i.buyHigh)}`;
+  return i.side === "long"
+    ? `Buy ${i.symbol} near ${range}, sell at ${usd(i.target)}, stop out at ${usd(i.stop)}`
+    : `Sell short ${i.symbol} near ${range}, buy back at ${usd(i.target)}, stop out at ${usd(i.stop)}`;
+}
+
+// Your own calls on each idea: took it or skipped it, and when. Kept on this phone only (the app
+// sends nothing anywhere), so nothing about your real trades reaches the public site.
+const calls = () => store.get("calls", {});
+const callOf = (i) => {
+  const c = calls()[i.id];
+  if (c) return c;
+  // No answer: the idea's cutoff passed without a tap.
+  const past =
+    i.session < feed.cutoff.session ||
+    (i.session === feed.cutoff.session && Date.now() > cutoffAt(feed.cutoff));
+  return past ? { choice: "none" } : null;
+};
+const CALL_WORDS = { took: "You took it", skipped: "You skipped it", none: "No answer" };
+const timeOf = (at) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const callLine = (c) => (c ? `${CALL_WORDS[c.choice]}${c.at ? ` at ${timeOf(c.at)}` : ""}` : "");
+
 function detail(id) {
   const i = [...feed.today, ...feed.recent].find((x) => x.id === id);
   if (!i) return `<p class="muted">That idea is no longer on the list.</p><a href="#today">Back to Today</a>`;
@@ -208,8 +247,23 @@ function detail(id) {
 <div class="status st-${i.status.replace(/ /g, "-")}">Status: ${esc(i.status)}</div></div>
 <div class="card"><h3>Case for</h3><div>${esc(i.reason)}</div></div>
 <div class="card"><h3>Case against</h3><div>${i.against ? esc(i.against) : "No objection was raised on this one."}</div></div>
-<div class="row"><button type="button" id="copy" data-id="${esc(i.id)}">Copy ticket numbers</button><span id="copied" class="muted"></span></div>
-<p class="muted">The copy is for typing into your own broker app yourself. This app never places an order. ${term("paper")}.</p>`;
+<div class="card"><h3>Copy the trade</h3><div class="trade">${esc(tradeSentence(i))}</div>
+<div class="row"><button type="button" data-copy-trade="${esc(i.id)}" data-where="detail">Copy trade</button><button type="button" class="ghost" id="copy" data-id="${esc(i.id)}">Copy ticket numbers</button></div>
+<div class="muted copied" data-copied="detail-${esc(i.id)}"></div><div id="copied" class="muted"></div></div>
+${yourCall(i)}
+<p class="muted">The copy is for pasting into your own broker app yourself. This app never places an order. ${term("paper")}.</p>`;
+}
+
+function yourCall(i) {
+  const c = callOf(i);
+  if (c)
+    return `<div class="card"><h3>Your call</h3><div>${callLine(c)}</div>${
+      calls()[i.id]
+        ? `<div class="row"><button type="button" class="ghost" data-call="undo" data-id="${esc(i.id)}">Undo</button></div>`
+        : ""
+    }</div>`;
+  return `<div class="card"><h3>Your call</h3><div class="row"><button type="button" class="ghost" data-call="took" data-id="${esc(i.id)}">I took it</button><button type="button" class="ghost" data-call="skipped" data-id="${esc(i.id)}">I skipped it</button></div>
+<div class="muted">Saved on this phone only.</div></div>`;
 }
 
 function spark(points) {
@@ -267,7 +321,29 @@ function score() {
     ? `<div class="card"><h3>Record</h3><div>${s.graded} graded · wins ${Math.round(s.winRate * 100)}% · average ${s.avgR >= 0 ? "+" : ""}${s.avgR}${term("R", "R")}</div></div>`
     : `<p class="muted">Win rate and averages appear after 10 graded trades (${s.graded} so far), so a lucky start doesn't look like a record.</p>`;
   return `${party}<div class="card"><h3>Road to 50 graded trades</h3><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${s.gate.target}" aria-valuenow="${done}"><span style="width:${share}%"></span></div>
-<div class="muted">${done} of ${s.gate.target} · the ${term("gate", "money gate")} needs all ${s.gate.target} and a win over SPY</div></div>${vs}${statsCard}`;
+<div class="muted">${done} of ${s.gate.target} · the ${term("gate", "money gate")} needs all ${s.gate.target} and a win over SPY</div></div>${vs}${statsCard}${callsCard()}`;
+}
+
+// Took vs skipped: how many of each, and how the paper version of each group did once graded.
+function callsCard() {
+  const groups = { took: [], skipped: [], none: [] };
+  for (const i of [...feed.today, ...feed.recent]) {
+    const c = callOf(i);
+    if (c) groups[c.choice].push(i);
+  }
+  if (!groups.took.length && !groups.skipped.length) return "";
+  const line = (k) => {
+    const g = groups[k];
+    const graded = g.filter((i) => i.r !== null);
+    const avg = graded.length ? graded.reduce((a, i) => a + i.r, 0) / graded.length : null;
+    const avgText =
+      avg === null
+        ? ""
+        : ` · paper average ${avg >= 0 ? "+" : ""}${avg.toFixed(2)}R over ${graded.length} graded`;
+    return `<div>${CALL_WORDS[k]}: <b>${g.length}</b>${avgText}</div>`;
+  };
+  return `<div class="card"><h3>Your calls</h3>${line("took")}${line("skipped")}${line("none")}
+<div class="muted">From your taps on this phone. Compare the groups to see whether your own picks beat the desk's.</div></div>`;
 }
 
 function advanced() {
@@ -360,8 +436,33 @@ function render() {
 window.matchMedia("(min-width: 760px)").addEventListener("change", () => render());
 
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-term], [data-set], #copy, #sheet-close, #tour-again");
+  const t = e.target.closest(
+    "[data-term], [data-set], [data-copy-trade], [data-call], #copy, #sheet-close, #tour-again",
+  );
   if (!t) return;
+  if (t.dataset.copyTrade) {
+    const i = [...feed.today, ...feed.recent].find((x) => x.id === t.dataset.copyTrade);
+    const note = document.querySelector(
+      `[data-copied="${t.dataset.where}-${CSS.escape(t.dataset.copyTrade)}"]`,
+    );
+    try {
+      await navigator.clipboard.writeText(tradeSentence(i));
+      if (note) note.textContent = "Copied";
+    } catch {
+      if (note) note.textContent = "Copy didn't work here; long-press the sentence instead.";
+    }
+    e.preventDefault();
+    return;
+  }
+  if (t.dataset.call) {
+    const all = calls();
+    if (t.dataset.call === "undo") delete all[t.dataset.id];
+    else all[t.dataset.id] = { choice: t.dataset.call, at: new Date().toISOString() };
+    store.set("calls", all);
+    render();
+    e.preventDefault();
+    return;
+  }
   if (t.dataset.term) {
     const [title, text] = GLOSSARY[t.dataset.term];
     $("#sheet-title").textContent = title;

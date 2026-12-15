@@ -1,4 +1,4 @@
-// Answers your Paper trade it, Pass and Kill switch taps within seconds, so the phone stops spinning,
+// Answers your Paper trade it, Pass, Kill switch and Details taps within seconds, so the phone stops spinning,
 // without touching the ledger. It runs as its own GitHub job beside the desk's runs and only peeks at
 // Telegram's queue: it reads waiting taps without marking them read, so the desk's next run still finds
 // each one and logs it as before (handleUpdates in buttons.ts). Nothing here can trade.
@@ -10,6 +10,8 @@ export const QUICK_REPLIES: Record<string, string> = {
   take: "Got it. The desk logs your paper trade at its next run (every 15 minutes in market hours). Nothing is ordered.",
   pass: "Got it. The desk logs your pass at its next run, then asks why.",
   kill: "Kill switch received. It takes effect at the desk's next run, before that run sends any alert.",
+  details:
+    "The full details come in a message at the desk's next run (within 15 minutes in market hours). Open card shows them now.",
 };
 
 export interface QuickTapOptions {

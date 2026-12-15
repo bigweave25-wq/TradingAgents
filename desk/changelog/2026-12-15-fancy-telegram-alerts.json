@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "Telegram alerts are picture cards in the app's colors with a score meter, chart levels and likely range, a bold caption with icons, and Open card and Details buttons; target and stop follow-ups get a green or orange card",
+  "why": "Ryan wanted the alerts to look good and read at a glance; the plain text stays as the fallback."
+}

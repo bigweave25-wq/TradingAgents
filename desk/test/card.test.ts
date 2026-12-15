@@ -4,7 +4,7 @@ import { nextTradingDay } from "../src/core/calendar.ts";
 import { Ledger } from "../src/core/db.ts";
 import { checkAlertRequest, GuardError } from "../src/core/guard.ts";
 import { type ButtonDesk, sendAlerts, splitCaption } from "../src/notify/buttons.ts";
-import { alertCard, cardPng, cardSvg } from "../src/notify/card.ts";
+import { alertCard, cardPng, cardSvg, followPng, followSvg } from "../src/notify/card.ts";
 import { CAPTION_MAX, Telegram } from "../src/notify/telegram.ts";
 import { CONFIG, series } from "./helpers.ts";
 
@@ -33,8 +33,8 @@ test("the card names the ticker, direction, desk member, levels, hold and valid 
   const svg = cardSvg(alertCard(IDEA, BARS, CONFIG));
   for (const text of [
     "XYZ",
-    "LONG",
-    "Called by Rico",
+    "BUY",
+    ">Rico<",
     "ENTRY 74.10–74.40",
     "STOP 73.20",
     "TARGET 1 76.20",
@@ -46,9 +46,38 @@ test("the card names the ticker, direction, desk member, levels, hold and valid 
   assert.match(svg, /Valid \w{3},? \w{3} \d+ only/);
   assert.doesNotMatch(svg, />TEST</);
   assert.match(cardSvg(alertCard(IDEA, BARS, CONFIG, true)), />TEST</);
-  // Stop red, targets green.
-  assert.match(svg, /fill="#ef4444"[^>]*\/>\s*<text[^>]*>STOP/);
-  assert.match(svg, /fill="#22c55e"[^>]*\/>\s*<text[^>]*>TARGET 1/);
+  // The app's colors: navy background, stop orange, targets green.
+  assert.match(svg, /fill="#0a1128"/);
+  assert.match(svg, /fill="#f08038"[^>]*\/>\s*<text[^>]*>STOP/);
+  assert.match(svg, /fill="#30c088"[^>]*\/>\s*<text[^>]*>TARGET 1/);
+});
+
+test("the card shows the score as a meter and the likely range as a band", () => {
+  const svg = cardSvg(
+    alertCard(IDEA, BARS, CONFIG, false, { score: 7.5, range: { days: 5, low: 70.1, high: 78.9 } }),
+  );
+  assert.ok(svg.includes(">SCORE<"));
+  assert.match(svg, />7\.50<tspan[^>]*>\/10</);
+  // Seven full steps and one half step in green.
+  assert.equal((svg.match(/width="22.0" height="12" rx="3" fill="#30c088"/g) ?? []).length, 7);
+  assert.ok(svg.includes('width="11.0" height="12" rx="3" fill="#30c088"'));
+  assert.ok(svg.includes("Likely 5-day range 70.10–78.90"));
+  const plain = cardSvg(alertCard(IDEA, BARS, CONFIG));
+  assert.ok(!plain.includes(">SCORE<"));
+  assert.ok(!plain.includes("Likely 5-day range"));
+});
+
+test("a short card reads SHORT, and the follow-up cards are green for a win and orange for a stop", () => {
+  assert.ok(cardSvg(alertCard({ ...IDEA, side: "short" }, BARS, CONFIG)).includes("SHORT ▼"));
+  const base = { symbol: "XYZ", side: "long" as const, fill: 74.2, exit: 76.2, day: "Tue, Dec 15" };
+  const win = followSvg({ ...base, kind: "target", r: 1.52 });
+  assert.ok(win.includes("TARGET HIT") && win.includes("+1.52R") && win.includes("Filled 74.20 · out 76.20"));
+  assert.match(win, /fill="#30c088"[^>]*>TARGET HIT/);
+  const loss = followSvg({ ...base, kind: "stop", r: -1, exit: 73.2 });
+  assert.ok(loss.includes("STOPPED OUT") && loss.includes("-1.00R"));
+  assert.match(loss, /fill="#f08038"[^>]*>STOPPED OUT/);
+  const png = followPng({ ...base, kind: "target", r: 1.52 });
+  assert.deepEqual([...png.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
 });
 
 test("the card renders to a PNG", () => {

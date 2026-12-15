@@ -417,3 +417,22 @@ dd {
     max-width: 140px;
   }
 }
+
+.need {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.need:first-of-type {
+  border-top: 0;
+}
+.trade {
+  font-variant-numeric: tabular-nums;
+  margin: 4px 0;
+}
+.need .row {
+  gap: 6px;
+}
+.need .row button {
+  padding: 8px 12px;
+  font-size: 0.95em;
+}
