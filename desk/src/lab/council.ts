@@ -193,7 +193,10 @@ export function councilVote(
   return { picks, ideas, voting };
 }
 
-/** Today's market condition from SPY's bars, as the lab classifies it. */
+/** The pair whose trend sets the crypto members' market condition, as in the lab (lab/labData.ts). */
+export const CRYPTO_REGIME_SYMBOL = "BTC/USD";
+
+/** Today's market condition from SPY's bars (BTC's for crypto), as the lab classifies it. */
 export function regimeToday(spy: readonly Bar[] | undefined): RegimeName | null {
   if (!spy || spy.length < 200) return null;
   return regimeMap(spy).get((spy.at(-1) as Bar).date) ?? null;
@@ -225,12 +228,15 @@ export function councilScan(opts: {
   bars: ReadonlyMap<string, readonly Bar[]>;
   runId: string;
   session: string;
+  /** "crypto": the crypto members vote on the pairs, in the market condition read from BTC (as the lab does). */
+  market?: "stocks" | "crypto";
 }): CouncilRun | null {
   const { ledger, config, bars, runId, session } = opts;
+  const crypto = opts.market === "crypto";
   const council = loadCouncil(ledger);
-  const members = (council?.members ?? []).filter((m) => m.market !== "crypto");
+  const members = (council?.members ?? []).filter((m) => (m.market === "crypto") === crypto);
   if (members.length === 0) return null;
-  const regime = regimeToday(bars.get(config.regime?.symbol ?? "SPY"));
+  const regime = regimeToday(bars.get(crypto ? CRYPTO_REGIME_SYMBOL : (config.regime?.symbol ?? "SPY")));
   const { picks, ideas, voting } = councilVote(members, bars, regime);
   const run: CouncilRun = {
     voting: voting.length,

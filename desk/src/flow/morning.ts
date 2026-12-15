@@ -510,7 +510,7 @@ export async function highConvictionExtra(
   proposal: Proposal,
   bars: readonly Bar[],
 ): Promise<{ ruling: RiskRuling; against: CaseAgainst } | null> {
-  const { ledger, config, state, now, regime } = ctx;
+  const { ledger, config, state, regime } = ctx;
   if (ledger.getState(extraKey(proposal.basedOn))) return null;
   const record = recipeRecord(ledger, proposal.recipeId);
   if (record.graded < MIN_GRADED || record.grade !== "A") return null;
