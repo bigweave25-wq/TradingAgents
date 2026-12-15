@@ -347,7 +347,7 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 ## The strategy league, Monte Carlo and the research scout
 
 - **Monte Carlo.** `lab/montecarlo.ts` reshuffles each symbol's real days, in blocks of five, into synthetic price histories and replays a recipe on each. A recipe that only worked because of the exact order of the past shows a weak middle and a wide spread.
-- **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, and has a forward record no worse than the champion's. Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
+- **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, has a forward record no worse than the champion's, and does not look too good to trust on the hold-out (same check as the lab; marked on the league page). Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
 - **The research scout** (`npm run desk -- scout`, and on Saturdays). It searches GitHub and arXiv for active trading repositories and new papers, then lists the new ones on the league page and in Telegram for you to look at. It never adds code or recipes by itself. The guard lets it read only those two search endpoints.
 - **Is the edge real?** Each backtest prints the deflated Sharpe ratio (Bailey and López de Prado): the
   chance a recipe's edge is real once you allow for every variant in the trial ledger and for skewed
@@ -392,7 +392,9 @@ past: the rules, the grading and every entry, stop and target are code.
   quarter, and only in the market conditions (bull, bear or choppy) where it had already won before that
   quarter. To survive it needs 30+ out-of-sample trades, a positive average after costs, a 95% deflated
   Sharpe ratio counting every variant ever tried, a bootstrap floor above zero, and, after the luck haircut,
-  a better Sharpe ratio than buying and holding SPY. Then a look-ahead check (the replay is cut short and
+  a better Sharpe ratio than buying and holding SPY. A record that looks too good to trust fails too:
+  a 75%+ win rate, making over 3 times what it loses, or money made only on its biggest positions
+  (usually a fill, look-ahead or sizing artefact). Then a look-ahead check (the replay is cut short and
   must give the same trades) and 30 Monte Carlo histories, at least 70% of them positive.
 - **Team-ups and refining.** The best six rules a side are paired, and a pair fires only when both agree;
   pairs face the same filter. Each early survivor is retried with every other entry (break of the range,

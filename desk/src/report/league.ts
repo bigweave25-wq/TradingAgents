@@ -45,7 +45,7 @@ export function leagueHtml(input: {
         .sort((a, b) => order[a.status] - order[b.status] || (b.holdout.avgR ?? -9) - (a.holdout.avgR ?? -9))
         .map(
           (x) =>
-            `<tr class="${x.status}"><td class="sym">${esc(x.name)}</td><td>${x.status}</td><td>${x.side}</td><td class="num">${r(x.holdout.avgR)}</td><td class="num">${x.holdout.trades}</td><td class="num">${r(x.mc.medianAvgR)}</td><td class="num">${pct(x.mc.positiveShare)}</td><td class="num">${r(x.forward.avgR)}</td><td class="num">${x.forward.graded}</td></tr>`,
+            `<tr class="${x.status}"><td class="sym">${esc(x.name)}</td><td>${x.status}</td><td>${x.side}</td><td class="num"${x.holdout.tooGood ? ` title="looks too good to trust: ${esc(x.holdout.tooGood)}"` : ""}>${r(x.holdout.avgR)}${x.holdout.tooGood ? " (too good?)" : ""}</td><td class="num">${x.holdout.trades}</td><td class="num">${r(x.mc.medianAvgR)}</td><td class="num">${pct(x.mc.positiveShare)}</td><td class="num">${r(x.forward.avgR)}</td><td class="num">${x.forward.graded}</td></tr>`,
         )
     : [];
   const events = [
