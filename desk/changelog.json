@@ -439,6 +439,24 @@
   },
   {
     "date": "2026-12-15",
+    "change": "changed",
+    "what": "The strategy lab keeps the newest 12 months as a lock box: team-ups, refinements and the best variant are chosen on the months before it, and a survivor must also make money in it",
+    "why": "Choosing on the same months a rule is judged on makes luck look like skill."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "Every one-change replay the Doctor runs now goes to the trial ledger",
+    "why": "The luck haircut should count every variant tried, not only the lab's."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "League promotion also needs a hold-out deflated Sharpe of 90% counting every variant ever bred",
+    "why": "Every variant is tested on the same newest six months, so the best of many can win by luck."
+  },
+  {
+    "date": "2026-12-15",
     "change": "added",
     "what": "Linked-trade limit: no new trade on the same side as an open one it moves with (correlation 0.8+ over 60 sessions, or 0.6+ in the same sector), live and in the backtest",
     "why": "Two longs that move together, like NVDA and AMD, are one bet at twice the size."
