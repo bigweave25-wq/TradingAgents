@@ -87,6 +87,7 @@ export async function debate(ai: AiDesk, ideas: readonly DebateIdea[], briefs: B
 export function voteLine(
   votes: readonly Vote[],
   idea: Pick<DebateIdea, "proposalId" | "owner">,
+  weights: Partial<Record<Specialist, number>> = {},
 ): string | null {
   const mine = votes.filter((v) => v.proposalId === idea.proposalId);
   if (mine.length === 0) return null;
@@ -98,7 +99,14 @@ export function voteLine(
   const dissent = [...(owner?.vote === "take" ? pass : take)]
     .filter((v) => v.seat !== idea.owner)
     .sort((a, b) => b.conviction - a.conviction)[0];
-  const parts = [`DESK VOTE (AI): ${take.length} take, ${pass.length} pass.`];
+  const w = (xs: readonly Vote[]) => xs.reduce((a, v) => a + (weights[v.seat] ?? 1) * (v.conviction / 5), 0);
+  const total = w(take) + w(pass);
+  // Shown once any seat has earned a different say; with even weights the counts say it all.
+  const earned = Object.values(weights).some((x) => x !== undefined && x !== 1);
+  const share = earned && total > 0 ? Math.round((100 * w(take)) / total) : null;
+  const parts = [
+    `DESK VOTE (AI): ${take.length} take, ${pass.length} pass${share === null ? "" : `; ${share}% take, weighted by record`}.`,
+  ];
   if (owner) parts.push(`Owner ${say(owner)}.`);
   if (dissent) parts.push(`${owner ? "Strongest dissent" : "Strongest view"}: ${say(dissent)}.`);
   return parts.join(" ");

@@ -392,6 +392,13 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   address). The evening grading sends one "Today's results" message: each alert that hit its target or
   stop, any outlier review with its link, and the recap. A trade you tapped Paper trade it on still gets
   its own card. The weekly league run sends one report instead of separate messages.
+- **Earned vote weight and the deputy.** Each AI specialist's vote counts by its record: how much
+  better its takes did than its passes, shrunk toward an even say while it has few graded votes, and
+  capped between 0.5 and 2 so no seat can dominate. The tally on each alert shows the weighted take share
+  once any seat has earned a different say, and the trade score's agreement check uses the same weights.
+  The best seat with at least 20 graded votes and a better-than-even record is the deputy, named in the
+  weekly report. The Chief, the overseer, keeps the final say: the weights only shape the score and the
+  tally, never the rules, and no agent can trade.
 - **Trade score, journal and outlier reviews.** Every alert gets a score from 0 to 10 to two places
   (9.56/10), labelled rough until 50 trades are graded. It weighs seven checks: setup strength, the
   strategy's record, the market trend, volume, reward vs risk, the desk's agreement and the agent's

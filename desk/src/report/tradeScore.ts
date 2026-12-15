@@ -67,6 +67,8 @@ export interface ScoreContext {
   ideas: readonly ProposalRow[];
   graded: readonly GradedRow[];
   verdicts: (proposalId: string) => readonly Verdict[];
+  /** The desk debate's take and pass totals for an idea, weighted by each seat's record (flow/debate.ts). */
+  votes?: (proposalId: string) => { take: number; pass: number } | null;
   /** The idea's own daily bars up to its day (for volume), when known. */
   bars?: readonly Bar[] | null;
   /** SPY's bars and the trend dial's length, for the trend check. */
@@ -106,7 +108,8 @@ export function factorsOf(p: ProposalRow, ctx: ScoreContext): Factors {
   const votes = ctx.verdicts(p.id);
   const yes = votes.filter((v) => v.kind === "approve").length;
   const no = votes.filter((v) => v.kind === "veto").length;
-  const agree = (yes + 1) / (yes + no + 2);
+  const debated = ctx.votes?.(p.id) ?? { take: 0, pass: 0 };
+  const agree = (yes + debated.take + 1) / (yes + no + debated.take + debated.pass + 2);
 
   return {
     setup: clamp01(setup),
