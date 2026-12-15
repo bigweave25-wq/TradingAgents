@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { chiefHealth, healthLine, newWarnings } from "./agents/chief.ts";
+import { chiefHealth, healthLine, newWarnings, noteDataOutage } from "./agents/chief.ts";
 import { lastMoonshots, moonshotRecipe, scoutMoonshots } from "./agents/moonshot.ts";
 import { lastScout, type ScoutLead, scout, scoutText } from "./agents/scout.ts";
 import {
@@ -479,9 +479,11 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   if (!result.session) {
     // A trading day with no prices is a broken data source, not a quiet day: fail so the health ping says so.
     console.log("\nNo market data, so no scan.");
+    noteDataOutage(ledger, "morning scan", result.dataErrors);
     process.exitCode = 1;
     return;
   }
+  noteDataOutage(ledger, "morning scan", null);
   console.log(`\nSession after ${dayLabel(result.session)}:`);
   if (config.caseAgainst && !process.env.ANTHROPIC_API_KEY)
     console.log("Ivan (case against) is off: set ANTHROPIC_API_KEY to turn him on.");
@@ -1782,8 +1784,10 @@ async function sideReport(ledger: Ledger, label: string, result: SideResult): Pr
   );
   if (!result.day) {
     console.log(`No prices, so no ${label.toLowerCase()} scan.`);
+    noteDataOutage(ledger, `${label.toLowerCase()} scan`, result.dataErrors);
     return;
   }
+  noteDataOutage(ledger, `${label.toLowerCase()} scan`, null);
   if (result.stopped) console.log(`${label} ideas are logged but not sent: ${result.stopped}.`);
   console.log(
     `${label}, day after ${result.day}: ${result.ideas.length} ideas, ${result.logged} logged only, ${result.repeats} already logged.`,
@@ -1964,7 +1968,9 @@ function listRecipes(ledger: Ledger, recipes: Recipe[]): void {
 
 main().then(
   (code) => {
-    process.exitCode = code;
+    // Keep a failure a command already flagged (no market data, an alert not sent): a plain "return 0"
+    // must not turn the run green, or the workflow and the health monitor never hear of it.
+    process.exitCode = Math.max(Number(process.exitCode ?? 0) || 0, code);
   },
   (error: unknown) => {
     console.error(`Error: ${(error as Error).message}`);

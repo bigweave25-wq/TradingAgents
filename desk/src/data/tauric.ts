@@ -26,10 +26,12 @@ function apiKey(): string {
 
 async function get(path: string, query: Record<string, string>): Promise<BarsResponse> {
   const url = `${BASE_URL}${path}?${new URLSearchParams(query)}`;
+  // A missing key is not a network hiccup: say so at once instead of retrying with waits.
+  const key = apiKey();
   for (let attempt = 0; ; attempt++) {
     let response: Response;
     try {
-      response = await dataFetch(url, { Authorization: `Bearer ${apiKey()}` });
+      response = await dataFetch(url, { Authorization: `Bearer ${key}` });
     } catch (error) {
       if (attempt < 2) {
         await sleep(1000 * 2 ** attempt);
