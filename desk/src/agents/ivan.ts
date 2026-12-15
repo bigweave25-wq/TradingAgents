@@ -85,7 +85,9 @@ export async function caseAgainst(
     if (!["ok", "caution", "veto"].includes(parsed.verdict ?? "") || typeof parsed.case !== "string")
       return null;
     return { verdict: parsed.verdict as CaseAgainst["verdict"], case: parsed.case.slice(0, 300).trim() };
-  } catch {
+  } catch (error) {
+    // A reply that wasn't JSON is Ivan's own slip; anything else (key, model, outage) is worth a warning.
+    if (!(error instanceof SyntaxError)) opts.budget?.failed?.(error);
     return null;
   }
 }

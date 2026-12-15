@@ -303,8 +303,9 @@ the desk runs without each: `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` (min
 (tickers, levels, ideas) goes to a file kept inside the encrypted ledger, and the log shows only the exit
 code, a line count and the last lines with every symbol and number masked. The ledger itself (your taps,
 notes and own fills) is cached between runs encrypted with `LEDGER_BACKUP_PASSPHRASE`, because
-pull-request runs can read a public repository's caches; without that secret it stays a plain copy, as
-before, and the run says so. The code and the paper ideas on the dashboard stay public.
+pull-request runs can read a public repository's caches. Without that secret nothing is cached: the
+run fails red and says why, so set it. Old plain caches named `desk-ledger-...` from before the switch
+can be deleted under Actions > Caches once a run has saved an encrypted one. The code and the paper ideas on the dashboard stay public.
 
 No alerts are made on market holidays or weekends (`src/core/calendar.ts` knows the NYSE calendar,
 and early closes move the out-by time to 15 minutes before a 1 PM ET close); grading still runs. A
@@ -526,8 +527,11 @@ last five days (at most 60) and keeps `data/catalysts.json`:
 `.github/workflows/overseer.yml` runs Claude ([claude-code-action](https://github.com/anthropics/claude-code-action))
 on Sundays. It writes no memo (the Chief's weekly memo is the one memo); it only looks for at most two
 clear problems in the code and the public dashboard files and fixes each with a test. A second job, with
-no AI in it, refuses any change outside the desk's code and docs, runs the paper-only guard and every
-test, and only then opens a **draft** pull request for you to read and merge or close. A week with
+no AI in it and no write token, refuses any change outside the desk's code and docs or to the
+paper-only guard and its test, then runs the guard and every test (the tests may be ones Claude wrote,
+so they never run beside a token that can push). Only then does a third job, which runs nothing from
+the patch, open a **draft** pull request for you to read and merge or close. The research scout's
+section of the league page (outsiders' titles and abstracts) is left out of what Claude reads. A week with
 nothing to fix opens none. Caps per run: $3 of API spend, 30 turns, 25 minutes (at most about $13 a
 month). It uses the same `ANTHROPIC_API_KEY`, and needs Settings > Actions > General > "Allow GitHub
 Actions to create and approve pull requests".

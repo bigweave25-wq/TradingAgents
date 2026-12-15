@@ -6,7 +6,7 @@ import { earningsStatus } from "../data/earnings.ts";
 import { gateScore } from "../exec/engine.ts";
 import { probations } from "../flow/probation.ts";
 import { isBenched } from "../flow/selfReview.ts";
-import { type AiDesk, monthSpend, SEAT_NAMES } from "./seats.ts";
+import { AI_ERROR_KEY, type AiDesk, monthSpend, SEAT_NAMES } from "./seats.ts";
 
 /**
  * The Chief, the desk's overseer (the team plan's layer 1). Plain code: after each run it checks that the
@@ -157,6 +157,7 @@ export function chiefHealth(opts: {
     ...(halted ? [`the paper account is halted after a ${config.risk.drawdownHaltPct}% drawdown`] : []),
     ...runs.flatMap((r) => (r.missed ? [r.missed] : [])),
     ...(benched.length ? [`benched: ${benched.join(", ")}`] : []),
+    ...aiFailure(ledger, now),
     ...(ai.hasKey && ai.overBudget()
       ? [`the AI seats reached this month's $${ai.settings.monthlyBudgetUsd} budget and are quiet`]
       : []),
@@ -206,4 +207,19 @@ export function newWarnings(ledger: Ledger, h: Health): string[] {
   const fresh = h.problems.filter((p) => !sent.includes(p));
   ledger.setState(key, JSON.stringify(h.problems));
   return fresh.map((p) => `CHIEF: ${p}.`);
+}
+
+/** A failed AI call in the last day: the AI goes quiet on a bad key or model, so say it out loud. */
+export function aiFailure(ledger: Ledger, now: Date): string[] {
+  const raw = ledger.getState(AI_ERROR_KEY);
+  if (!raw) return [];
+  try {
+    const e = JSON.parse(raw) as { at: string; seat: string; what: string };
+    if (now.getTime() - Date.parse(e.at) > 86_400_000) return [];
+    return [
+      `an AI call failed (${e.seat}: ${e.what}) at ${e.at.slice(0, 16).replace("T", " ")} UTC; if it repeats, check the API key and model name`,
+    ];
+  } catch {
+    return [];
+  }
 }

@@ -160,6 +160,18 @@ export type CreateFn = (params: Anthropic.MessageCreateParamsNonStreaming) => Pr
 export interface SeatBudget {
   allowed(): boolean;
   record(usage: Usage): void;
+  /** A call that failed (bad key, model name, outage): saved so the Chief can say so. */
+  failed?(error: unknown): void;
+}
+
+/** Ledger key of the last failed AI call: { at, seat, what }. Never the key or the prompt. */
+export const AI_ERROR_KEY = "ai:lastError";
+
+/** A short, safe description of an AI error: the HTTP status and error type only. */
+export function aiErrorWhat(error: unknown): string {
+  const e = error as { status?: number; name?: string; error?: { error?: { type?: string } } };
+  const type = e?.error?.error?.type;
+  return [e?.status ? `HTTP ${e.status}` : null, type ?? e?.name ?? "error"].filter(Boolean).join(" ");
 }
 
 export class AiDesk {
@@ -217,7 +229,19 @@ export class AiDesk {
   }
 
   budget(seat: SeatName): SeatBudget {
-    return { allowed: () => this.allowed(seat), record: (u) => this.record(seat, u) };
+    return {
+      allowed: () => this.allowed(seat),
+      record: (u) => this.record(seat, u),
+      failed: (e) => this.failed(seat, e),
+    };
+  }
+
+  /** Saves the last failed call, so a wrong key or model shows up in the Chief's health check. */
+  failed(seat: SeatName, error: unknown): void {
+    this.ledger.setState(
+      AI_ERROR_KEY,
+      JSON.stringify({ at: this.now().toISOString(), seat, what: aiErrorWhat(error) }),
+    );
   }
 
   /** The SDK call, through the paper-only guard's AI fetch. */
@@ -249,7 +273,8 @@ export class AiDesk {
         .join("")
         .trim();
       return text || null;
-    } catch {
+    } catch (error) {
+      this.failed(seat, error);
       return null;
     }
   }
