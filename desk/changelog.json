@@ -393,17 +393,13 @@
     "date": "2026-12-15",
     "change": "changed",
     "what": "The weekly overseer checks Claude's patch in a job with no write token, and refuses changes to the paper-only guard",
-    "why": "Its tests are code Claude wrote; they ran beside a token that could push to main. Outsiders' scout text is also kept out of what Claude reads.",
-    "what": "The strategy lab keeps the newest 12 months as a lock box: team-ups, refinements and the best variant are chosen on the months before it, and a survivor must also make money in it",
-    "why": "Choosing on the same months a rule is judged on makes luck look like skill."
+    "why": "Its tests are code Claude wrote; they ran beside a token that could push to main. Outsiders' scout text is also kept out of what Claude reads."
   },
   {
     "date": "2026-12-15",
     "change": "changed",
     "what": "No plain-text ledger cache: without LEDGER_BACKUP_PASSPHRASE the run fails red instead",
-    "why": "Pull-request runs in a public repository can read caches, and the ledger holds taps, notes and fills.",
-    "what": "Every one-change replay the Doctor runs now goes to the trial ledger",
-    "why": "The luck haircut should count every variant tried, not only the lab's."
+    "why": "Pull-request runs in a public repository can read caches, and the ledger holds taps, notes and fills."
   },
   {
     "date": "2026-12-15",
@@ -421,7 +417,23 @@
     "date": "2026-12-15",
     "change": "changed",
     "what": "Yardsticks wait for a complete sector list instead of saving an idea without a peer; the guard test catches more ways to reach the network",
-    "why": "One idea could spend the run's 200 SEC lookups and leave later ideas peerless for good.",
+    "why": "One idea could spend the run's 200 SEC lookups and leave later ideas peerless for good."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "The strategy lab keeps the newest 12 months as a lock box: team-ups, refinements and the best variant are chosen on the months before it, and a survivor must also make money in it",
+    "why": "Choosing on the same months a rule is judged on makes luck look like skill."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "Every one-change replay the Doctor runs now goes to the trial ledger",
+    "why": "The luck haircut should count every variant tried, not only the lab's."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
     "what": "League promotion also needs a hold-out deflated Sharpe of 90% counting every variant ever bred",
     "why": "Every variant is tested on the same newest six months, so the best of many can win by luck."
   }
