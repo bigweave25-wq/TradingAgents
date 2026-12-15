@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS tickets (
   trade_date TEXT, result TEXT, fill REAL, exit REAL, r REAL, pnl REAL, note TEXT,
   created_at TEXT NOT NULL, settled_at TEXT
 );
+-- each idea's trade score: the pre score kept as it was at alert time, the post score once graded
+CREATE TABLE IF NOT EXISTS scores (
+  proposal_id TEXT PRIMARY KEY, pre REAL NOT NULL, factors TEXT NOT NULL, weights TEXT NOT NULL,
+  pre_at TEXT NOT NULL, backfilled INTEGER NOT NULL DEFAULT 0, post REAL, post_parts TEXT, post_at TEXT
+);
+-- the why-it-missed / why-it-worked review of each outlier trade
+CREATE TABLE IF NOT EXISTS reviews (
+  proposal_id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 -- your own fills, replied from your phone: private, never on the public dashboard
 CREATE TABLE IF NOT EXISTS my_fills (
   alert_id TEXT PRIMARY KEY, entry REAL NOT NULL, exit REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -188,6 +198,19 @@ export class Ledger {
   }
 
   /** When the ledger's first run started, or null for a new ledger. */
+  /** The most recent runs of every kind, newest first. */
+  recentRuns(limit = 30): { kind: string; startedAt: string; finishedAt: string | null; note: string }[] {
+    return this.db
+      .prepare("SELECT kind, started_at, finished_at, note FROM runs ORDER BY started_at DESC LIMIT ?")
+      .all(limit)
+      .map((row) => ({
+        kind: String(row.kind),
+        startedAt: String(row.started_at),
+        finishedAt: row.finished_at == null ? null : String(row.finished_at),
+        note: String(row.note ?? ""),
+      }));
+  }
+
   firstRunAt(): string | null {
     const row = this.db.prepare("SELECT MIN(started_at) AS first FROM runs").get() as
       | { first: string | null }
@@ -564,6 +587,59 @@ export class Ledger {
     return row ? String(row.updated_at) : null;
   }
 
+  /**
+   * Keeps an idea's pre score. The first one stays: a later call (say, a backfill) never overwrites the
+   * score the alert went out with.
+   */
+  savePre(proposalId: string, pre: number, factors: object, weights: object, backfilled = false): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO scores (proposal_id, pre, factors, weights, pre_at, backfilled)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(proposalId, pre, JSON.stringify(factors), JSON.stringify(weights), now(), backfilled ? 1 : 0);
+  }
+
+  savePost(proposalId: string, post: number, parts: object): void {
+    this.db
+      .prepare("UPDATE scores SET post = ?, post_parts = ?, post_at = ? WHERE proposal_id = ?")
+      .run(post, JSON.stringify(parts), now(), proposalId);
+  }
+
+  scoreOf(proposalId: string): ScoreRow | null {
+    const row = this.db.prepare("SELECT * FROM scores WHERE proposal_id = ?").get(proposalId);
+    return row ? toScore(row) : null;
+  }
+
+  scores(): ScoreRow[] {
+    return this.db.prepare("SELECT * FROM scores ORDER BY pre_at").all().map(toScore);
+  }
+
+  /** Saves an outlier's review once; returns false when it already had one. */
+  saveReview(proposalId: string, kind: string, body: object): boolean {
+    const r = this.db
+      .prepare("INSERT OR IGNORE INTO reviews (proposal_id, kind, body, created_at) VALUES (?, ?, ?, ?)")
+      .run(proposalId, kind, JSON.stringify(body), now());
+    return Number(r.changes) > 0;
+  }
+
+  reviews(): { proposalId: string; kind: string; body: unknown; sent: boolean; createdAt: string }[] {
+    return this.db
+      .prepare("SELECT * FROM reviews ORDER BY created_at")
+      .all()
+      .map((row) => ({
+        proposalId: String(row.proposal_id),
+        kind: String(row.kind),
+        body: JSON.parse(String(row.body)),
+        sent: Number(row.sent) > 0,
+        createdAt: String(row.created_at),
+      }));
+  }
+
+  markReviewSent(proposalId: string): void {
+    this.db.prepare("UPDATE reviews SET sent = 1 WHERE proposal_id = ?").run(proposalId);
+  }
+
   getState(key: string): string | null {
     const row = this.db.prepare("SELECT value FROM state WHERE key = ?").get(key);
     return row ? String(row.value) : null;
@@ -577,6 +653,32 @@ export class Ledger {
 }
 
 type Row = Record<string, unknown>;
+
+/** An idea's stored trade score. */
+export interface ScoreRow {
+  proposalId: string;
+  pre: number;
+  factors: Record<string, number>;
+  weights: Record<string, number>;
+  preAt: string;
+  /** Worked out after the fact for an idea alerted before scores were kept. */
+  backfilled: boolean;
+  post: number | null;
+  postParts: Record<string, unknown> | null;
+}
+
+function toScore(row: Row): ScoreRow {
+  return {
+    proposalId: String(row.proposal_id),
+    pre: Number(row.pre),
+    factors: JSON.parse(String(row.factors)),
+    weights: JSON.parse(String(row.weights)),
+    preAt: String(row.pre_at),
+    backfilled: Number(row.backfilled) > 0,
+    post: row.post == null ? null : Number(row.post),
+    postParts: row.post_parts == null ? null : JSON.parse(String(row.post_parts)),
+  };
+}
 
 function toProposal(row: Row): ProposalRow {
   return {

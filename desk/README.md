@@ -391,6 +391,19 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   detail. The link points at the repository's GitHub Pages site (set `DESK_APP_URL` to use another
   address). When the evening grading finds an alert hit its target or stop, a short follow-up goes out
   with the result in R and the card link.
+- **Trade score, journal and outlier reviews.** Every alert gets a score from 0 to 10 to two places
+  (9.56/10), labelled rough until 50 trades are graded. It weighs seven checks: setup strength, the
+  strategy's record, the market trend, volume, reward vs risk, the desk's agreement and the agent's
+  record. The weights refit once a week from graded trades, and the score an alert went out with is
+  never changed. After grading, a post score rates how it went (result, how much of the best move was
+  kept, how calm the path was). The app's Journal lists every idea with its score before and after, with
+  search and filters. Results shows how often each score band won, mean and median R per strategy and
+  desk member, and a lessons-learned list. Advanced shows the run log and the weights. When a trade
+  lands far from its score either way (a big miss or a big beat), the desk writes a review: the open and
+  any gap, the market that day, nearby news and filings, which checks and desk members were right or
+  wrong, and one rule change for the lab. Telegram gets a short note with a link to it. Reviews are built
+  from data the desk already has, with no AI cost, and a suggested rule is never applied by itself: it
+  waits for a lab test and a pull request.
 - **Fancy alerts.** Each alert goes as a picture card in the phone app's colors (ticker, a Buy or Short
   badge, the 1-10 score as a meter, the chart with entry, target and stop lines, and the likely 5-day
   range as a purple band), with a short caption in bold with an icon per line (💵 entry, 🎯 target, 🛑

@@ -40,7 +40,7 @@ const GLOSSARY = {
   short: ["Short", "A bet the price will fall: sell first, buy back lower."],
   score: [
     "Score",
-    "1 to 10: how strong this setup looks next to every idea the desk has logged. Higher is stronger, not certain.",
+    "0 to 10, to two places: seven checks (setup, the strategy's record, the market trend, volume, reward vs risk, the desk's agreement, the agent's record), weighted by how well each has picked winners. Higher is stronger, not certain. After the trade a second score grades how it went.",
   ],
   spy: [
     "SPY",
@@ -131,9 +131,165 @@ function countdown() {
 }
 setInterval(countdown, 30000);
 
+// Scores: two places when there are any (9.56), and "rough" until 50 trades are graded.
+const fmtScore = (x) =>
+  x === null || x === undefined ? "–" : Number.isInteger(x) ? String(x) : Number(x).toFixed(2);
+const rough = () => Boolean(feed.journal?.rough);
+const signedR = (r) => (r === null || r === undefined ? "–" : `${r >= 0 ? "+" : ""}${Number(r).toFixed(2)}R`);
+
+// The journal: every alerted idea, newest first, searchable and filterable.
+const JFILTERS = [
+  ["all", "All"],
+  ["wins", "Wins"],
+  ["losses", "Losses"],
+  ["outliers", "Outliers"],
+  ["waiting", "Waiting"],
+];
+function journalRows() {
+  const j = feed.journal;
+  if (!j) return [];
+  const q = (store.get("jq", "") || "").toLowerCase();
+  const f = store.get("jf", "all");
+  return j.entries.filter((e) => {
+    if (q && !`${e.symbol} ${e.agent} ${e.strategy} ${e.date}`.toLowerCase().includes(q)) return false;
+    if (f === "wins") return e.r !== null && e.r > 0;
+    if (f === "losses") return e.r !== null && e.r <= 0;
+    if (f === "outliers") return e.outlier !== null;
+    if (f === "waiting") return e.r === null;
+    return true;
+  });
+}
+function journalList() {
+  const rows = journalRows();
+  if (!rows.length) return `<p class="muted">Nothing matches.</p>`;
+  return rows
+    .slice(0, 200)
+    .map(
+      (
+        e,
+      ) => `<details class="card jentry"><summary><span><span class="side-${e.side}">${e.side === "long" ? "Buy" : "Short"}</span> <b>${esc(e.symbol)}</b> <span class="muted">${esc(e.date)}</span></span>
+<span class="jnums">${e.r === null ? `${fmtScore(e.pre)} · waiting` : `${fmtScore(e.pre)} → ${fmtScore(e.post)} · ${signedR(e.r)}`}${e.outlier ? ` <span class="flag flag-${e.outlier}">${e.outlier === "missed" ? "missed" : "beat"}</span>` : ""}</span></summary>
+<div>${esc(e.status)} · ${esc(e.agent)} · ${esc(e.strategy)}</div>
+${e.mfeR !== null && e.maeR !== null ? `<div class="muted">Best ${signedR(e.mfeR)}, worst ${signedR(e.maeR)}</div>` : ""}
+<div>${esc(e.lesson)}</div>
+${e.outlier ? `<a href="#review/${encodeURIComponent(e.id)}">Read the full review →</a>` : ""}</details>`,
+    )
+    .join("");
+}
+function journal() {
+  if (!feed.journal) return `<p class="muted">The journal appears after the desk's next run.</p>`;
+  const f = store.get("jf", "all");
+  return `<div class="card"><label class="muted" for="jq">Search symbol, agent, strategy or date</label>
+<input id="jq" type="search" value="${esc(store.get("jq", ""))}" placeholder="e.g. NVDA or rico" autocomplete="off">
+<div class="seg jseg" role="group" aria-label="Filter">${JFILTERS.map(([k, label]) => `<button type="button" data-jf="${k}" aria-pressed="${f === k}">${label}</button>`).join("")}</div>
+<div class="muted">Score before → after, then the result. ${rough() ? "Scores are rough until 50 graded trades." : ""}</div></div>
+<div id="jlist">${journalList()}</div>`;
+}
+
+// One outlier's full review: why it missed, or why it worked.
+function reviewView(id) {
+  const r = (feed.journal?.reviews ?? []).find((x) => x.proposalId === id);
+  if (!r) return `<p class="muted">No review for that trade.</p><a href="#journal">Back to the journal</a>`;
+  const list = (title, items) =>
+    items.length
+      ? `<div class="card"><h3>${title}</h3><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`
+      : "";
+  return `<a class="back" href="#journal">← Journal</a>
+<div class="card review-${r.kind}"><h3>${esc(r.title)}</h3>
+<div>Score <b>${fmtScore(r.pre)}</b> before, <b>${fmtScore(r.post)}</b> after · ${signedR(r.r)} on paper${
+    r.expectedR !== null ? ` · its score band averages ${signedR(r.expectedR)}` : ""
+  }</div><div class="muted">${esc(r.date)}</div></div>
+${list("What happened", r.path)}
+${r.market ? `<div class="card"><h3>The market</h3><div>${esc(r.market)}</div></div>` : ""}
+${list("News and filings", r.news)}
+${list(r.kind === "missed" ? "Checks that called it wrong" : "Checks that held it back", r.wrong)}
+${list(r.kind === "missed" ? "Checks that warned" : "Checks that called it right", r.right)}
+${list("Desk members", r.agents)}
+<div class="card"><h3>For the lab</h3><div><b>${esc(r.suggestion.rule)}</b></div><div class="muted">${esc(r.suggestion.why)}</div>
+<div class="muted">Not applied: the lab tests it on past data first, and any change comes as a pull request to approve.</div></div>`;
+}
+
+// How well the score predicts: the share of wins in each score band. A good score climbs to the right.
+function calibrationCard() {
+  const bands = feed.journal?.calibration ?? [];
+  const total = bands.reduce((a, b) => a + b.trades, 0);
+  if (!total) return "";
+  const W = 320;
+  const H = 150;
+  const bw = W / bands.length;
+  const bars = bands
+    .map((b, k) => {
+      const h = b.winRate === null ? 0 : b.winRate * (H - 40);
+      const x = k * bw + 8;
+      return `<rect x="${x}" y="${H - 22 - h}" width="${bw - 16}" height="${h}" rx="4" class="cal"/>
+<text x="${x + (bw - 16) / 2}" y="${H - 26 - h}" text-anchor="middle">${b.winRate === null ? "" : `${Math.round(b.winRate * 100)}%`}</text>
+<text x="${x + (bw - 16) / 2}" y="${H - 8}" text-anchor="middle">${esc(b.label)}</text>`;
+    })
+    .join("");
+  return `<div class="card"><h3>Does the score work?</h3>
+<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of trades that won in each score band">${bars}</svg>
+<div class="muted">Share that won, by score band (${total} graded). ${bands.map((b) => `${b.label}: ${b.trades}`).join(" · ")}${
+    feed.journal.weightsFittedOn ? ` · weights refitted ${esc(feed.journal.weightsFittedOn)}` : ""
+  }</div></div>`;
+}
+
+function statsTable(title, rows) {
+  if (!rows.length) return "";
+  const lvl = level();
+  const arrow = (t) => (t === null ? "" : t > 0.05 ? " ↑" : t < -0.05 ? " ↓" : " →");
+  const head =
+    lvl === "simple"
+      ? "<tr><th></th><th>Trades</th><th>Wins</th><th>Average</th></tr>"
+      : "<tr><th></th><th>Trades</th><th>Wins</th><th>Mean</th><th>Median</th><th>Expect.</th><th>Best</th><th>Worst</th></tr>";
+  const body = rows
+    .map((s) =>
+      lvl === "simple"
+        ? `<tr><td>${esc(s.name)}</td><td>${s.trades}</td><td>${Math.round((s.winRate ?? 0) * 100)}%</td><td>${signedR(s.meanR)}${arrow(s.trend)}</td></tr>`
+        : `<tr><td>${esc(s.name)}</td><td>${s.trades}</td><td>${Math.round((s.winRate ?? 0) * 100)}%</td><td>${signedR(s.meanR)}${arrow(s.trend)}</td><td>${signedR(s.medianR)}</td><td>${signedR(s.expectancy)}</td><td>${signedR(s.best)}</td><td>${signedR(s.worst)}</td></tr>`,
+    )
+    .join("");
+  return `<div class="card"><h3>${title}</h3><div class="scroll"><table class="stats">${head}${body}</table></div>
+<div class="muted">Arrows: the last 10 trades against the 10 before.</div></div>`;
+}
+
+function lessonsCard() {
+  const l = feed.journal?.lessons ?? [];
+  if (!l.length) return "";
+  return `<div class="card"><h3>Lessons learned</h3><ul>${l
+    .slice(0, 10)
+    .map(
+      (x) =>
+        `<li><b>${esc(x.symbol)}</b> ${x.kind === "missed" ? "missed" : "beat its score"} (${esc(x.date)}): ${esc(x.rule)} <span class="muted">· waiting for a lab test</span></li>`,
+    )
+    .join("")}</ul></div>`;
+}
+
+function weightsCard() {
+  const j = feed.journal;
+  if (!j?.weights?.length) return "";
+  return `<div class="card"><h3>How the score is built</h3><table class="stats">${j.weights
+    .map((w) => `<tr><td>${esc(w.name)}</td><td>${Math.round(w.weight * 100)}%</td></tr>`)
+    .join("")}</table><div class="muted">${
+    j.weightsFittedOn
+      ? `Refitted ${esc(j.weightsFittedOn)} from graded trades, once a week.`
+      : "Starting weights; they refit weekly once 30 trades are graded."
+  }</div></div>`;
+}
+
+function runLog() {
+  const runs = feed.journal?.runs ?? [];
+  if (!runs.length) return "";
+  return `<div class="card"><h3>Run log</h3><table class="stats">${runs
+    .map(
+      (r) =>
+        `<tr><td>${esc(new Date(r.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</td><td>${esc(r.kind)}</td><td class="muted">${r.minutes === null ? "running or stopped" : `${r.minutes} min`}</td></tr>`,
+    )
+    .join("")}</table></div>`;
+}
+
 function ideaCard(i) {
   return `<a class="card" href="#idea/${encodeURIComponent(i.id)}">
-<h3><span><span class="side-${i.side}">${sideWord(i)}</span> ${esc(i.symbol)}</span><span class="score" aria-label="Score ${i.score} of 10">${i.score}/10</span></h3>
+<h3><span><span class="side-${i.side}">${sideWord(i)}</span> ${esc(i.symbol)}</span><span class="score" aria-label="Score ${fmtScore(i.score)} of 10">${fmtScore(i.score)}/10</span></h3>
 <div class="levels">${levelsText(i)}</div>
 <div class="muted">${esc(i.reason)}</div>
 <div class="status st-${i.status.replace(/ /g, "-")}">${esc(i.status)}${i.r !== null && level() !== "simple" ? ` · ${i.r >= 0 ? "+" : ""}${i.r}R` : ""}</div>
@@ -242,7 +398,12 @@ function detail(id) {
   const i = [...feed.today, ...feed.recent].find((x) => x.id === id);
   if (!i) return `<p class="muted">That idea is no longer on the list.</p><a href="#today">Back to Today</a>`;
   return `<a class="back" href="#today">← Today</a>
-<div class="card"><h3><span><span class="side-${i.side}">${sideWord(i)}</span> ${esc(i.symbol)}</span><span class="score">${i.score}/10</span></h3>
+<div class="card"><h3><span><span class="side-${i.side}">${sideWord(i)}</span> ${esc(i.symbol)}</span><span class="score">${fmtScore(i.score)}/10</span></h3>
+<div class="muted">Score ${fmtScore(i.score)}${rough() ? " (rough until 50 graded trades)" : ""}${i.post !== null ? ` before · ${fmtScore(i.post)} after` : ""}${
+    i.outlier
+      ? ` · <a href="#review/${encodeURIComponent(i.id)}">why it ${i.outlier === "missed" ? "missed" : "worked"} →</a>`
+      : ""
+  }</div>
 <div class="levels">${levelsText(i)}</div>${chartSvg(i)}
 <div class="status st-${i.status.replace(/ /g, "-")}">Status: ${esc(i.status)}</div></div>
 <div class="card"><h3>Case for</h3><div>${esc(i.reason)}</div></div>
@@ -293,7 +454,11 @@ function doing() {
   const lesson = feed.lesson
     ? `<div class="card"><h3>Today's lesson</h3><div>${esc(feed.lesson)}</div></div>`
     : "";
-  return `${lesson}<h2>The desk</h2>${agents}<h2>Strategies</h2>${top.map(strat).join("") || `<p class="muted">None graded yet.</p>`}${
+  const j = feed.journal;
+  const deeper = j
+    ? `<a class="card linkcard" href="#journal"><h3>Journal →</h3><div class="muted">Every idea with its score before and after, searchable.</div></a>${calibrationCard()}${lessonsCard()}${statsTable("By strategy", j.stats.strategies)}${statsTable("By desk member", j.stats.agents)}`
+    : "";
+  return `${lesson}${deeper}<h2>The desk</h2>${agents}<h2>Strategies</h2>${top.map(strat).join("") || `<p class="muted">None graded yet.</p>`}${
     rest.length ? `<details><summary>${rest.length} more</summary>${rest.map(strat).join("")}</details>` : ""
   }`;
 }
@@ -350,7 +515,9 @@ function advanced() {
   return `<div class="card"><h3>More detail</h3>
 <p><a href="../index.html">Full journal</a>: every idea, moonshots, crypto and futures panels, and the job log.</p>
 <p><a href="../league.html">Strategy league</a>: the lab, research scout and changelog.</p>
-<p><a href="../lessons.html">Lessons learned</a>.</p></div>
+<p><a href="../lessons.html">Lessons learned</a>.</p>
+<p><a href="#journal">Journal</a>: every alerted idea, its score before and after, and the outlier reviews.</p></div>
+${weightsCard()}${runLog()}
 <div class="card"><h3>Words used</h3><dl>${Object.values(GLOSSARY)
     .map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`)
     .join("")}</dl></div>`;
@@ -387,6 +554,8 @@ const TITLES = {
   score: "Scorecard",
   advanced: "Advanced",
   settings: "Settings",
+  journal: "Journal",
+  review: "Review",
 };
 function render() {
   const [tab, arg] = (location.hash.slice(1) || "today").split("/");
@@ -395,7 +564,9 @@ function render() {
   for (const a of document.querySelectorAll(".tabs a"))
     a.toggleAttribute(
       "aria-current",
-      a.dataset.tab === name || (name === "idea" && a.dataset.tab === "today"),
+      a.dataset.tab === name ||
+        (name === "idea" && a.dataset.tab === "today") ||
+        ((name === "journal" || name === "review") && a.dataset.tab === "doing"),
     );
   for (const a of document.querySelectorAll(".tabs a[aria-current]")) a.setAttribute("aria-current", "page");
   if (!feed && name !== "settings") {
@@ -412,6 +583,8 @@ function render() {
     advanced,
     settings,
     idea: () => detail(decodeURIComponent(arg ?? "")),
+    journal,
+    review: () => reviewView(decodeURIComponent(arg ?? "")),
   };
   const wide = window.matchMedia("(min-width: 760px)").matches;
   if (wide && (name === "today" || name === "idea")) {
@@ -437,9 +610,15 @@ window.matchMedia("(min-width: 760px)").addEventListener("change", () => render(
 
 document.addEventListener("click", async (e) => {
   const t = e.target.closest(
-    "[data-term], [data-set], [data-copy-trade], [data-call], #copy, #sheet-close, #tour-again",
+    "[data-term], [data-set], [data-jf], [data-copy-trade], [data-call], #copy, #sheet-close, #tour-again",
   );
   if (!t) return;
+  if (t.dataset.jf) {
+    store.set("jf", t.dataset.jf);
+    for (const b of document.querySelectorAll("[data-jf]")) b.setAttribute("aria-pressed", String(b === t));
+    $("#jlist").innerHTML = journalList();
+    return;
+  }
   if (t.dataset.copyTrade) {
     const i = [...feed.today, ...feed.recent].find((x) => x.id === t.dataset.copyTrade);
     const note = document.querySelector(
@@ -531,3 +710,9 @@ window.addEventListener("hashchange", render);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 load();
 if (!store.get("toured", false)) startTour();
+
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "jq") return;
+  store.set("jq", e.target.value);
+  $("#jlist").innerHTML = journalList();
+});

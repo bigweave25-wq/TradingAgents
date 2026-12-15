@@ -20,9 +20,10 @@ export function plainLine(
   const long = p.side === "long";
   const entry = usd(long ? p.entryHigh : p.entryLow);
   const why = p.why.replace(/\s+/g, " ").trim();
+  const s10 = Number.isInteger(score10) ? String(score10) : score10.toFixed(2);
   return long
-    ? `${p.symbol} Buy ${score10}/10: buy ${entry}, sell ${usd(p.target1)}, out at ${usd(p.stop)}. Why: ${why}`
-    : `${p.symbol} Short ${score10}/10: sell ${entry}, buy back ${usd(p.target1)}, out at ${usd(p.stop)}. Why: ${why}`;
+    ? `${p.symbol} Buy ${s10}/10: buy ${entry}, sell ${usd(p.target1)}, out at ${usd(p.stop)}. Why: ${why}`
+    : `${p.symbol} Short ${s10}/10: sell ${entry}, buy back ${usd(p.target1)}, out at ${usd(p.stop)}. Why: ${why}`;
 }
 
 /**

@@ -436,3 +436,82 @@ dd {
   padding: 8px 12px;
   font-size: 0.95em;
 }
+
+.jentry summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  list-style: none;
+}
+.jentry summary::-webkit-details-marker {
+  display: none;
+}
+.jnums {
+  font-variant-numeric: tabular-nums;
+}
+.flag {
+  border-radius: 8px;
+  padding: 0 6px;
+  font-size: 0.85em;
+  font-weight: 700;
+  color: var(--bg);
+}
+.flag-missed {
+  background: var(--stop);
+}
+.flag-beat {
+  background: var(--good);
+}
+.review-missed {
+  border-color: var(--stop);
+}
+.review-beat {
+  border-color: var(--good);
+}
+#jq {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.chart .cal {
+  fill: var(--label);
+}
+.scroll {
+  overflow-x: auto;
+}
+table.stats {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.92em;
+}
+table.stats th,
+table.stats td {
+  text-align: right;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+table.stats th:first-child,
+table.stats td:first-child {
+  text-align: left;
+  white-space: normal;
+}
+a.linkcard {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+.seg.jseg button {
+  padding-left: 4px;
+  padding-right: 4px;
+  font-size: 0.85em;
+  min-width: 0;
+}

@@ -1,6 +1,7 @@
 // The phone app's data: app.json, published beside the dashboard on GitHub Pages and read by the
 // installable web app in desk/app/. The repository is public, so this holds only what the desk computes
 // from market data: no taps, pass notes, chat IDs, real fills or keys. Paper only; nothing is ordered.
+
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import type { GradedRow, ProposalRow, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome, Verdict } from "../core/types.ts";
 import { gateScore } from "../exec/engine.ts";
 import { scoreRank } from "../notify/plain.ts";
+import type { JournalFeed } from "./journal.ts";
 
 /** Minutes before the out-by time that new ideas stop (the intraday scan's last run). */
 export const CUTOFF_BEFORE_OUT_MIN = 30;
@@ -25,8 +27,12 @@ export interface AppIdea {
   symbol: string;
   side: "long" | "short";
   agent: string;
-  /** 1 to 10: where this setup's strength ranks among every idea the desk has logged. */
+  /** 0 to 10, to two places: the trade score it was alerted with (older ideas: its setup's rank). */
   score: number;
+  /** 0 to 10 once graded: how the trade actually went. */
+  post: number | null;
+  /** Set when the result was far from what the score expected: see its review. */
+  outlier: "missed" | "beat" | null;
   buyLow: number;
   buyHigh: number;
   target: number;
@@ -81,6 +87,8 @@ export interface AppFeed {
     spyPct: number | null;
   };
   lesson: string | null;
+  /** The journal, reviews, calibration, stats, run log and lessons learned. */
+  journal: JournalFeed | null;
 }
 
 /** One line on each desk member, for the How it's doing screen. */
@@ -150,6 +158,7 @@ export interface AppInput {
   market: string | null;
   /** Recent bars for the ideas shown, by symbol. */
   bars: ReadonlyMap<string, readonly Bar[]>;
+  journal?: JournalFeed | null;
   now?: Date;
 }
 
@@ -162,6 +171,7 @@ export function appFeed(input: AppInput): AppFeed {
   );
   const scores = input.ideas.map((p) => p.score);
   const rank = (s: number) => scoreRank(scores, s);
+  const entries = new Map((input.journal?.entries ?? []).map((e) => [e.id, e]));
   const toIdea = (p: ProposalRow): AppIdea => {
     const g = gradedById.get(p.id);
     const bars = (input.bars.get(p.symbol) ?? []).filter((b) => b.date <= p.basedOn).slice(-40);
@@ -170,7 +180,9 @@ export function appFeed(input: AppInput): AppFeed {
       symbol: p.symbol,
       side: p.side,
       agent: p.agent,
-      score: rank(p.score),
+      score: entries.get(p.id)?.pre ?? rank(p.score),
+      post: entries.get(p.id)?.post ?? null,
+      outlier: entries.get(p.id)?.outlier ?? null,
       buyLow: p.entryLow,
       buyHigh: p.entryHigh,
       target: p.target1,
@@ -259,6 +271,7 @@ export function appFeed(input: AppInput): AppFeed {
       spyPct: gate.spyReturnPct,
     },
     lesson: lessonOf(graded),
+    journal: input.journal ?? null,
   };
 }
 

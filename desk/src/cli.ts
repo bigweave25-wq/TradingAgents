@@ -51,6 +51,15 @@ import { morningScan } from "./flow/morning.ts";
 import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { holdsOf, review } from "./flow/review.ts";
+import {
+  currentWeights,
+  preFor,
+  refitIfDue,
+  reviewLink,
+  reviewNote,
+  scoreGraded,
+  scoreIsRough,
+} from "./flow/scoring.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
@@ -89,6 +98,7 @@ import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from
 import { appFeed, writeAppSite } from "./report/app.ts";
 import { buildDashboard } from "./report/dashboard.ts";
 import { deskFeed } from "./report/feed.ts";
+import { journalFeed } from "./report/journal.ts";
 import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. It never trades: you place every order yourself.
@@ -381,6 +391,10 @@ async function main(): Promise<number> {
             ivan: ledger.verdictsBy("ivan"),
             market: mood ? regimeLine(mood) : null,
             bars: ideaBars,
+            journal: (() => {
+              const w = currentWeights(ledger);
+              return journalFeed(ledger, w.weights, w.fittedOn);
+            })(),
           }),
         );
         console.log(`Dashboard written to ${join(dir, "index.html")}, phone app to ${join(dir, "app")}`);
@@ -599,20 +613,25 @@ async function morningContext(
 function phoneText(ledger: Ledger, proposalId: string, detail: string): string {
   const proposal = ledger.proposal(proposalId);
   if (!proposal) return detail;
-  const scores = ledger.proposals().map((p) => p.score);
   const base = appUrl();
   return plainAlert(
-    plainLine(proposal, scoreRank(scores, proposal.score)),
+    plainLine(proposal, score10(ledger, proposal)),
     base ? cardLink(base, proposalId) : null,
     detail,
   );
 }
 
-/** An idea's 1-10 score: where its setup strength ranks among every idea logged. */
-function score10(ledger: Ledger, score: number): number {
-  return scoreRank(
-    ledger.proposals().map((p) => p.score),
-    score,
+/**
+ * An idea's 0-10 trade score: the one kept when it was alerted, else (an older idea) where its setup
+ * strength ranks among every idea logged.
+ */
+function score10(ledger: Ledger, p: Pick<Proposal, "id" | "score">): number {
+  return (
+    ledger.scoreOf(p.id)?.pre ??
+    scoreRank(
+      ledger.proposals().map((q) => q.score),
+      p.score,
+    )
   );
 }
 
@@ -626,18 +645,19 @@ function cardInput(
 ): CardInput {
   const upTo = bars.filter((b) => b.date <= proposal.basedOn);
   return alertCard(proposal, upTo, config, test, {
-    score: test ? 7.5 : score10(ledger, proposal.score),
+    score: test ? 7.5 : score10(ledger, proposal),
     range: likelyRange(upTo, 5),
   });
 }
 
 /** The dressed-up caption and app link for an idea's alert. */
-function fancyOf(input: CardInput, proposal: Proposal, hold?: string): Fancy {
+function fancyOf(ledger: Ledger, input: CardInput, proposal: Proposal, hold?: string): Fancy {
   const base = appUrl();
   return {
     html: alertCaption({
       p: proposal,
       score: input.score ?? 5,
+      rough: proposal.id === "test" || scoreIsRough(ledger),
       range: input.range ?? null,
       hold: hold ?? input.hold,
     }),
@@ -657,6 +677,14 @@ async function sendToPhone(
   if (!desk) {
     console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
     return;
+  }
+  // Keep each idea's trade score first, so the text, card and caption all show the same number.
+  const spy = await data()
+    .provider.dailyBars("SPY")
+    .catch(() => null);
+  for (const a of alerts) {
+    const p = ledger.proposal(a.proposalId);
+    if (p) preFor(ledger, config, p, spy);
   }
   const withNotes = (await withDebate(ledger, await withFilings(ledger, config, alerts), ai)).map((a) => ({
     ...a,
@@ -680,7 +708,7 @@ async function sendToPhone(
     async (alert) => cardPng((await inputFor(alert)).input),
     async (alert) => {
       const { proposal, input } = await inputFor(alert);
-      return fancyOf(input, proposal);
+      return fancyOf(ledger, input, proposal);
     },
   );
   for (const e of errors) console.error(`  telegram: ${e}`);
@@ -1276,6 +1304,45 @@ Add this line to .env (use another ID above if that isn't you):`);
 }
 
 /**
+ * After grading: post scores, the weekly refit of the score's weights, and a review of each new
+ * outlier, with a short note on the phone linking to it. A failure here never stops the review run.
+ */
+async function scoreAndReview(
+  ledger: Ledger,
+  config: DeskConfig,
+  desk: ButtonDesk | null,
+  base: string | null,
+): Promise<void> {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const spy = await data()
+      .provider.dailyBars("SPY")
+      .catch(() => null);
+    const reviews = await scoreGraded(ledger, config, spy, (symbol) => data().provider.dailyBars(symbol));
+    const refit = refitIfDue(ledger, today);
+    if (refit) console.log(`Trade score: weights refitted on ${refit.trades} graded trades.`);
+    for (const r of reviews) {
+      console.log(`Outlier: ${r.title} (${r.pre.toFixed(2)} before, ${r.post.toFixed(2)} after).`);
+      if (!desk) continue;
+      try {
+        const link = base ? linkRow(reviewLink(base, r.proposalId), false) : [];
+        await desk.bot.send(desk.chatId, reviewNote(r), {
+          html: true,
+          ...(link.length
+            ? { buttons: [{ text: "📖 Full review", url: (link[0] as { url: string }).url }] }
+            : {}),
+        });
+        ledger.markReviewSent(r.proposalId);
+      } catch (error) {
+        console.error(`  telegram: ${(error as Error).message}`);
+      }
+    }
+  } catch (error) {
+    console.error(`  score: ${(error as Error).message}`);
+  }
+}
+
+/**
  * A follow-up for an alert that hit its target or stop: a small green or orange card with a short
  * caption and the Open card button. If the card can't be drawn or sent, the plain text goes instead.
  */
@@ -1341,7 +1408,7 @@ async function testCard(ledger: Ledger, config: DeskConfig): Promise<{ card: Uin
     why: "A test alert with made-up levels. Nothing here is a real idea.",
   };
   const input = cardInput(ledger, config, proposal, bars, true);
-  return { card: cardPng(input), fancy: fancyOf(input, proposal) };
+  return { card: cardPng(input), fancy: fancyOf(ledger, input, proposal) };
 }
 
 async function telegram(sub: string | undefined, ledger: Ledger, config: DeskConfig): Promise<number> {
@@ -1444,6 +1511,7 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
     if (!desk) continue;
     await sendFollowUp(desk, g.proposal, g.worst, text, base);
   }
+  await scoreAndReview(ledger, config, desk, base);
   if (result.halted)
     console.log(`\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high.`);
   if (result.graded.length) {
@@ -1515,13 +1583,23 @@ async function afterCloseSwings(
       try {
         let fancy: Fancy | null = null;
         try {
+          const stored = ledger.proposal(a.proposal.id);
+          if (stored)
+            preFor(
+              ledger,
+              config,
+              stored,
+              await data()
+                .provider.dailyBars("SPY")
+                .catch(() => null),
+            );
           const input = cardInput(
             ledger,
             config,
             a.proposal,
             await data().provider.dailyBars(a.proposal.symbol),
           );
-          fancy = fancyOf(input, a.proposal, `Swing · up to ${a.holdDays} days`);
+          fancy = fancyOf(ledger, input, a.proposal, `Swing · up to ${a.holdDays} days`);
         } catch (error) {
           console.error(`  swing: ${a.proposal.symbol}: plain caption (${(error as Error).message})`);
         }
