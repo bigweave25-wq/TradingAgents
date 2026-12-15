@@ -439,6 +439,24 @@
   },
   {
     "date": "2026-12-15",
+    "change": "changed",
+    "what": "The strategy lab keeps the newest 12 months as a lock box: team-ups, refinements and the best variant are chosen on the months before it, and a survivor must also make money in it",
+    "why": "Choosing on the same months a rule is judged on makes luck look like skill."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "Every one-change replay the Doctor runs now goes to the trial ledger",
+    "why": "The luck haircut should count every variant tried, not only the lab's."
+  },
+  {
+    "date": "2026-12-15",
+    "change": "changed",
+    "what": "League promotion also needs a hold-out deflated Sharpe of 90% counting every variant ever bred",
+    "why": "Every variant is tested on the same newest six months, so the best of many can win by luck."
+  },
+  {
+    "date": "2026-12-15",
     "change": "added",
     "what": "Trade autopsy: each grade records the best and worst price reached (MFE and MAE, in R), and the weekly league run prints how much of the best price each recipe kept",
     "why": "Shows whether a rule's exits give back its winners."

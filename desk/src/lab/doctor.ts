@@ -120,11 +120,25 @@ export function diagnose(opts: {
   const dates = recent.map((g) => g.worst.tradeDate).sort();
   const from = dates[0] as string;
   const to = dates.at(-1) as string;
+  // Every replay is a try, and goes to the trial ledger so the luck haircut counts it.
   const run = (genes: Genes) => {
     const trades = replay({ ...recipe, genes }, series, config, from, to, regimeBars).filter(
       (t) => t.worst.fill !== null,
     );
-    return { trades: trades.length, avgR: avg(trades.map((t) => t.worst.r)) };
+    const rs = trades.map((t) => t.worst.r);
+    ledger.addTrial({
+      recipeId: recipe.id,
+      genes: JSON.stringify(genes),
+      kind: "doctor",
+      dateFrom: from,
+      dateTo: to,
+      symbols: [...series.keys()].join(","),
+      trades: trades.length,
+      avgR: avg(rs),
+      totalR: rs.reduce((s, r) => s + r, 0),
+      avgRBest: avg(trades.map((t) => t.best.r)),
+    });
+    return { trades: trades.length, avgR: avg(rs) };
   };
   const asIs = run(recipe.genes);
   const tries: DiagnosisTry[] = [];
