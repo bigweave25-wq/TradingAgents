@@ -51,6 +51,12 @@ test("the desk's code has no order code and no network calls outside the guard",
         /\bfetch\(/,
         `${name} calls fetch directly; use dataFetch from core/guard.ts`,
       );
+      // Other ways out to the network, past the guard's allowlist.
+      assert.doesNotMatch(
+        text,
+        /["'](node:)?(https?|http2|net|tls|dgram|child_process|worker_threads)["']|\bfetch\b\s*[,;)}]|globalThis\.fetch|XMLHttpRequest|WebSocket\(/,
+        `${name} reaches the network or a shell outside core/guard.ts`,
+      );
     }
   }
 });

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import { type Health, newWarnings, runHealth } from "../src/agents/chief.ts";
+import { aiFailure, type Health, newWarnings, runHealth } from "../src/agents/chief.ts";
 import {
   AI_DEFAULTS,
+  AI_ERROR_KEY,
   AiDesk,
   estimateMonthly,
   monthSpend,
@@ -301,4 +302,28 @@ test("each specialist's votes are scored against how the ideas did", async () =>
     false,
     "two debates a day at most",
   );
+});
+
+test("a failed AI call is saved and the Chief warns about it for a day", async () => {
+  const ledger = new Ledger(":memory:");
+  const now = () => new Date("2026-12-14T15:00:00Z");
+  const ai = new AiDesk({
+    ledger,
+    settings: AI_DEFAULTS,
+    apiKey: undefined,
+    create: async () => {
+      throw Object.assign(new Error("bad key"), {
+        status: 401,
+        error: { error: { type: "authentication_error" } },
+      });
+    },
+    now,
+  });
+  assert.equal(await ai.write("chief", "s", "p"), null);
+  const saved = JSON.parse(ledger.getState(AI_ERROR_KEY) ?? "{}") as { what: string; seat: string };
+  assert.equal(saved.what, "HTTP 401 authentication_error");
+  assert.doesNotMatch(JSON.stringify(saved), /bad key/, "only the status and type are kept");
+  assert.match(aiFailure(ledger, now())[0] ?? "", /an AI call failed \(chief: HTTP 401/);
+  assert.deepEqual(aiFailure(ledger, new Date("2026-12-16T15:00:00Z")), [], "gone after a day");
+  ledger.close();
 });

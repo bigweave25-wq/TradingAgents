@@ -88,7 +88,8 @@ export async function benchmarkGraded(opts: {
   ledger: Ledger;
   spy: readonly Bar[] | null;
   barsFor: (symbol: string) => Promise<Bar[] | null>;
-  pool: (symbol: string) => Promise<string[]>;
+  /** null: the sector list isn't complete yet (lookup budget spent), so try this idea again next run. */
+  pool: (symbol: string) => Promise<string[] | null>;
   limit?: number;
 }): Promise<Benchmark[]> {
   const made: Benchmark[] = [];
@@ -104,9 +105,11 @@ export async function benchmarkGraded(opts: {
     const from = nextDay(own, p.basedOn);
     if (!from) continue;
     const to = g.worst.tradeDate;
+    const pool = await opts.pool(p.symbol);
+    if (pool === null) continue;
     const peerSymbol = drawPeer(
       p.id,
-      (await opts.pool(p.symbol)).filter((s) => s !== p.symbol),
+      pool.filter((s) => s !== p.symbol),
     );
     const peerBars = peerSymbol ? await opts.barsFor(peerSymbol) : null;
     const peerPct = peerBars ? windowPct(peerBars, from, to, p.side) : null;
