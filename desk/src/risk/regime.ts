@@ -23,6 +23,25 @@ export const TREND_BUFFER = 0.02;
 export const LONGS_BELOW_TREND = 1;
 export const LONG_SIZE_BELOW_TREND = 0.5;
 
+/** The dial's setting on every date with enough history, in one pass (for replays). */
+export function trendSeries(bars: readonly Bar[], days: number): Map<string, "up" | "down"> {
+  const out = new Map<string, "up" | "down">();
+  let sum = 0;
+  let trend: "up" | "down" | null = null;
+  for (let i = 0; i < bars.length; i++) {
+    sum += (bars[i] as Bar).close;
+    if (i >= days) sum -= (bars[i - days] as Bar).close;
+    if (i < days - 1) continue;
+    const average = sum / days;
+    const close = (bars[i] as Bar).close;
+    if (trend === null) trend = close >= average ? "up" : "down";
+    else if (trend === "up" && close < average * (1 - TREND_BUFFER)) trend = "down";
+    else if (trend === "down" && close > average * (1 + TREND_BUFFER)) trend = "up";
+    out.set((bars[i] as Bar).date, trend);
+  }
+  return out;
+}
+
 /** The regime as of the last bar on or before `date`, or null without enough history. */
 export function regimeOn(symbol: string, bars: readonly Bar[], days: number, date: string): Regime | null {
   let end = bars.length;

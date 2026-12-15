@@ -71,13 +71,23 @@ test("the random-entry baseline is repeatable for a seed and says how often chan
   assert.ok(draws.every((x) => x >= 0 && x < 1));
 });
 
-test("replay skips longs while the regime symbol is under its average, as the live desk does", () => {
+test("replay applies the trend dial as the live desk does: in a downtrend, one long a day at half size", () => {
   const long = recipe("long");
   const data = market();
   const falling = series(520, (i) => 600 - i, "2022-01-03");
   const config = { ...CONFIG, regime: { symbol: "SPY", days: 50 } };
-  assert.ok(replay(long, data, config, "2023-01-01", "2023-12-29").length > 0, "no regime bars: rule off");
-  assert.equal(replay(long, data, config, "2023-01-01", "2023-12-29", falling).length, 0);
+  const free = replay(long, data, config, "2023-01-01", "2023-12-29");
+  assert.ok(free.length > 0, "no regime bars: rule off");
+  const dialed = replay(long, data, config, "2023-01-01", "2023-12-29", falling);
+  assert.ok(dialed.length > 0 && dialed.length <= free.length);
+  const perDay = new Map<string, number>();
+  for (const t of dialed) perDay.set(t.proposal.basedOn, (perDay.get(t.proposal.basedOn) ?? 0) + 1);
+  assert.ok(
+    [...perDay.values()].every((n) => n === 1),
+    "one long a day",
+  );
+  const freeBy = new Map(free.map((t) => [t.proposal.id, t.shares]));
+  for (const t of dialed) assert.ok(t.shares <= Math.ceil((freeBy.get(t.proposal.id) ?? 0) / 2), "half size");
 });
 
 test("no look-ahead: cutting off every day after a date changes nothing up to that date", () => {

@@ -79,9 +79,15 @@ Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `con
 
 Two more checks sit beside the Risk Desk:
 
-- **Market mood (Hank)**, `src/risk/regime.ts`: while SPY closes under its 200-day average
-  (`regime` in `config/desk.json`), champion longs are turned down and logged as Hank's veto. Shorts
-  are unaffected. The backtest and walk-forward replay the same rule. Each alert says where SPY stands.
+- **The trend dial (Hank)**, `src/risk/regime.ts`: SPY against its 200-day average (`regime` in
+  `config/desk.json`) tilts the desk, with a 2% buffer so it doesn't flip-flop: it turns down only when
+  SPY closes 2% under the average, and back up only 2% over it. In an uptrend longs get the day's alerts
+  first. In a downtrend the desk leans into the downside instead of sitting out: shorts go first, and
+  longs are cut to one a day at half size (a second is Hank's veto). The strongest setups on the trend's
+  side (3R or more) show an options idea, a put below the trend or a call above it, marked UNPROVEN: it is
+  never graded, sized or counted toward the money gate until there is options data to test it. Shorts are
+  paper traded and backtested now. The backtest and walk-forward replay the same dial. Each alert says
+  where SPY stands.
 - **The case against (Ivan)**, `src/agents/ivan.ts`: with `ANTHROPIC_API_KEY` set, each alert is
   first shown to Claude (`caseAgainst.model`, default `claude-opus-5-5`) with its levels and the last
   15 daily bars, and asked for the strongest reason not to take it. The answer (nothing material,
