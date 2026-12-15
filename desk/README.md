@@ -94,11 +94,15 @@ Two more checks sit beside the Risk Desk:
   first. In a downtrend the desk leans into the downside instead of sitting out: shorts go first, and
   longs are cut to one a day at half size (a second is Hank's veto). The strongest setups on the trend's
   side (3R or more) show an options idea, a put below the trend or a call above it, marked UNPROVEN: it is
-  never graded, sized or counted toward the money gate until there is options data to test it. Shorts are
-  paper traded and backtested now. The backtest and walk-forward replay the same dial. A three-step dial (up, caution, down: caution while SPY is on the wrong side of its average
-  but the two-step dial hasn't turned yet, with longs sized down and neither side first) is in the lab only.
-  `npm run desk -- dial-test` replays both on the same stocks and dates; the three-step dial goes live only
-  if it makes more in total and falls no further, over at least 30 trades. Each alert says
+  never graded, sized or counted toward the money gate until there is options data to test it. Every alert
+  also shows the stock's likely 5, 20 and 60-day range (where it closed in 80% of its past year's moves,
+  `src/engine/range.ts`), how often that range held when drawn before, and flags a target 1 beyond even
+  the 5-day range as a stretch. It is a sanity check, never a veto. Shorts are paper traded and
+  backtested now. The backtest and walk-forward replay the same dial. A three-step dial (up, caution,
+  down: caution while SPY is on the wrong side of its average but the two-step dial hasn't turned yet,
+  with longs sized down and neither side first) is in the lab only. `npm run desk -- dial-test` replays
+  both on the same stocks and dates; the three-step dial goes live only if it makes more in total and
+  falls no further, over at least 30 trades. Each alert says
   where SPY stands.
 - **The case against (Ivan)**, `src/agents/ivan.ts`: with `ANTHROPIC_API_KEY` set, each alert is
   first shown to Claude (`caseAgainst.model`, default `claude-opus-5-5`) with its levels and the last

@@ -9,6 +9,7 @@ import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { savedSector } from "../data/sec.ts";
+import { rangeLine } from "../engine/range.ts";
 import { type Idea, runSetup } from "../engine/setups.ts";
 import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts";
@@ -430,11 +431,14 @@ export async function issueAlert(
     shares: ticket.quantity,
     riskDollars: ticket.riskDollars,
     outBy: config.outBy,
-    text: withOptionsIdea(
-      how.extra
-        ? `HIGH-CONVICTION EXTRA (over the daily budget of ${config.risk.maxAlertsPerDay}): ${HIGH_CONVICTION_BAR}\n${text}`
-        : text,
-      optionsIdea(proposal, regime),
+    text: withLine(
+      withOptionsIdea(
+        how.extra
+          ? `HIGH-CONVICTION EXTRA (over the daily budget of ${config.risk.maxAlertsPerDay}): ${HIGH_CONVICTION_BAR}\n${text}`
+          : text,
+        optionsIdea(proposal, regime),
+      ),
+      rangeLine(proposal, bars),
     ),
     createdAt: now.toISOString(),
   };
@@ -567,3 +571,6 @@ function writeAlertFile(dir: string, session: string, alerts: readonly Alert[], 
 function withOptionsIdea(text: string, idea: string | null): string {
   return idea ? `${text}\n${idea}` : text;
 }
+
+/** Another line at the end of the alert, when there is one. */
+const withLine = (text: string, line: string | null) => (line ? `${text}\n${line}` : text);
