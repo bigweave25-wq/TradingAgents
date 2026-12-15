@@ -91,7 +91,8 @@ import {
   TEST_ALERT_ID,
 } from "./notify/buttons.ts";
 import { alertCard, type CardInput, cardPng, followPng } from "./notify/card.ts";
-import { alertCaption, followCaption, linkRow } from "./notify/fancy.ts";
+import { alertCaption, followCaption, html, linkRow } from "./notify/fancy.ts";
+import { Outbox } from "./notify/outbox.ts";
 import { appUrl, cardLink, followUp, plainAlert, plainLine, scoreRank } from "./notify/plain.ts";
 import { answerTapsQuickly } from "./notify/quickTaps.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
@@ -103,6 +104,7 @@ import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. It never trades: you place every order yourself.
 import { lessonsHtml } from "./report/lessons.ts";
+import type { Review } from "./report/tradeScore.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
@@ -816,13 +818,14 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
     return [];
   }
   const desk = buttonDesk(ledger);
+  const weekly = new Outbox();
   // The Doctor: each benched champion's recent trades replayed as they were and one change at a time.
   for (const recipe of active.filter((r) => r.status === "champion" && isBenched(ledger, r.id))) {
     const d = diagnose({ recipe, ledger, series, regimeBars, config });
     if (!d) continue;
     saveDiagnosis(ledger, d);
     console.log(`Doctor: ${d.summary}.`);
-    if (desk) await desk.bot.send(desk.chatId, `DOCTOR: ${d.summary}.`);
+    weekly.add(`DOCTOR: ${d.summary}.`);
   }
   // The trade autopsy: how much of each recipe's best price its exits kept.
   for (const a of autopsy(ledger.graded())) {
@@ -864,24 +867,25 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   );
   const lines = changes.map(leagueLine);
   console.log(lines.length ? lines.join("\n") : "No changes this round.");
-  if (desk && lines.length) await desk.bot.send(desk.chatId, lines.join("\n"));
+  weekly.add(lines.join("\n"));
   const holds = [
     holdBoardText(holdBoard(leagueRecipes(base, ledger), ledger.graded())),
     swingRecordText(swingRecord(leagueRecipes(base, ledger), ledger.graded(), swingAlerted(ledger))),
   ].join("\n\n");
   console.log(`\n${holds}`);
-  if (desk) await desk.bot.send(desk.chatId, holds);
+  weekly.add(holds);
   // The council's weekly check: the kill rule and losers swapped for the next survivor.
   const seats = councilWeekly(ledger).map((c) => `COUNCIL: ${c.name} ${c.action}: ${c.reason}.`);
   const council = [...seats, councilBoardText(councilBoard(ledger, config, await spyBars(config)))].join(
     "\n",
   );
   console.log(`\n${council}`);
-  if (desk && loadCouncil(ledger)) await desk.bot.send(desk.chatId, council);
+  if (loadCouncil(ledger)) weekly.add(council);
   // Yardsticks: each graded alert beside a random same-sector stock, SPY and a plain trend rule.
   const yard = await yardsticks(ledger, config);
   console.log(`\n${yard}`);
-  if (desk) await desk.bot.send(desk.chatId, yard);
+  weekly.add(yard);
+  if (desk) await weekly.flush("WEEKLY LEAGUE REPORT", (t) => desk.bot.send(desk.chatId, t));
   return changes;
 }
 
@@ -1309,12 +1313,7 @@ Add this line to .env (use another ID above if that isn't you):`);
  * After grading: post scores, the weekly refit of the score's weights, and a review of each new
  * outlier, with a short note on the phone linking to it. A failure here never stops the review run.
  */
-async function scoreAndReview(
-  ledger: Ledger,
-  config: DeskConfig,
-  desk: ButtonDesk | null,
-  base: string | null,
-): Promise<void> {
+async function scoreAndReview(ledger: Ledger, config: DeskConfig): Promise<Review[]> {
   try {
     const today = new Date().toISOString().slice(0, 10);
     const spy = await data()
@@ -1323,25 +1322,19 @@ async function scoreAndReview(
     const reviews = await scoreGraded(ledger, config, spy, (symbol) => data().provider.dailyBars(symbol));
     const refit = refitIfDue(ledger, today);
     if (refit) console.log(`Trade score: weights refitted on ${refit.trades} graded trades.`);
-    for (const r of reviews) {
+    for (const r of reviews)
       console.log(`Outlier: ${r.title} (${r.pre.toFixed(2)} before, ${r.post.toFixed(2)} after).`);
-      if (!desk) continue;
-      try {
-        const link = base ? linkRow(reviewLink(base, r.proposalId), false) : [];
-        await desk.bot.send(desk.chatId, reviewNote(r), {
-          html: true,
-          ...(link.length
-            ? { buttons: [{ text: "📖 Full review", url: (link[0] as { url: string }).url }] }
-            : {}),
-        });
-        ledger.markReviewSent(r.proposalId);
-      } catch (error) {
-        console.error(`  telegram: ${(error as Error).message}`);
-      }
-    }
+    return reviews;
   } catch (error) {
     console.error(`  score: ${(error as Error).message}`);
+    return [];
   }
+}
+
+/** True when you tapped Paper trade it on this idea's alert. */
+function tookIt(ledger: Ledger, p: ProposalRow): boolean {
+  const alert = ledger.alertsFor(p.basedOn).find((a) => a.proposalId === p.id);
+  return alert ? ledger.userAction(alert.id)?.action === "paper_trade" : false;
 }
 
 /**
@@ -1508,12 +1501,19 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
     .filter((g) => g.proposal.status === "alerted")
     .map((g) => ({ g, text: followUp(g.proposal, g.worst, base ? cardLink(base, g.proposal.id) : null) }))
     .filter((f): f is { g: (typeof result.graded)[number]; text: string } => f.text !== null);
+  // One buzz in the evening: a card for each trade you took, everything else in one results message.
+  const evening = new Outbox();
   for (const { g, text } of followUps) {
     console.log(text.split("\n")[0]);
     if (!desk) continue;
-    await sendFollowUp(desk, g.proposal, g.worst, text, base);
+    if (tookIt(ledger, g.proposal)) await sendFollowUp(desk, g.proposal, g.worst, text, base);
+    else evening.add(followCaption(g.proposal, g.worst) ?? html(text));
   }
-  await scoreAndReview(ledger, config, desk, base);
+  const reviews = await scoreAndReview(ledger, config);
+  for (const r of reviews) {
+    const link = base ? reviewLink(base, r.proposalId) : null;
+    evening.add(`${reviewNote(r)}${link ? `\n<a href="${html(link)}">📖 Full review</a>` : ""}`);
+  }
   if (result.halted)
     console.log(`\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high.`);
   if (result.graded.length) {
@@ -1524,8 +1524,14 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
     );
     if (recap) {
       console.log(`\n${recap}`);
-      if (desk) await desk.bot.send(desk.chatId, recap);
+      evening.add(html(recap));
     }
+  }
+  if (desk) {
+    const sent = await evening.flush("🌙 <b>Today's results</b> · paper only", (t) =>
+      desk.bot.send(desk.chatId, t, { html: true }),
+    );
+    if (sent) for (const r of reviews) ledger.markReviewSent(r.proposalId);
   }
   await secCatalysts(ledger, config);
   await afterCloseSwings(ledger, config, recipes, desk);

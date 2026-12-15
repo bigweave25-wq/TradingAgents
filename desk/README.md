@@ -389,8 +389,9 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 - **Plain alerts.** Each Telegram alert opens with one plain line, e.g. `AAPL Buy 8/10: buy $190.00,
 sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the phone app, then the full
   detail. The link points at the repository's GitHub Pages site (set `DESK_APP_URL` to use another
-  address). When the evening grading finds an alert hit its target or stop, a short follow-up goes out
-  with the result in R and the card link.
+  address). The evening grading sends one "Today's results" message: each alert that hit its target or
+  stop, any outlier review with its link, and the recap. A trade you tapped Paper trade it on still gets
+  its own card. The weekly league run sends one report instead of separate messages.
 - **Trade score, journal and outlier reviews.** Every alert gets a score from 0 to 10 to two places
   (9.56/10), labelled rough until 50 trades are graded. It weighs seven checks: setup strength, the
   strategy's record, the market trend, volume, reward vs risk, the desk's agreement and the agent's
@@ -408,8 +409,8 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   badge, the 1-10 score as a meter, the chart with entry, target and stop lines, and the likely 5-day
   range as a purple band), with a short caption in bold with an icon per line (💵 entry, 🎯 target, 🛑
   out, 📏 range, 💡 why, ⏰ hold). Under it: the three tap buttons, then Open card (the idea in the app)
-  and Details (the full alert as a message). A follow-up for a target hit or a stop-out is a small green
-  or orange card. Any picture or caption that fails falls back to the plain text alert. Pictures carry
+  and Details (the full alert as a message). A follow-up for a trade you took is a small green or orange
+  card. Any picture or caption that fails falls back to the plain text alert. Pictures carry
   no account data. Samples: `docs/screens/telegram-*.png`.
 - **Phone app.** The dashboard build also publishes an installable phone web app at `/app/` on the same
   GitHub Pages site (open it in the phone's browser, then Add to Home Screen). Five screens: Today (what

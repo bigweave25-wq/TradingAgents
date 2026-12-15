@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "The evening sends one Today's results message (results, outlier reviews with links, recap) instead of one message each, with a card only for trades you took; the weekly league run sends one report instead of up to five messages",
+  "why": "Too many separate alerts: the phone should buzz for decisions, not for every result."
+}
