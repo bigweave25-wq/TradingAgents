@@ -289,6 +289,6 @@ export interface AiSettings {
   seats?: Partial<
     Record<"chief" | "ivan" | "dayLong" | "dayShort" | "twoDay" | "threeDay" | "week" | "moonshot", boolean>
   >;
-  /** Desk debates a day (each is one call per specialist on a batch of alerts). Default 3. */
+  /** Desk debates a day, at most one per window (flow/debate.ts debateWindow). Default 4. */
   debatesPerDay?: number;
 }

@@ -33,12 +33,14 @@ on:
     # finds repeats).
     - cron: "8 12 * * 1-5"
     - cron: "8 13 * * 1-5"
-    # The intraday scan, every 15 minutes from 2:30 AM MT to the close (it logs taps too). The desk itself
+    # The intraday scan: every 30 minutes in the thin early pre-market (1 to 5 AM MT), then every 15 minutes
+    # from 5:30 AM MT to the close (it logs taps too). These scans are plain code; the AI agents speak only
+    # when an idea has already passed every code check, at most once per window. The desk itself
     # decides what to do: pre-market ideas from 2:30 AM MT, held quietly until the 6:00 AM morning list;
     # session ideas from 7:45 AM to 1:15 PM MT (30 minutes before the out-by time); holidays skipped.
     # No run at :00 or :15 in hours 12 and 13: a run waiting in the queue is replaced by the next one,
     # and the morning scan must never be the one replaced.
-    - cron: "*/15 8-11 * * 1-5"
+    - cron: "*/30 8-11 * * 1-5"
     - cron: "30,45 12 * * 1-5"
     - cron: "30,45 13 * * 1-5"
     - cron: "*/15 14-20 * * 1-5"
@@ -112,8 +114,23 @@ jobs:
       - run: npm ci --ignore-scripts
 
       # The ledger (paper account, kill switch, taps already handled) carries over from the last run.
+      # Cached encrypted (scripts/ledger-vault.sh): pull-request runs in a public repository can read caches.
       - name: Restore the ledger
         id: ledger
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/vault
+          key: desk-vault-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: desk-vault-
+      - name: Open the cached ledger
+        if: steps.ledger.outputs.cache-matched-key != ''
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: .github/scripts/ledger-vault.sh unpack
+      # Once only: the plain cache from before the vault, so the switch loses nothing.
+      - name: Restore the ledger from the old plain cache
+        id: oldcache
+        if: steps.ledger.outputs.cache-matched-key == ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: desk/data
@@ -122,7 +139,7 @@ jobs:
       # GitHub drops a cache after 7 days unused. Then the latest encrypted backup brings it back.
       - name: Restore the ledger from its backup
         id: backup
-        if: steps.ledger.outputs.cache-matched-key == ''
+        if: steps.ledger.outputs.cache-matched-key == '' && steps.oldcache.outputs.cache-matched-key == ''
         env:
           GH_TOKEN: ${{ github.token }}
           PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
@@ -138,7 +155,9 @@ jobs:
           echo "restored=yes" >> "$GITHUB_OUTPUT"
           echo "::notice::Ledger restored from backup artifact $id."
       - name: Note a new ledger
-        if: steps.ledger.outputs.cache-matched-key == '' && steps.backup.outputs.restored != 'yes'
+        if: >-
+          steps.ledger.outputs.cache-matched-key == '' && steps.oldcache.outputs.cache-matched-key == '' &&
+          steps.backup.outputs.restored != 'yes'
         run: echo "::warning::No saved ledger or backup found, so this run starts a new one."
 
       - name: Run the desk
@@ -148,7 +167,7 @@ jobs:
             ${{ github.event_name == 'workflow_dispatch' && inputs.command ||
             github.event_name == 'push' && 'status' ||
             ((github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5') && 'scan' ||
-            ((github.event.schedule == '*/15 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '*/15 14-20 * * 1-5') && 'intraday' ||
+            ((github.event.schedule == '*/30 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '*/15 14-20 * * 1-5') && 'intraday' ||
             (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
             (github.event.schedule == '38 0 * * *' && 'crypto' ||
             (github.event.schedule == '53 21 * * 1-5' && 'futures' ||
@@ -171,9 +190,18 @@ jobs:
             "scan" | "intraday" | "review" | "crypto" | "futures" | "status" | "weekly" | "lab" | "lab --force" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
             *) echo "Unknown command: $COMMAND"; exit 2 ;;
           esac
+          # This log is public: the desk's own output (tickers, levels, ideas) goes to a file kept with the
+          # encrypted ledger, and only a masked tail is printed here.
+          mkdir -p desk/data/logs
+          log="desk/data/logs/last-run.log"
+          status=0
           # Word splitting is wanted: "telegram test" is two arguments.
           # shellcheck disable=SC2086
-          npm run desk -- $COMMAND
+          npm run -s desk -- $COMMAND > "$log" 2>&1 || status=$?
+          echo "The desk ran \"$COMMAND\": exit $status, $(wc -l < "$log") lines of output (kept private)."
+          echo "Last lines, with symbols and numbers masked:"
+          tail -n 25 "$log" | sed -E 's#\b[A-Z][A-Z0-9.]{0,5}(/[A-Z]{3,4})?\b#[sym]#g; s#[0-9]+([.,:][0-9]+)*#[n]#g'
+          exit "$status"
 
       # Run-health monitor: each scheduled run pings Healthchecks.io (free), on success or at /fail, so a run
       # that fails or never starts raises Healthchecks' own alarm, even when the desk can't send one. The
@@ -193,7 +221,7 @@ jobs:
         if: always() && github.ref == 'refs/heads/main'
         env:
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
-        run: npm run desk -- dashboard --out _site
+        run: mkdir -p desk/data/logs && npm run -s desk -- dashboard --out _site > desk/data/logs/dashboard.log 2>&1 || { echo "The dashboard build failed (log kept private)."; exit 1; }
       - name: Hand the dashboard to Pages
         id: site
         if: always() && github.ref == 'refs/heads/main' && hashFiles('_site/index.html') != ''
@@ -202,12 +230,18 @@ jobs:
           path: _site
 
       # Saved even after a failed run: taps it handled must not be handled again next time.
-      - name: Save the ledger
+      - name: Lock the ledger
+        id: lock
         if: always() && hashFiles('desk/data/desk.db') != ''
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: .github/scripts/ledger-vault.sh pack
+      - name: Save the ledger
+        if: always() && steps.lock.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: desk/data
-          key: desk-ledger-${{ github.run_id }}-${{ github.run_attempt }}
+          path: desk/vault
+          key: desk-vault-${{ github.run_id }}-${{ github.run_attempt }}
 
       # A daily backup that outlives the cache: encrypted, because artifacts of a public repository
       # can be downloaded by anyone signed in to GitHub, and the ledger holds your taps and notes.

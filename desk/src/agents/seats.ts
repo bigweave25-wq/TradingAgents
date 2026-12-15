@@ -38,12 +38,16 @@ export interface Seat {
   book?: string;
 }
 
-/** A specialist: about 30 debate votes a month (up to 3 debates a trading day) plus a weekly book note. */
+/**
+ * A specialist: one vote per debate, and debates happen only when code-filtered alerts are going out, at
+ * most once in each of four windows a day (pre-market list, after the open, afternoon, after the close).
+ * About two a trading day is typical: some 44 a month, plus a weekly book note.
+ */
 const specialist = (title: string, book: string): Seat => ({
   title,
   job: `owns ${book}; debates and votes on each batch of alerts, and writes a weekly note on its book and the challengers trying to beat it`,
-  when: "each debate, and Saturdays",
-  callsPerMonth: 34,
+  when: "each debate (pre-market, after the open, afternoon, after the close), and Saturdays",
+  callsPerMonth: 48,
   inTokens: 3_000,
   outTokens: 850,
   book,

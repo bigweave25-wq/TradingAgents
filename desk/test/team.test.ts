@@ -274,7 +274,9 @@ test("a debate asks each specialist once and keeps only valid votes", async () =
 });
 
 test("each specialist's votes are scored against how the ideas did", async () => {
-  const { saveVotes, takeDebateSlot, voteRecord, voteRecordLine } = await import("../src/flow/debate.ts");
+  const { debateWindow, saveVotes, takeDebateSlot, voteRecord, voteRecordLine } = await import(
+    "../src/flow/debate.ts"
+  );
   const ledger = new Ledger(":memory:");
   const r = recipe("scored");
   graded(ledger, r, [1, -1]);
@@ -286,7 +288,17 @@ test("each specialist's votes are scored against how the ideas did", async () =>
   const score = voteRecord(ledger).find((s) => s.seat === "dayLong");
   assert.equal(score?.edge, 2);
   assert.match(voteRecordLine(score as never), /votes were worth \+2\.00R a trade/);
-  const now = new Date("2026-12-14T15:00:00Z");
-  assert.ok(takeDebateSlot(ledger, 2, now) && takeDebateSlot(ledger, 2, now));
-  assert.equal(takeDebateSlot(ledger, 2, now), false, "two debates a day at most");
+  // 15:00 UTC is 10:00 in New York: the "open" window. One debate a window, two a day here.
+  const open = new Date("2026-12-14T15:00:00Z");
+  assert.ok(takeDebateSlot(ledger, 2, open));
+  assert.equal(takeDebateSlot(ledger, 2, open), false, "one debate a window");
+  assert.equal(debateWindow(new Date("2026-12-14T13:00:00Z")).window, "pre-market");
+  assert.equal(debateWindow(new Date("2026-12-14T18:00:00Z")).window, "afternoon");
+  assert.equal(debateWindow(new Date("2026-12-14T22:00:00Z")).window, "after-close");
+  assert.ok(takeDebateSlot(ledger, 2, new Date("2026-12-14T18:00:00Z")));
+  assert.equal(
+    takeDebateSlot(ledger, 2, new Date("2026-12-14T22:00:00Z")),
+    false,
+    "two debates a day at most",
+  );
 });

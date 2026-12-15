@@ -277,8 +277,9 @@ repository). Its log shows only how many taps it answered.
 ### Running it on GitHub Actions
 
 `.github/workflows/desk.yml` runs the desk without a server. Weekdays at 12:08 and 13:08 UTC (6:08 AM
-MT is one or the other, by season) it runs `scan`. Every 15 minutes from 08:00 to 20:45 UTC (except
-12:00, 12:15, 13:00 and 13:15, around the morning scan) it runs `intraday`, which logs your taps and,
+MT is one or the other, by season) it runs `scan`. Every 30 minutes from 08:00 to 11:30 UTC (the thin
+early pre-market), then every 15 minutes to 20:45 UTC (except 12:00, 12:15, 13:00 and 13:15, around the
+morning scan) it runs `intraday`, which logs your taps and,
 from 2:30 AM MT and while the market is open, scans again (below); at 21:17 and 22:17 UTC, after the
 close, it runs `review`, which grades the day's ideas, settles their paper tickets and logs your taps. A merge to main that changes the desk runs `status` once, which rebuilds the
 dashboard at once. GitHub starts a fork with scheduled runs switched off; every run on main (a merge,
@@ -290,7 +291,14 @@ Telegram, so you can set up from a phone and the ID stays out of the public run 
 Actions): `TAURIC_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Five more are optional, and
 the desk runs without each: `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` (minute-bar paper fills),
 `ANTHROPIC_API_KEY` (the case against), `ALPHAVANTAGE_API_KEY` (the earnings blackout) and
-`LEDGER_BACKUP_PASSPHRASE` (the ledger backup, below).
+`LEDGER_BACKUP_PASSPHRASE` (the ledger backup, below; it also encrypts the ledger kept between runs).
+
+**What the public run log shows.** The repository is public, so the run log is too. The desk's own output
+(tickers, levels, ideas) goes to a file kept inside the encrypted ledger, and the log shows only the exit
+code, a line count and the last lines with every symbol and number masked. The ledger itself (your taps,
+notes and own fills) is cached between runs encrypted with `LEDGER_BACKUP_PASSPHRASE`, because
+pull-request runs can read a public repository's caches; without that secret it stays a plain copy, as
+before, and the run says so. The code and the paper ideas on the dashboard stay public.
 
 No alerts are made on market holidays or weekends (`src/core/calendar.ts` knows the NYSE calendar,
 and early closes move the out-by time to 15 minutes before a 1 PM ET close); grading still runs. A
@@ -424,8 +432,9 @@ through the Doctor, School and probation loop above.
 | Ivan, the case against  | (no book)                       | the strongest reason not to take each alert                    |
 | The Chief               | (no book)                       | evening recap; weekly memo on health, votes, league, your taps |
 
-**The debate.** Before a batch of alerts goes to your phone (up to `ai.debatesPerDay`, default 3, a
-day), every specialist sees every idea, with Ivan's case against already on it, and votes take or pass
+**The debate.** Before a batch of alerts goes to your phone (at most one debate in each of four windows, New
+York time: the pre-market list, after the open to noon, the afternoon and after the close; up to
+`ai.debatesPerDay`, default 4, a day), every specialist sees every idea, with Ivan's case against already on it, and votes take or pass
 with a conviction from 1 to 5 and a reason. Each alert gets a DESK VOTE line: the count, the owner's
 vote and the strongest dissent. The votes are information. They never size, approve or block anything.
 The code keeps every vote and scores each specialist once the ideas are graded: how the ideas it voted
@@ -433,9 +442,10 @@ to take did against the ones it passed on. That score goes into its next debate 
 and every Saturday the desk sends the DESK VOTES board. A specialist that keeps voting wrong is told so,
 with numbers.
 
-**Cost.** At Claude Opus 5.5 prices ($4 a million input tokens, $20 output) the estimate is about $11 a
-month: Ivan about $3.84, each specialist about $1, and the Chief about $1. With three debates every
-trading day it could reach about $17. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $100 (spend
+**Cost.** At Claude Opus 5.5 prices ($4 a million input tokens, $20 output) the estimate is about $13 a
+month: Ivan about $3.84, each specialist about $1.40, and the Chief about $1. A debate happens only when
+alerts that already passed every code check are going out; with a debate in all four windows every
+trading day it could reach about $20. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $100 (spend
 stays near the estimate; the cap is a ceiling, not a target): once the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so. Turn one
 agent off with `"ai": { "seats": { "week": false } }`.
 

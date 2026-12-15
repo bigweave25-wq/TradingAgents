@@ -906,7 +906,7 @@ function specialistBriefs(ledger: Ledger, recipes: readonly Recipe[]): Briefs {
  */
 async function withDebate(ledger: Ledger, alerts: Alert[], ai: AiDesk | null): Promise<Alert[]> {
   if (!ai?.hasKey || ai.overBudget() || alerts.length === 0) return alerts;
-  if (!takeDebateSlot(ledger, ai.settings.debatesPerDay ?? 3)) return alerts;
+  if (!takeDebateSlot(ledger, ai.settings.debatesPerDay ?? 4)) return alerts;
   const recipes = leagueRecipes(loadRecipes(), ledger);
   const byId = new Map(recipes.map((r) => [r.id, r]));
   const ideas: DebateIdea[] = alerts.flatMap((a) => {

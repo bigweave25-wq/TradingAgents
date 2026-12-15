@@ -5,6 +5,7 @@ coverage/
 .env
 dist-bin/
 desk/data/
+desk/vault/
 
 # Local secrets: never commit
 .env.*
