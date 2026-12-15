@@ -190,3 +190,16 @@ export function deflatedSharpe(rs: readonly number[], trials: number): DeflatedS
   const probability = spread > 0 ? normalCdf(((sharpe - luckBar) * Math.sqrt(n - 1)) / Math.sqrt(spread)) : 0;
   return { sharpe, luckBar, probability, trials: k, trades: n };
 }
+
+/** Peak-to-trough fall of a running total of R, in R. */
+export function drawdownR(rs: readonly number[]): number {
+  let total = 0;
+  let peak = 0;
+  let worst = 0;
+  for (const r of rs) {
+    total += r;
+    peak = Math.max(peak, total);
+    worst = Math.max(worst, peak - total);
+  }
+  return Math.round(worst * 100) / 100;
+}

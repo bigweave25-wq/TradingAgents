@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScoutLead } from "../agents/scout.ts";
+import type { CouncilBoard, CouncilChange } from "../lab/council.ts";
+import { type LabReport, MARKET_LABEL } from "../lab/lab.ts";
 import type { LeagueChange, LeagueTable } from "../lab/league.ts";
 
 /** A hand-written change to the desk, from desk/changelog.json. */
@@ -26,8 +28,14 @@ export function leagueHtml(input: {
   changes: readonly LeagueChange[];
   scout: { at: string; leads: ScoutLead[] } | null;
   changelog: readonly CodeChange[];
+  /** The strategy lab's last run and the council it seated (lab/lab.ts, lab/council.ts). Optional. */
+  lab?: LabReport | null;
+  council?: CouncilBoard | null;
+  councilChanges?: readonly CouncilChange[];
 }): string {
   const { table, changes, scout, changelog } = input;
+  const lab = input.lab ?? null;
+  const board = input.council ?? null;
   const order = { champion: 0, challenger: 1, retired: 2 } as const;
   const rows = table
     ? [...table.rows]
@@ -44,6 +52,13 @@ export function leagueHtml(input: {
       what: c.name,
       why: c.reason,
       who: "League",
+    })),
+    ...(input.councilChanges ?? []).map((c) => ({
+      date: c.at.slice(0, 10),
+      kind: c.action === "joined" ? "added" : "retired",
+      what: c.name,
+      why: `${c.action}: ${c.reason}`,
+      who: "Council",
     })),
     ...changelog.map((c) => ({ date: c.date, kind: c.change, what: c.what, why: c.why, who: "Build" })),
   ].sort((a, b) => b.date.localeCompare(a.date));
@@ -90,6 +105,12 @@ ${rows.join("\n")}
     : `<p class="muted">The league hasn't run yet. It runs on Saturdays.</p>`
 }
 
+<h2>Strategy lab</h2>
+${labSection(lab)}
+
+<h2>Council</h2>
+${councilSection(board)}
+
 <h2>Research scout</h2>
 ${
   scout?.leads.length
@@ -116,4 +137,45 @@ ${events
 </body>
 </html>
 `;
+}
+
+function labSection(lab: LabReport | null): string {
+  if (!lab)
+    return `<p class="muted">The lab hasn't run yet. It runs once a quarter (or on demand) and tests every rule in the strategy library, long and short, with harsh costs and a luck filter.</p>`;
+  const top = [...lab.candidates]
+    .sort((a, b) =>
+      a.verdict === b.verdict
+        ? (b.dsr ?? 0) - (a.dsr ?? 0) || (b.oos.avgR ?? -9) - (a.oos.avgR ?? -9)
+        : a.verdict === "survivor"
+          ? -1
+          : 1,
+    )
+    .slice(0, 40);
+  return `<p class="sub">Last run ${esc(lab.at.slice(0, 10))} on ${lab.markets.map((m) => `${esc(MARKET_LABEL[m.market])} (${m.symbols} symbols, out of sample from ${esc(m.testFrom)})`).join(", ")}. ${lab.candidates.length} tests; ${lab.trials} variants counted against luck; ${lab.survivors.length} survived every check. Graded by plain code only: no AI looks at the past.</p>
+<div class="wrap"><table>
+<thead><tr><th>Rule</th><th>Market</th><th>Kind</th><th>Out-of-sample trades</th><th>Avg R</th><th>Deflated Sharpe</th><th>Sharpe after haircut</th><th>SPY Sharpe</th><th>Monte Carlo</th><th>Verdict</th></tr></thead>
+<tbody>
+${top
+  .map(
+    (c) =>
+      `<tr class="${c.verdict === "survivor" ? "champion" : "retired"}"><td class="sym">${esc(c.recipe.name)}</td><td>${esc(c.market)}</td><td>${c.kind}</td><td class="num">${c.oos.trades}</td><td class="num">${r(c.oos.avgR)}</td><td class="num">${pct(c.dsr)}</td><td class="num">${c.haircut ?? "-"}</td><td class="num">${c.spySharpe ?? "-"}</td><td class="num">${pct(c.mc)}</td><td>${esc(c.verdict === "survivor" ? "survived" : c.reason)}</td></tr>`,
+  )
+  .join("\n")}
+</tbody></table></div>`;
+}
+
+function councilSection(b: CouncilBoard | null): string {
+  if (!b) return `<p class="muted">Not seated yet: the lab's survivors (at most 10) become the council.</p>`;
+  if (b.members.length === 0) return `<p class="muted">Empty: nothing has survived the lab yet.</p>`;
+  return `<p class="sub">Paper, in shadow, since ${esc(b.formed.slice(0, 10))}. Members vote only in the market conditions they won in; a trade needs a plain majority of the members with a view, and at least two. Code sets the levels and the size. Council: ${b.council.graded} graded trades, ${r(b.council.avgR)} a trade, ${b.councilPct >= 0 ? "+" : ""}${b.councilPct}% of the account. SPY over the same days: ${b.spyPct === null ? "n/a" : `${b.spyPct >= 0 ? "+" : ""}${b.spyPct}%`}. Best single member trading alone: ${esc(b.bestSingle ?? "none graded yet")}.</p>
+<div class="wrap"><table>
+<thead><tr><th>Member</th><th>Market</th><th>Graded alone</th><th>Avg R</th><th>Total R</th><th>Below its best</th></tr></thead>
+<tbody>
+${b.members
+  .map(
+    (m) =>
+      `<tr><td class="sym">${esc(m.name)}</td><td>${esc(m.market)}</td><td class="num">${m.graded}</td><td class="num">${r(m.avgR)}</td><td class="num">${m.totalR}R</td><td class="num">${m.drawdownR}R</td></tr>`,
+  )
+  .join("\n")}
+</tbody></table></div>`;
 }

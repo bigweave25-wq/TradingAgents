@@ -340,6 +340,47 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   above or below its 200-day average), so a recipe that only works in one kind of market shows it.
 - **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
 
+## Strategy lab and council
+
+The lab (`npm run desk -- lab`, and every Saturday at 03:23 UTC in Actions; a full retest runs once a
+quarter) puts a library of plain-code rules through a luck filter, and the few that survive paper trade
+together as a council. Stocks and crypto only: options and futures wait for paid data. No AI looks at the
+past: the rules, the grading and every entry, stop and target are code.
+
+- **The library** (`engine/library.ts`): 30 rules in six families (breakout, trend, momentum, pattern,
+  catalyst, mean reversion), each tested long and short. A short reads the price history turned upside
+  down, so one rule serves both sides. Three need minute bars in their true form (a gap-and-go at the open,
+  a VWAP reclaim, a news catalyst); for now they run on daily stand-ins and say so.
+- **Data and markets.** Large caps and ETFs from 2016 (as far back as the free daily bars go), small caps
+  ($5 to $20) over the last three years only, and crypto from 2018. Today's lists are used for the past,
+  so the results lean optimistic (survivorship); the luck filter is strict partly to make up for it.
+- **Harsh costs.** At least 10 bps of slippage a side (three times the desk's usual), 10 more at the open
+  or on a gap, 20 more for small caps, borrow fees for shorts by the day held (3% a year for large caps,
+  20% for small), and for crypto 25 bps plus a 0.25% fee a side.
+- **The luck filter.** Every try goes into the trial ledger. Each rule is tested walk-forward, quarter by
+  quarter, and only in the market conditions (bull, bear or choppy) where it had already won before that
+  quarter. To survive it needs 30+ out-of-sample trades, a positive average after costs, a 95% deflated
+  Sharpe ratio counting every variant ever tried, a bootstrap floor above zero, and, after the luck haircut,
+  a better Sharpe ratio than buying and holding SPY. Then a look-ahead check (the replay is cut short and
+  must give the same trades) and 30 Monte Carlo histories, at least 70% of them positive.
+- **Team-ups and refining.** The best six rules a side are paired, and a pair fires only when both agree;
+  pairs face the same filter. Each early survivor is retried with every other entry (break of the range,
+  the open, a pullback limit) and exit (targets, a time stop, a trailing stop), and those variants count
+  against luck too.
+- **The council.** The top 10 survivors take seats; the rest wait as reserves. Each morning every member
+  whose market condition it is today reads the watch list, and a stock is picked only when two or more
+  members agree and more agree than disagree. Levels come from the member with the best lab record, sizing
+  is the Risk Desk's fixed rule (never anyone's confidence), and the council has its own loss cooldown.
+  Council picks are graded in shadow, never alerted, next to the best single member and plain SPY. Crypto
+  survivors are listed, but their live paper trading comes in a later batch.
+- **Kill rules.** Weekly, a council member 8R below its best live total, or losing over 20+ graded ideas,
+  is benched and the best reserve takes its seat. The same 8R limit benches a league champion at once.
+- **Replay any idea.** The exact bars and recipe behind every alert and council pick are saved;
+  `npm run desk -- replay <id>` runs the rule again on them and checks it gives the same levels.
+
+The lab takes up to two hours, so `lab --force` refuses to run on weekdays between 11:00 and 22:00 UTC,
+when it would hold up the market-hours scans.
+
 ## The desk team: the Chief, the learning loop and eight AI agents
 
 The desk is two layers. The code bots (the recipes, the Risk Desk, the grader, the league) make every

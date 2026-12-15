@@ -13,6 +13,7 @@ import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts";
 import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
+import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
 import { type Regime, regimeLine, regimeOn, regimeVeto } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { formatAlert } from "./alert.ts";
@@ -48,6 +49,8 @@ export interface ScanResult {
   selfReview: SelfReviewNote[];
   /** Moonshot names whose price agreed (a setup), alerted or not. */
   moonshotIdeas: number;
+  /** The council's shadow run (lab/council.ts), when it has members. */
+  council?: CouncilRun | null;
 }
 
 /**
@@ -83,7 +86,14 @@ export async function morningScan(opts: {
   const now = opts.now ?? new Date();
   const adapter = opts.adapter ?? PaperAdapter.fromConfig(config);
   const provider = memoProvider(opts.provider);
-  const reviewed = await review(ledger, config, provider, now, null, holdsOf(recipes));
+  const reviewed = await review(
+    ledger,
+    config,
+    provider,
+    now,
+    null,
+    holdsOf([...recipes, ...councilRecipes(ledger)]),
+  );
   const execution = await settleTickets(ledger, adapter, provider, now);
 
   const dataErrors = [...new Set([...reviewed.skipped, ...execution.skipped])];
@@ -220,6 +230,7 @@ export async function morningScan(opts: {
         agents: "Rico",
         against: extra.against,
         extra: true,
+        recipe,
       });
       state.alertsToday++;
       continue;
@@ -244,10 +255,13 @@ export async function morningScan(opts: {
       proposal,
       ruling,
       bars.get(proposal.symbol) ?? [],
-      { recipeName: recipe?.name ?? proposal.recipeId, agents: "Rico" },
+      { recipeName: recipe?.name ?? proposal.recipeId, agents: "Rico", recipe },
     );
     state.alertsToday++;
   }
+
+  // The council: the strategy lab's survivors vote in shadow on the same bars.
+  result.council = councilScan({ ledger, config, bars, runId, session });
 
   // Moonshots: names Mo found on Reddit or in the short-interest file, if their price agrees.
   if (opts.moonshot && config.moonshot) {
@@ -306,7 +320,7 @@ export async function morningScan(opts: {
         proposal,
         ruling,
         moonBars.get(proposal.symbol) ?? [],
-        { recipeName: "moonshot", agents: "Mo", bucket: "moonshot" },
+        { recipeName: "moonshot", agents: "Mo", bucket: "moonshot", recipe },
       );
       state.moonshotsToday = (state.moonshotsToday ?? 0) + 1;
     }
@@ -352,9 +366,12 @@ export async function issueAlert(
     against?: CaseAgainst | null;
     /** One alert over the daily budget, for a setup that cleared the high-conviction bar. */
     extra?: boolean;
+    /** The recipe the idea came from: its bars and genes are kept so it can be replayed (desk replay). */
+    recipe?: Recipe | undefined;
   },
 ): Promise<Alert> {
   const { ledger, config, adapter, now, state, regime, result } = ctx;
+  if (how.recipe && bars.length) ledger.saveSnapshot(proposal.id, how.recipe, bars);
   const ticket = buildTicket(proposal, ruling.shares, config, now.toISOString());
   const against =
     how.against !== undefined

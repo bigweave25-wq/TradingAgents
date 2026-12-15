@@ -4,7 +4,8 @@ import type { Ledger } from "../core/db.ts";
 import { fmtMoney, fmtPct, fmtR, printSummary, table } from "../core/report.ts";
 import type { Bar, DeskConfig, Outcome, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
-import { gradeHold } from "../engine/grade.ts";
+import { type Costs, gradeHold } from "../engine/grade.ts";
+import { needOf } from "../engine/library.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import { regimeOn } from "../risk/regime.ts";
@@ -56,16 +57,20 @@ export function replay(
   from: string,
   to?: string,
   regimeBars?: readonly Bar[] | null,
+  opts: ReplayOptions = {},
 ): ReplayTrade[] {
   const mood = config.regime && regimeBars ? config.regime : null;
   // Each morning's ideas across the watch list, before the Risk Desk.
   const mornings = new Map<string, { proposal: Proposal; bar: Bar; held: Bar[] }[]>();
   const hold = recipe.genes.holdDays ?? 1;
+  // A setup reads at most needOf(recipe) bars; a window well past that keeps the replay fast without
+  // changing any answer (the ATR's smoothing has long settled by then).
+  const span = Math.max(300, needOf(recipe) + 60);
   for (const [symbol, bars] of series) {
     for (let i = 1; i < bars.length; i++) {
       const day = bars[i] as Bar;
       if (day.date < from || (to && day.date > to)) continue;
-      const idea = runSetup(symbol, bars.slice(0, i), recipe);
+      const idea = runSetup(symbol, bars.slice(Math.max(0, i - span), i), recipe);
       if (!idea) continue;
       if (mood && idea.side === "long" && regimeBars) {
         const r = regimeOn(mood.symbol, regimeBars, mood.days, idea.basedOn);
@@ -92,12 +97,13 @@ export function replay(
       state.alertsToday++;
       (state.symbolsToday as Set<string>).add(proposal.symbol);
       const plan = { ...proposal, shares: ruling.shares };
-      const worst = gradeHold(proposal.id, plan, held, config.costs, "worst", hold);
+      const costs = opts.costsFor?.(proposal, hold) ?? config.costs;
+      const worst = gradeHold(proposal.id, plan, held, costs, "worst", hold);
       trades.push({
         proposal,
         shares: ruling.shares,
         worst,
-        best: gradeHold(proposal.id, plan, held, config.costs, "best", hold),
+        best: gradeHold(proposal.id, plan, held, costs, "best", hold),
       });
       past.push({
         symbol: proposal.symbol,
@@ -109,6 +115,11 @@ export function replay(
     }
   }
   return trades;
+}
+
+export interface ReplayOptions {
+  /** The costs to grade each idea with (the lab's harsh costs); the config's costs otherwise. */
+  costsFor?: (p: Proposal, holdDays: number) => Costs;
 }
 
 export interface BacktestOptions {
@@ -245,10 +256,7 @@ export async function loadSeries(
   from: string,
   to?: string,
 ): Promise<{ series: Map<string, Bar[]>; regimeBars: Bar[] | null }> {
-  const need = Math.max(
-    ...recipes.map((r) => Math.max(r.genes.trendSlow, r.genes.atrPeriod + 1, r.genes.breakoutLookback, 20)),
-    config.regime?.days ?? 0,
-  );
+  const need = Math.max(...recipes.map(needOf), config.regime?.days ?? 0);
   const fetchStart = shiftDays(from, -(Math.ceil(need * 1.6) + 15));
   const series = new Map<string, Bar[]>();
   for (const symbol of symbols) {

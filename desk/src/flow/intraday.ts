@@ -222,6 +222,7 @@ export async function intradayScan(opts: {
           ...(preMarket ? { preMarket: true } : {}),
           against: extra.against,
           extra: true,
+          recipe: c.recipe,
         });
         state.alertsToday++;
         continue;
@@ -257,6 +258,7 @@ export async function intradayScan(opts: {
         recipeName: `${c.recipe.name}, ${preMarket ? "pre-market" : "intraday"}`,
         agents: c.moonshot ? "Mo" : "Rico",
         bucket: c.moonshot ? "moonshot" : "intraday",
+        recipe: c.recipe,
         spottedAt,
         ...(preMarket ? { preMarket: true } : {}),
       },

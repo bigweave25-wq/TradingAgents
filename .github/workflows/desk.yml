@@ -51,6 +51,9 @@ on:
     - cron: "47 14 * * 0,6"
     # The strategy league and the research scout, Saturday mornings.
     - cron: "23 9 * * 6"
+    # The strategy lab, early Saturday: it runs a full rebuild only when the last one is a quarter old
+    # (otherwise it says so and stops), and can take an hour or two, well before the league at 9:23.
+    - cron: "23 3 * * 6"
     # Crypto trades every day: just after midnight UTC, once yesterday's UTC day has finished.
     - cron: "38 0 * * *"
     # Futures and commodities (ETF stand-ins): after the stock market's close, once the day's bar is final.
@@ -76,6 +79,7 @@ on:
           - weekly
           - crypto
           - futures
+          - lab --force
 
 permissions:
   contents: read
@@ -88,7 +92,8 @@ concurrency:
 jobs:
   desk:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The strategy lab replays years of prices for every rule: it gets two and a half hours.
+    timeout-minutes: ${{ (github.event.schedule == '23 3 * * 6' || inputs.command == 'lab --force') && 150 || 15 }}
     permissions:
       contents: read
       # To find the last ledger backup if the cache is ever lost.
@@ -147,7 +152,8 @@ jobs:
             (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
             (github.event.schedule == '38 0 * * *' && 'crypto' ||
             (github.event.schedule == '53 21 * * 1-5' && 'futures' ||
-            (github.event.schedule == '23 9 * * 6' && 'weekly' || 'telegram check')))))) }}
+            (github.event.schedule == '23 9 * * 6' && 'weekly' ||
+            (github.event.schedule == '23 3 * * 6' && 'lab' || 'telegram check'))))))) }}
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -162,7 +168,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           case "$COMMAND" in
-            "scan" | "intraday" | "review" | "crypto" | "futures" | "status" | "weekly" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
+            "scan" | "intraday" | "review" | "crypto" | "futures" | "status" | "weekly" | "lab" | "lab --force" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
             *) echo "Unknown command: $COMMAND"; exit 2 ;;
           esac
           # Word splitting is wanted: "telegram test" is two arguments.

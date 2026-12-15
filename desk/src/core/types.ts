@@ -41,7 +41,17 @@ export interface Genes {
    * whatever it is, with the stop and targets measured from the open in ATRs (the briefing routine's
    * rule). An open-anchored plan's levels are drawn from yesterday's close and move with the open.
    */
-  anchor?: "range" | "open";
+  anchor?: "range" | "open" | "pullback";
+  /**
+   * How the trade exits (default "targets": half at target 1, half at target 2). "time": no targets,
+   * out at the close of the last session of the hold (a time stop). "trail": no targets; on a multi-day
+   * hold the stop follows the best close by the planned risk. The stop always stands. Graded only for now.
+   */
+  exit?: "targets" | "time" | "trail";
+  /** Strategy-library settings (lab/library.ts), by name, e.g. { rsiBelow: 10 }. */
+  params?: Record<string, number>;
+  /** A team-up (lab/library.ts): library strategies that must all fire on the same stock and side. */
+  team?: string[];
   /** squeeze-breakout only: the last day's volume over the 20 days before it (default 1.5). */
   volumeSurge?: number;
   /**
@@ -91,8 +101,13 @@ export interface Proposal {
   /** Strength of the setup; ranks proposals. */
   score: number;
   why: string;
-  /** "open": the levels are drawn from yesterday's close and shift with the next open. */
-  anchor?: "open";
+  /**
+   * "open": the levels are drawn from yesterday's close and shift with the next open. "pullback": a
+   * buy limit below (a short's sell limit above) yesterday's close; it fills only if price comes back to it.
+   */
+  anchor?: "open" | "pullback";
+  /** "time" or "trail": no targets (see Genes.exit). */
+  exit?: "time" | "trail";
 }
 
 export type VerdictKind = "approve" | "veto" | "comment";

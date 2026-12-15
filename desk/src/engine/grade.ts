@@ -8,8 +8,13 @@ export interface GradePlan {
   target1: number;
   target2: number;
   shares: number;
-  /** "open": enter at the open; the stop and targets move with it (see Genes.anchor). */
-  anchor?: "open" | undefined;
+  /**
+   * "open": enter at the open; the stop and targets move with it (see Genes.anchor). "pullback": a limit
+   * at entryLow (= entryHigh), filled only if price comes back to it.
+   */
+  anchor?: "open" | "pullback" | undefined;
+  /** "time" or "trail": no targets (see Genes.exit). */
+  exit?: "targets" | "time" | "trail" | undefined;
 }
 
 export interface Costs {
@@ -31,6 +36,10 @@ export interface Costs {
  * - Slippage is charged on the fill and on stop and close exits; targets are limit orders.
  *
  * R is measured against the planned risk: from the far end of the entry range to the stop.
+ *
+ * A pullback plan (anchor "pullback") is a limit order instead: it fills at the limit if price trades
+ * back to it, at the open if the session opens past it in the trade's favour, and not at all (expired) if
+ * the session opens through the stop. A plan with exit "time" or "trail" has no targets.
  */
 export function gradeDay(
   proposalId: string,
@@ -41,11 +50,25 @@ export function gradeDay(
 ): Outcome {
   const dir = plan.side === "long" ? 1 : -1;
   const anchored = plan.anchor === "open";
+  const pullback = plan.anchor === "pullback";
+  const noTargets = plan.exit === "time" || plan.exit === "trail";
   // An open-anchored plan was drawn from yesterday's close: every level moves by the gap to the open.
   const shift = anchored ? bar.open - plan.entryLow : 0;
   const level = { stop: plan.stop + shift, target1: plan.target1 + shift, target2: plan.target2 + shift };
-  const near = anchored ? bar.open : plan.side === "long" ? plan.entryLow : plan.entryHigh;
-  const far = anchored ? bar.open : plan.side === "long" ? plan.entryHigh : plan.entryLow;
+  const near = anchored
+    ? bar.open
+    : pullback
+      ? plan.entryLow
+      : plan.side === "long"
+        ? plan.entryLow
+        : plan.entryHigh;
+  const far = anchored
+    ? bar.open
+    : pullback
+      ? plan.entryLow
+      : plan.side === "long"
+        ? plan.entryHigh
+        : plan.entryLow;
   const risk = Math.abs(far - level.stop);
   const none = (status: OutcomeStatus): Outcome => ({
     proposalId,
@@ -63,17 +86,27 @@ export function gradeDay(
   const reached = (level: number) => (plan.side === "long" ? bar.high >= level : bar.low <= level);
   const reachedAgainst = (level: number) => (plan.side === "long" ? bar.low <= level : bar.high >= level);
 
-  if (risk <= 0 || !reached(near)) return none("no_fill");
-  if (past(bar.open, far) > 0) return none("expired");
-
   const slip = costs.slippageBps / 10_000;
-  const gappedIn = anchored || past(bar.open, near) > 0;
-  const fill = (gappedIn ? bar.open : near) * (1 + dir * slip);
+  let gappedIn: boolean;
+  let fill: number;
+  if (pullback) {
+    // A resting limit: price has to come back to it. Opening through the stop cancels it.
+    if (risk <= 0 || !reachedAgainst(near)) return none("no_fill");
+    if (past(bar.open, level.stop) <= 0) return none("expired");
+    gappedIn = past(bar.open, near) < 0;
+    fill = gappedIn ? bar.open * (1 + dir * slip) : near;
+  } else {
+    if (risk <= 0 || !reached(near)) return none("no_fill");
+    if (past(bar.open, far) > 0) return none("expired");
+    gappedIn = anchored || past(bar.open, near) > 0;
+    fill = (gappedIn ? bar.open : near) * (1 + dir * slip);
+  }
   const stopExit = level.stop * (1 - dir * slip);
   const closeExit = bar.close * (1 - dir * slip);
   const hitStop = reachedAgainst(level.stop);
   // Targets are resting limit orders: touching one is not a fill, price has to trade through it.
-  const through = (level: number) => (plan.side === "long" ? bar.high > level : bar.low < level);
+  const through = (level: number) =>
+    !noTargets && (plan.side === "long" ? bar.high > level : bar.low < level);
   const hitT1 = through(level.target1);
   const hitT2 = through(level.target2);
   const closedPastStop = past(bar.close, level.stop) <= 0;
@@ -142,9 +175,16 @@ export function gradeHold(
 
   const dir = plan.side === "long" ? 1 : -1;
   const anchored = plan.anchor === "open";
+  const noTargets = plan.exit === "time" || plan.exit === "trail";
   const shift = anchored ? first0.open - plan.entryLow : 0;
   const level = { stop: plan.stop + shift, target1: plan.target1 + shift, target2: plan.target2 + shift };
-  const far = anchored ? first0.open : plan.side === "long" ? plan.entryHigh : plan.entryLow;
+  const far = anchored
+    ? first0.open
+    : plan.anchor === "pullback"
+      ? plan.entryLow
+      : plan.side === "long"
+        ? plan.entryHigh
+        : plan.entryLow;
   const risk = Math.abs(far - level.stop);
   const slip = costs.slippageBps / 10_000;
   const fill = entry.fill;
@@ -159,7 +199,7 @@ export function gradeHold(
     const bar = days[k] as Bar;
     exitDate = bar.date;
     const reachedAgainst = plan.side === "long" ? bar.low <= level.stop : bar.high >= level.stop;
-    const through = (lvl: number) => (plan.side === "long" ? bar.high > lvl : bar.low < lvl);
+    const through = (lvl: number) => !noTargets && (plan.side === "long" ? bar.high > lvl : bar.low < lvl);
     if (k > 0) {
       // Overnight gaps: the stop and the targets are only good from the open on.
       if (past(bar.open, level.stop) <= 0) {
@@ -169,8 +209,8 @@ export function gradeHold(
         stopped = true;
         break;
       }
-      if (firstExit === null && past(bar.open, level.target1) > 0) firstExit = bar.open;
-      if (past(bar.open, level.target2) > 0) {
+      if (!noTargets && firstExit === null && past(bar.open, level.target1) > 0) firstExit = bar.open;
+      if (!noTargets && past(bar.open, level.target2) > 0) {
         firstExit ??= bar.open;
         restExit = bar.open;
         break;
@@ -202,12 +242,25 @@ export function gradeHold(
       const closeExit = bar.close * (1 - dir * slip);
       firstExit ??= closeExit;
       restExit = closeExit;
+    } else if (plan.exit === "trail") {
+      // The stop follows the best close by the planned risk, never back.
+      const trailed = bar.close - dir * risk;
+      if (past(trailed, level.stop) > 0) level.stop = trailed;
     }
   }
   const a = firstExit as number;
   const b = restExit as number;
-  const status: OutcomeStatus =
-    b === level.target2 ? "target2" : a === level.target1 ? "target1" : stopped ? "stop" : "close";
+  const status: OutcomeStatus = noTargets
+    ? stopped
+      ? "stop"
+      : "close"
+    : b === level.target2
+      ? "target2"
+      : a === level.target1
+        ? "target1"
+        : stopped
+          ? "stop"
+          : "close";
   const exit = (a + b) / 2;
   const perShare = dir * (exit - fill) - 2 * costs.commissionPerShare;
   const half = Number.isInteger(plan.shares) ? Math.floor(plan.shares / 2) : plan.shares / 2;

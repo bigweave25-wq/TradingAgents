@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { Recipe } from "../src/core/types.ts";
-import { isBenched, selfReview } from "../src/flow/selfReview.ts";
+import { belowBest, isBenched, selfReview } from "../src/flow/selfReview.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
 import { recipe } from "./helpers.ts";
 
@@ -50,9 +50,9 @@ function graded(ledger: Ledger, r: Recipe, rs: number[]) {
 test("a losing champion is benched, then reinstated once its recent record recovers", () => {
   const ledger = new Ledger(":memory:");
   const champ = recipe("champ");
-  graded(ledger, champ, Array(19).fill(-0.5));
+  graded(ledger, champ, Array(19).fill(-0.3));
   assert.deepEqual(selfReview(ledger, [champ]), [], "under 20 graded ideas: no verdict yet");
-  graded(ledger, champ, [-0.5]);
+  graded(ledger, champ, [-0.3]);
   const [benched] = selfReview(ledger, [champ]);
   assert.equal(benched?.action, "benched");
   assert.ok(isBenched(ledger, champ.id));
@@ -107,4 +107,18 @@ test("a strong challenger is suggested for promotion, never promoted", () => {
   );
   assert.equal(challenger.status, "challenger");
   assert.deepEqual(selfReview(ledger, [champ, challenger]), [], "suggested once");
+});
+
+test("the kill rule benches a champion 8R below its best at once, before 20 graded ideas", () => {
+  const ledger = new Ledger(":memory:");
+  const champ = recipe("champ-kill");
+  graded(ledger, champ, [2, 1, -3, -3]);
+  assert.deepEqual(selfReview(ledger, [champ]), [], "6R below its best: not yet");
+  graded(ledger, champ, [-2]);
+  const [note] = selfReview(ledger, [champ]);
+  assert.equal(note?.action, "benched");
+  assert.match(note?.reason ?? "", /8.0R below its best/);
+  assert.ok(isBenched(ledger, champ.id));
+  assert.equal(belowBest([1, 2, -1, 0.5]), 0.5);
+  assert.equal(belowBest([]), 0);
 });

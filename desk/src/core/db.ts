@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TicketResult } from "../exec/adapter.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
-import type { Alert, GradeOrder, Outcome, Proposal, Verdict } from "./types.ts";
+import type { Alert, Bar, GradeOrder, Outcome, Proposal, Recipe, Verdict } from "./types.ts";
 
 /**
  * The desk's ledger: every run, every idea (taken or not), every ruling, alert and outcome, and every
@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS trials (
   id INTEGER PRIMARY KEY AUTOINCREMENT, recipe_id TEXT NOT NULL, genes TEXT NOT NULL, kind TEXT NOT NULL,
   date_from TEXT NOT NULL, date_to TEXT NOT NULL, symbols TEXT NOT NULL, trades INTEGER NOT NULL,
   avg_r REAL, total_r REAL NOT NULL, avg_r_best REAL, created_at TEXT NOT NULL
+);
+-- the exact bars and recipe behind an idea, so it can be replayed later (desk replay <id>)
+CREATE TABLE IF NOT EXISTS snapshots (
+  proposal_id TEXT PRIMARY KEY, recipe TEXT NOT NULL, bars TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS user_actions (
@@ -140,6 +144,7 @@ export class Ledger {
     const has = (table: string, column: string) =>
       this.db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !== undefined;
     if (!has("proposals", "anchor")) this.db.exec("ALTER TABLE proposals ADD COLUMN anchor TEXT");
+    if (!has("proposals", "exit_rule")) this.db.exec("ALTER TABLE proposals ADD COLUMN exit_rule TEXT");
     if (!has("tickets", "basis")) this.db.exec("ALTER TABLE tickets ADD COLUMN basis TEXT");
   }
 
@@ -198,8 +203,8 @@ export class Ledger {
     this.db
       .prepare(
         `INSERT INTO proposals (id, run_id, recipe_id, agent, symbol, side, based_on, entry_low, entry_high, stop,
-          target1, target2, atr, last_close, avg_volume, score, why, shares, status, created_at, anchor)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          target1, target2, atr, last_close, avg_volume, score, why, shares, status, created_at, anchor, exit_rule)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         p.id,
@@ -223,7 +228,27 @@ export class Ledger {
         status,
         now(),
         p.anchor ?? null,
+        p.exit ?? null,
       );
+  }
+
+  /** Keeps the exact bars and recipe an idea was drawn from. The first copy stands. */
+  saveSnapshot(proposalId: string, recipe: Recipe, bars: readonly Bar[]): void {
+    this.db
+      .prepare("INSERT OR IGNORE INTO snapshots (proposal_id, recipe, bars, created_at) VALUES (?, ?, ?, ?)")
+      .run(proposalId, JSON.stringify(recipe), JSON.stringify(bars), now());
+  }
+
+  snapshot(proposalId: string): { recipe: Recipe; bars: Bar[]; createdAt: string } | null {
+    const row = this.db.prepare("SELECT * FROM snapshots WHERE proposal_id = ?").get(proposalId) as
+      | Row
+      | undefined;
+    if (!row) return null;
+    return {
+      recipe: JSON.parse(String(row.recipe)) as Recipe,
+      bars: JSON.parse(String(row.bars)) as Bar[],
+      createdAt: String(row.created_at),
+    };
   }
 
   addVerdict(v: Verdict): void {
@@ -553,7 +578,8 @@ function toProposal(row: Row): ProposalRow {
     shares: Number(row.shares),
     status: row.status as ProposalRow["status"],
     createdAt: String(row.created_at),
-    ...(row.anchor === "open" ? { anchor: "open" as const } : {}),
+    ...(row.anchor === "open" || row.anchor === "pullback" ? { anchor: row.anchor } : {}),
+    ...(row.exit_rule === "time" || row.exit_rule === "trail" ? { exit: row.exit_rule } : {}),
   };
 }
 

@@ -1,5 +1,5 @@
 import type { Bar, DeskConfig, Recipe } from "../core/types.ts";
-import { replay } from "./backtest.ts";
+import { type ReplayOptions, replay } from "./backtest.ts";
 import { seeded } from "./stats.ts";
 
 /**
@@ -73,13 +73,14 @@ export function monteCarlo(
   runs = 50,
   seed = 1,
   blockLen = 5,
+  opts: ReplayOptions = {},
 ): MonteCarloResult {
   const rand = seeded(seed);
   const runAvgR: number[] = [];
   for (let k = 0; k < runs; k++) {
     const fake = new Map<string, Bar[]>();
     for (const [symbol, bars] of series) fake.set(symbol, synthetic(bars, rand, blockLen));
-    const trades = replay(recipe, fake, config, from, to).filter((t) => t.worst.fill !== null);
+    const trades = replay(recipe, fake, config, from, to, null, opts).filter((t) => t.worst.fill !== null);
     if (trades.length) runAvgR.push(trades.reduce((s, t) => s + t.worst.r, 0) / trades.length);
   }
   const sorted = [...runAvgR].sort((a, b) => a - b);
