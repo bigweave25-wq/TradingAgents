@@ -1,23 +1,34 @@
-/* Theme slots: placeholders until the owner's color reference arrives. Change only these to re-theme. */
+/* Theme: the owner's color reference (dark navy). Change only these variables to re-theme. */
 :root {
-  --bg: #0b0f17;
-  --panel: #111827;
-  --line: #1f2937;
-  --text: #e5e7eb;
-  --muted: #9ca3af;
-  --accent: #60a5fa;
-  --good: #22c55e;
-  --bad: #ef4444;
-  --warn: #f59e0b;
+  --bg: #0a1128;
+  --panel: #101a3a;
+  --line: #2d3864;
+  --text: #ffffff;
+  --muted: #9aacc7;
+  --heading: #a8b8f8;
+  --label: #38d0e8;
+  --accent: #5888e8;
+  --good: #30c088;
+  --bad: #f05050;
+  --stop: #f08038;
+  --warn: #f0b030;
+  --stripe-1: #38d0e8;
+  --stripe-2: #30c088;
+  --stripe-3: #9878f0;
+  --stripe-4: #5888e8;
+  --stripe-5: #f0b030;
+  --stripe-6: #f08038;
   --radius: 14px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 :root[data-theme="light"] {
-  --bg: #f8fafc;
+  --bg: #f4f6fc;
   --panel: #ffffff;
-  --line: #e2e8f0;
-  --text: #0f172a;
-  --muted: #64748b;
+  --line: #d4daf0;
+  --text: #0a1128;
+  --muted: #55627f;
+  --heading: #2d3864;
+  --label: #0e8aa0;
 }
 * {
   box-sizing: border-box;
@@ -111,7 +122,7 @@ main {
   color: var(--good);
 }
 .st-Stopped-out {
-  color: var(--bad);
+  color: var(--stop);
 }
 .needs {
   border-color: var(--warn);
@@ -306,4 +317,103 @@ dd {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* The reference's look: periwinkle headings, cyan small-caps section labels, a colored stripe on top
+   of each card. */
+.top h1,
+.card h3 {
+  color: var(--heading);
+}
+#view h2 {
+  color: var(--label);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin: 18px 0 4px;
+}
+.card {
+  border-top: 3px solid var(--stripe-4);
+}
+.card:nth-of-type(6n + 1) {
+  border-top-color: var(--stripe-1);
+}
+.card:nth-of-type(6n + 2) {
+  border-top-color: var(--stripe-2);
+}
+.card:nth-of-type(6n + 3) {
+  border-top-color: var(--stripe-3);
+}
+.card:nth-of-type(6n + 4) {
+  border-top-color: var(--stripe-4);
+}
+.card:nth-of-type(6n + 5) {
+  border-top-color: var(--stripe-5);
+}
+.card:nth-of-type(6n + 6) {
+  border-top-color: var(--stripe-6);
+}
+.st-Stopped-out,
+.chart .stp {
+  color: var(--stop);
+  stroke: var(--stop);
+}
+.score {
+  background: var(--label);
+}
+.strip {
+  background: var(--warn);
+}
+
+/* Narrow cover screens (folded phones, about 340-380 CSS px wide). */
+@media (max-width: 380px) {
+  main {
+    padding: 0 10px;
+  }
+  .card {
+    padding: 12px;
+  }
+  .levels {
+    font-size: 16px;
+  }
+  .tabs a {
+    font-size: 10px;
+  }
+}
+
+/* Wide, nearly square screens (an unfolded phone or a tablet): the list and the chosen idea side by
+   side, and wider pages elsewhere. */
+@media (min-width: 760px) {
+  main {
+    max-width: 1100px;
+  }
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .split > .pane-detail {
+    position: sticky;
+    top: 8px;
+    max-height: calc(100vh - 120px);
+    overflow-y: auto;
+  }
+  .split .back {
+    display: none;
+  }
+  .split a.card.chosen {
+    outline: 2px solid var(--label);
+  }
+  .grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 16px;
+  }
+  .tabs {
+    justify-content: center;
+  }
+  .tabs a {
+    max-width: 140px;
+  }
 }

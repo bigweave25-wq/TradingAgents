@@ -9,7 +9,10 @@ import { morningScan } from "../src/flow/morning.ts";
 import { review } from "../src/flow/review.ts";
 import { deskState } from "../src/flow/state.ts";
 import { replay } from "../src/lab/backtest.ts";
-import { bar, CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
+import { CONFIG as BASE, bar, fakeProvider, recipe, series } from "./helpers.ts";
+
+// The fixture stocks are straight lines, so they all move together; the linked-trade check has its own tests.
+const CONFIG = { ...BASE, risk: { ...BASE.risk, maxCorrelation: 2 } };
 
 const LONG = recipe("long");
 const SHORT = recipe("short", { side: "short" });
