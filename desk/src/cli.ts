@@ -73,6 +73,7 @@ import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
 import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts, TEST_ALERT_ID } from "./notify/buttons.ts";
 import { alertCard, cardPng } from "./notify/card.ts";
+import { appUrl, cardLink, followUp, plainAlert, plainLine, scoreRank } from "./notify/plain.ts";
 import { answerTapsQuickly } from "./notify/quickTaps.ts";
 import { TEST_ALERT, Telegram, telegramChatId, telegramToken, tellChatIds } from "./notify/telegram.ts";
 import { appFeed, writeAppSite } from "./report/app.ts";
@@ -567,6 +568,19 @@ async function morningContext(
   return ctx;
 }
 
+/** The alert as sent to the phone: the plain line and the app link first, then the full detail. */
+function phoneText(ledger: Ledger, proposalId: string, detail: string): string {
+  const proposal = ledger.proposal(proposalId);
+  if (!proposal) return detail;
+  const scores = ledger.proposals().map((p) => p.score);
+  const base = appUrl();
+  return plainAlert(
+    plainLine(proposal, scoreRank(scores, proposal.score)),
+    base ? cardLink(base, proposalId) : null,
+    detail,
+  );
+}
+
 /** Sends alerts with their chart cards, or says why phone alerts are off. */
 async function sendToPhone(
   desk: ButtonDesk | null,
@@ -580,7 +594,10 @@ async function sendToPhone(
     console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
     return;
   }
-  const withNotes = await withDebate(ledger, await withFilings(ledger, config, alerts), ai);
+  const withNotes = (await withDebate(ledger, await withFilings(ledger, config, alerts), ai)).map((a) => ({
+    ...a,
+    text: phoneText(ledger, a.proposalId, a.text),
+  }));
   const { sent, errors } = await sendAlerts(desk, withNotes, async (alert) => {
     const proposal = ledger.proposal(alert.proposalId);
     if (!proposal) throw new Error("idea not in the ledger");
@@ -1298,6 +1315,21 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
       o: g.worst,
     })),
   );
+  // A short follow-up for each alert that hit its target or stop today.
+  const base = appUrl();
+  const followUps = result.graded
+    .filter((g) => g.proposal.status === "alerted")
+    .map((g) => followUp(g.proposal, g.worst, base ? cardLink(base, g.proposal.id) : null))
+    .filter((t): t is string => t !== null);
+  for (const text of followUps) {
+    console.log(text.split("\n")[0]);
+    if (!desk) continue;
+    try {
+      await desk.bot.send(desk.chatId, text);
+    } catch (error) {
+      console.error(`  telegram: ${(error as Error).message}`);
+    }
+  }
   if (result.halted)
     console.log(`\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high.`);
   if (result.graded.length) {
@@ -1367,7 +1399,7 @@ async function afterCloseSwings(
         continue;
       }
       try {
-        await sendAlert(desk, `alert:${a.proposal.id}`, text);
+        await sendAlert(desk, `alert:${a.proposal.id}`, phoneText(ledger, a.proposal.id, text));
       } catch (error) {
         console.error(`  telegram: ${a.proposal.symbol}: ${(error as Error).message}`);
       }

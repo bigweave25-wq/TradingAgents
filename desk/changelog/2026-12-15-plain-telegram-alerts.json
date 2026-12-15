@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "Telegram alerts lead with one plain line and a link to the idea's card; follow-ups when an alert hits its target or stop",
+  "why": "An alert should be readable at a glance, and the result should arrive without having to look it up."
+}

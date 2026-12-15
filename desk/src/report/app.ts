@@ -9,6 +9,7 @@ import { DESK_ROOT } from "../core/config.ts";
 import type { GradedRow, ProposalRow, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome, Verdict } from "../core/types.ts";
 import { gateScore } from "../exec/engine.ts";
+import { scoreRank } from "../notify/plain.ts";
 
 /** Minutes before the out-by time that new ideas stop (the intraday scan's last run). */
 export const CUTOFF_BEFORE_OUT_MIN = 30;
@@ -159,12 +160,8 @@ export function appFeed(input: AppInput): AppFeed {
   const against = new Map(
     input.ivan.filter((v) => v.kind !== "approve").map((v) => [v.proposalId, v.reason]),
   );
-  const scores = input.ideas.map((p) => p.score).sort((a, b) => a - b);
-  const rank = (s: number) => {
-    if (scores.length < 2) return 5;
-    const below = scores.filter((x) => x < s).length;
-    return Math.max(1, Math.min(10, Math.ceil(((below + 1) / scores.length) * 10)));
-  };
+  const scores = input.ideas.map((p) => p.score);
+  const rank = (s: number) => scoreRank(scores, s);
   const toIdea = (p: ProposalRow): AppIdea => {
     const g = gradedById.get(p.id);
     const bars = (input.bars.get(p.symbol) ?? []).filter((b) => b.date <= p.basedOn).slice(-40);

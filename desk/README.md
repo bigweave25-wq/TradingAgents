@@ -372,6 +372,11 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   news and filings are read only at scan time, and the lab uses no news at all (a gap on heavy volume
   stands in for it), so nothing is used before it was published. Stops, targets and size come from code
   only: AI agents can veto or comment but never set them.
+- **Plain alerts.** Each Telegram alert opens with one plain line, e.g. `AAPL Buy 8/10: buy $190.00,
+sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the phone app, then the full
+  detail. The link points at the repository's GitHub Pages site (set `DESK_APP_URL` to use another
+  address). When the evening grading finds an alert hit its target or stop, a short follow-up goes out
+  with the result in R and the card link.
 - **Phone app.** The dashboard build also publishes an installable phone web app at `/app/` on the same
   GitHub Pages site (open it in the phone's browser, then Add to Home Screen). Five screens: Today (what
   needs you before the 1:15 PM MT cutoff, the market's direction, up to 5 idea cards in plain words with a
