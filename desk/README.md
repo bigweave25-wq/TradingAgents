@@ -352,6 +352,22 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   chance a recipe's edge is real once you allow for every variant in the trial ledger and for skewed
   results. 95% or more is strong; under 80% could be luck. It also splits results by market mood (SPY
   above or below its 200-day average), so a recipe that only works in one kind of market shows it.
+- **Yardsticks** (`lab/benchmarks.ts`, in the weekly league run). Every graded alert is set beside, over
+  the same days and on the same side: a stock drawn at random (fixed by the idea's id) from the same SEC
+  industry group in the scan list, SPY bought and held, and a plain rule that takes the side only when
+  the stock's close agreed with its 50-day average. For each agent with 10+ graded ideas, a straight-line
+  fit against SPY splits its average into the market's part (beta) and what is left. Sector lookups need
+  `SEC_CONTACT_EMAIL` and are capped at 200 a run; without it the peer comparison is skipped. The league
+  page shows averages only, never single trades.
+- **Baselines in the lab.** Out of sample, a strategy must also beat taking its side on every day on the
+  stocks it traded (for the same hold), and a one-feature regression (the last five days' move,
+  fitted on the years before the test) traded only when its forecast favours the side.
+- **Fills and timing.** Plans are drawn from a finished session and graded on the next one: entries fill
+  at the entry stop or at the open when the session gaps into the range, slippage is charged on fills
+  and stop exits, a bar that touched the stop counts as stopped, and the lab triples the slippage. Live
+  news and filings are read only at scan time, and the lab uses no news at all (a gap on heavy volume
+  stands in for it), so nothing is used before it was published. Stops, targets and size come from code
+  only: AI agents can veto or comment but never set them.
 - **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
 
 ## Strategy lab and council

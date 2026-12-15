@@ -3,6 +3,7 @@ import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import type { Costs } from "../engine/grade.ts";
 import { libraryRecipe, libraryRecipes, strategy, teamRecipe } from "../engine/library.ts";
 import { type ReplayTrade, replay } from "./backtest.ts";
+import { type Baselines, baselineFailure, baselines } from "./benchmarks.ts";
 import { monteCarlo } from "./montecarlo.ts";
 import { bootstrapLowerMean, deflatedSharpe, summarize } from "./stats.ts";
 import { addMonths } from "./walkforward.ts";
@@ -170,6 +171,8 @@ export interface Candidate {
   spySharpe: number | null;
   mc: number | null;
   lookAhead: "ok" | "leak" | null;
+  /** Out of sample, beside being in every day and a one-line forecast (lab/benchmarks.ts). */
+  baselines?: Baselines;
   verdict: "survivor" | "failed";
   reason: string;
 }
@@ -435,6 +438,16 @@ export function judge(r: Replayed, group: LabGroup, trials: number): string | nu
   if (c.oos.trades < LAB.minTrades)
     return `only ${c.oos.trades} out-of-sample trades (needs ${LAB.minTrades})`;
   if ((c.oos.avgR ?? 0) <= 0) return `lost money out of sample after costs (${fmtR(c.oos.avgR)} a trade)`;
+  c.baselines = baselines({
+    trades: r.oosTrades,
+    series: group.series,
+    hold: c.recipe.genes.holdDays ?? 1,
+    from: group.from,
+    testFrom: group.testFrom,
+    to: group.to,
+  });
+  const behind = baselineFailure(c.baselines);
+  if (behind) return behind;
   if ((c.dsr ?? 0) < LAB.dsrProbability)
     return `could be luck: ${pct(c.dsr)} chance the edge is real after ${trials} variants tried (needs ${pct(LAB.dsrProbability)})`;
   if ((c.bootLow ?? 0) <= 0)
