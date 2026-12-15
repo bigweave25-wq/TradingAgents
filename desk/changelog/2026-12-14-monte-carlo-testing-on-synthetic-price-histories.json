@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Monte Carlo testing on synthetic price histories",
+  "why": "A recipe should hold up when the past is reshuffled, not only on the one history that happened."
+}

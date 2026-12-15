@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "changed",
+  "what": "The money gate needs a cautious floor for average R above zero, and a positive average with costs doubled",
+  "why": "Fifty trades is a small sample, and cost guesses can be too kind."
+}

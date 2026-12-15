@@ -6,6 +6,7 @@ import { type ReplayTrade, replay } from "./backtest.ts";
 import { type Baselines, baselineFailure, baselines } from "./benchmarks.ts";
 import { monteCarlo } from "./montecarlo.ts";
 import { bootstrapLowerMean, deflatedSharpe, summarize } from "./stats.ts";
+import { tooGood } from "./tooGood.ts";
 import { addMonths } from "./walkforward.ts";
 
 /**
@@ -472,6 +473,8 @@ export function judge(r: Replayed, group: LabGroup, trials: number): string | nu
     return `only ${c.lock.trades} trades in the untouched final months from ${c.lock.from} (needs ${LAB.minLockTrades})`;
   if ((c.lock.avgR ?? 0) <= 0)
     return `lost money in the untouched final months from ${c.lock.from} (${fmtR(c.lock.avgR)} a trade)`;
+  const suspicious = tooGood(r.oosTrades.map((t) => t.worst));
+  if (suspicious) return `looks too good to trust: ${suspicious}`;
   c.baselines = baselines({
     trades: r.oosTrades,
     series: group.series,

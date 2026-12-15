@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "No-margin cash check and the overnight-position limit (maxOpenTrades) in the Risk Desk, live and in the backtest",
+  "why": "The limit was set but never checked, so multi-day holds could stack past what the account could pay for, flattering paper results and drawdowns."
+}
