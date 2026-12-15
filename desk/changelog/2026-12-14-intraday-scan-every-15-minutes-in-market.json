@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Intraday scan every 15 minutes in market hours",
+  "why": "You asked for the scanner to stay active all day. It sends only new ideas, shares the daily alert budget, and keeps its own record outside the money gate until it has one."
+}

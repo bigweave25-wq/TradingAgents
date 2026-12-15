@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "Strategy lab with a luck filter",
+  "why": "Harsh costs, walk-forward by market condition, a deflated Sharpe ratio counting every try, a bootstrap floor, beating SPY after the luck haircut, a look-ahead check and Monte Carlo: most rules should fail, and that is the point."
+}

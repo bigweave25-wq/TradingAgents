@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Private real vs paper scorecard (/scorecard in Telegram)",
+  "why": "Measures how your own fills compare with the rules on the same alerts."
+}

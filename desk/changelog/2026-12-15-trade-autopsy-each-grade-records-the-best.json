@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "Trade autopsy: each grade records the best and worst price reached (MFE and MAE, in R), and the weekly league run prints how much of the best price each recipe kept",
+  "why": "Shows whether a rule's exits give back its winners."
+}

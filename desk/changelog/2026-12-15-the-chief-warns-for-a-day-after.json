@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "The Chief warns for a day after a failed AI call; a trading day with no market data fails the run",
+  "why": "A wrong key or model name turned the AI off silently, and a dead data source looked like a quiet day."
+}

@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "Pullback entries and time and trailing exits in grading",
+  "why": "The lab's refined variants need them graded the same way everywhere."
+}

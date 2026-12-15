@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "The ledger kept between runs is encrypted",
+  "why": "Pull-request runs can read a public repository's caches, and the ledger holds the owner's taps, notes and own fills."
+}

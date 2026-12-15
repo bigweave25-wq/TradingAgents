@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Free SEC filings on stock alerts (8-Ks and insider Form 4s), with SEC_CONTACT_EMAIL",
+  "why": "A fresh 8-K (earnings, a deal, an officer leaving) changes a day trade; the SEC's data is free and read-only through the guard."
+}

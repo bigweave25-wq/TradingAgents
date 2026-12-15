@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "Yardsticks: every graded alert beside a random same-sector stock, SPY and a 50-day trend rule, plus a market-vs-skill split per agent",
+  "why": "Studies of AI trading agents found most of their gains were just the market and their picks did no better than a random stock from the same sector. Weekly on the phone and on the league page, averages only."
+}

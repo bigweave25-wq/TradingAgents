@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Cooldown after a stop-out, and a one-session pause after 4 losing alerts in a row",
+  "why": "From comparing the desk with other trading bots (freqtrade's protections): stepping back after a stop or a losing streak limits damage when a stock or the market has turned. The backtest replays both."
+}
