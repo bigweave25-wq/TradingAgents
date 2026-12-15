@@ -7,8 +7,9 @@ import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { type Costs, gradeHold } from "../engine/grade.ts";
 import { needOf } from "../engine/library.ts";
 import { runSetup } from "../engine/setups.ts";
+import { LINKED, linkedTo, type Position } from "../risk/linked.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
-import { LONGS_BELOW_TREND, regimeOn, trendSeries } from "../risk/regime.ts";
+import { type Dial3, LONGS_BELOW_TREND, regimeOn, threeStepSeries, trendSeries } from "../risk/regime.ts";
 import { type DeskState, rule } from "../risk/riskDesk.ts";
 import { type DeflatedSharpe, deflatedSharpe, groupBy, summarize } from "./stats.ts";
 
@@ -30,7 +31,7 @@ export interface ReplayTrade {
   best: Outcome;
 }
 
-function freshState(config: DeskConfig): DeskState {
+export function freshState(config: DeskConfig): DeskState {
   return {
     equity: config.account.size,
     peakEquity: config.account.size,
@@ -62,10 +63,16 @@ export function replay(
   const mood = config.regime && regimeBars ? config.regime : null;
   // The trend dial, as live: in a downtrend shorts go first and longs are cut to LONGS_BELOW_TREND a day
   // at half size (the Risk Desk applies the size from state.trend).
-  const trendOn = mood && regimeBars ? trendSeries(regimeBars, mood.days) : null;
-  const trendAt = (date: string): "up" | "down" | undefined => {
+  // With `dial: 3` (lab only) the three-step dial: caution sizes longs down and favors neither side.
+  const trendOn: Map<string, Dial3> | null =
+    mood && regimeBars
+      ? opts.dial === 3
+        ? threeStepSeries(regimeBars, mood.days)
+        : trendSeries(regimeBars, mood.days)
+      : null;
+  const trendAt = (date: string): Dial3 | undefined => {
     if (!trendOn || !regimeBars) return undefined;
-    let found: "up" | "down" | undefined;
+    let found: Dial3 | undefined;
     for (let i = regimeBars.length - 1; i >= 0; i--) {
       const d = (regimeBars[i] as Bar).date;
       if (d <= date && trendOn.has(d)) {
@@ -98,10 +105,23 @@ export function replay(
   }
   const trades: ReplayTrade[] = [];
   const past: PastTrade[] = [];
+  // Open positions for the linked-trade check, each until its exit day; prices only up to the idea's day.
+  let openPos: (Position & { until: string })[] = [];
+  const indexOf = new Map(
+    [...series].map(([s, bars]) => [s, new Map(bars.map((b, i) => [b.date, i] as const))] as const),
+  );
+  const upTo = (basedOn: string) =>
+    new Map(
+      [...series].map(([s, bars]) => {
+        const i = indexOf.get(s)?.get(basedOn);
+        return [s, i === undefined ? [] : bars.slice(Math.max(0, i - LINKED.lookback - 1), i + 1)] as const;
+      }),
+    );
   // Multi-day positions still on: each ties up cash until the session it exits on (as the live desk).
   let carried: { exit: string; value: number }[] = [];
   for (const date of [...mornings.keys()].sort()) {
     carried = carried.filter((c) => c.exit >= date);
+    openPos = openPos.filter((o) => o.until >= date);
     const guard = protectionsOn(past, date, config.protections);
     const basedOn = (mornings.get(date) ?? [])[0]?.proposal.basedOn ?? date;
     const trend = trendAt(basedOn);
@@ -113,7 +133,7 @@ export function replay(
       pause: guard.pause,
       ...(trend ? { trend } : {}),
     };
-    const favored = trend === "down" ? "short" : "long";
+    const favored = trend === "down" ? "short" : trend === "caution" ? null : "long";
     const ideas = (mornings.get(date) ?? []).sort(
       (a, b) =>
         Number(b.proposal.side === favored) - Number(a.proposal.side === favored) ||
@@ -124,6 +144,11 @@ export function replay(
       if (trend === "down" && proposal.side === "long" && longs >= LONGS_BELOW_TREND) continue;
       const ruling = rule(proposal, state, config, hold);
       if (!ruling.approved) continue;
+      if (
+        openPos.some((o) => o.side === proposal.side) &&
+        linkedTo(proposal, openPos, upTo(proposal.basedOn), () => null, config.risk.maxCorrelation)
+      )
+        continue;
       const far = proposal.side === "long" ? proposal.entryHigh : proposal.entryLow;
       state.capitalInUse += ruling.shares * far;
       if (proposal.side === "long") longs++;
@@ -138,6 +163,8 @@ export function replay(
         worst,
         best: gradeHold(proposal.id, plan, held, costs, "best", hold),
       });
+      if (worst.fill !== null)
+        openPos.push({ symbol: proposal.symbol, side: proposal.side, until: worst.tradeDate });
       if (hold > 1 && worst.fill !== null)
         carried.push({ exit: worst.tradeDate, value: ruling.shares * far });
       past.push({
@@ -155,6 +182,8 @@ export function replay(
 export interface ReplayOptions {
   /** The costs to grade each idea with (the lab's harsh costs); the config's costs otherwise. */
   costsFor?: (p: Proposal, holdDays: number) => Costs;
+  /** Which trend dial to replay: the live two-step (default) or the three-step under test. */
+  dial?: 2 | 3;
 }
 
 export interface BacktestOptions {

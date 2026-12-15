@@ -57,6 +57,7 @@ import { autopsy, autopsyLine } from "./lab/autopsy.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
 import { councilBoard, councilBoardText, councilWeekly, formCouncil, loadCouncil } from "./lab/council.ts";
+import { dialTest } from "./lab/dialTest.ts";
 import { diagnose, diagnoses, saveDiagnosis } from "./lab/doctor.ts";
 import { candidateLine, LAB, labDue, labSummary, lastLab, runLab, saveLab } from "./lab/lab.ts";
 import { labGroups } from "./lab/labData.ts";
@@ -103,6 +104,7 @@ Paper journal:
 Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
   backtest    replay recipes over past prices and record each run in the trial ledger
+  dial-test   replay the three-step trend dial against the live two-step one (--years, --from)
   walkforward pick on a training window, grade on the months after, and compare with random entries
   lab         the strategy lab: every library rule, long and short, through harsh costs and the luck
               filter; the survivors become the council (quarterly, or now with --force)
@@ -234,6 +236,20 @@ async function main(): Promise<number> {
       case "league":
         await league(ledger, config, loadRecipes());
         return 0;
+      case "dial-test": {
+        const years = Number(values.years ?? 3);
+        if (!(years > 0)) throw new ConfigError("--years must be a positive number");
+        const today = new Date().toISOString().slice(0, 10);
+        await dialTest(
+          tauric,
+          recipes.filter((r) => r.status !== "retired"),
+          config,
+          config.watchlist,
+          values.from ?? shiftDays(today, -Math.round(years * 365.25)),
+          values.to,
+        );
+        return 0;
+      }
       case "lab":
         await lab(ledger, config, values.force ?? false);
         return 0;
