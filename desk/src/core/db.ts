@@ -146,6 +146,10 @@ export class Ledger {
     if (!has("proposals", "anchor")) this.db.exec("ALTER TABLE proposals ADD COLUMN anchor TEXT");
     if (!has("proposals", "exit_rule")) this.db.exec("ALTER TABLE proposals ADD COLUMN exit_rule TEXT");
     if (!has("tickets", "basis")) this.db.exec("ALTER TABLE tickets ADD COLUMN basis TEXT");
+    if (!has("outcomes", "mfe_r")) this.db.exec("ALTER TABLE outcomes ADD COLUMN mfe_r REAL");
+    if (!has("outcomes", "mae_r")) this.db.exec("ALTER TABLE outcomes ADD COLUMN mae_r REAL");
+    if (!has("proposals", "break_even_r")) this.db.exec("ALTER TABLE proposals ADD COLUMN break_even_r REAL");
+    if (!has("proposals", "gap_half")) this.db.exec("ALTER TABLE proposals ADD COLUMN gap_half INTEGER");
   }
 
   close(): void {
@@ -203,8 +207,9 @@ export class Ledger {
     this.db
       .prepare(
         `INSERT INTO proposals (id, run_id, recipe_id, agent, symbol, side, based_on, entry_low, entry_high, stop,
-          target1, target2, atr, last_close, avg_volume, score, why, shares, status, created_at, anchor, exit_rule)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          target1, target2, atr, last_close, avg_volume, score, why, shares, status, created_at, anchor, exit_rule,
+          break_even_r, gap_half)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         p.id,
@@ -229,6 +234,8 @@ export class Ledger {
         now(),
         p.anchor ?? null,
         p.exit ?? null,
+        p.breakEvenR ?? null,
+        p.gapHalf ? 1 : null,
       );
   }
 
@@ -326,10 +333,23 @@ export class Ledger {
   saveOutcome(o: Outcome): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO outcomes (proposal_id, grade_order, trade_date, status, fill, exit, r, pnl, graded_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO outcomes (proposal_id, grade_order, trade_date, status, fill, exit, r, pnl, graded_at,
+           mfe_r, mae_r)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(o.proposalId, o.order, o.tradeDate, o.status, o.fill, o.exit, o.r, o.pnl, now());
+      .run(
+        o.proposalId,
+        o.order,
+        o.tradeDate,
+        o.status,
+        o.fill,
+        o.exit,
+        o.r,
+        o.pnl,
+        now(),
+        o.mfeR ?? null,
+        o.maeR ?? null,
+      );
   }
 
   /** Every graded proposal, oldest first, alerted or not. */
@@ -338,7 +358,9 @@ export class Ledger {
       .prepare(
         `SELECT p.*, (SELECT COUNT(*) FROM alerts a WHERE a.proposal_id = p.id) AS alerted,
            w.trade_date AS w_date, w.status AS w_status, w.fill AS w_fill, w.exit AS w_exit, w.r AS w_r, w.pnl AS w_pnl,
-           b.trade_date AS b_date, b.status AS b_status, b.fill AS b_fill, b.exit AS b_exit, b.r AS b_r, b.pnl AS b_pnl
+           w.mfe_r AS w_mfe, w.mae_r AS w_mae,
+           b.trade_date AS b_date, b.status AS b_status, b.fill AS b_fill, b.exit AS b_exit, b.r AS b_r, b.pnl AS b_pnl,
+           b.mfe_r AS b_mfe, b.mae_r AS b_mae
          FROM proposals p
          JOIN outcomes w ON w.proposal_id = p.id AND w.grade_order = 'worst'
          LEFT JOIN outcomes b ON b.proposal_id = p.id AND b.grade_order = 'best'
@@ -580,6 +602,8 @@ function toProposal(row: Row): ProposalRow {
     createdAt: String(row.created_at),
     ...(row.anchor === "open" || row.anchor === "pullback" ? { anchor: row.anchor } : {}),
     ...(row.exit_rule === "time" || row.exit_rule === "trail" ? { exit: row.exit_rule } : {}),
+    ...(row.break_even_r != null ? { breakEvenR: Number(row.break_even_r) } : {}),
+    ...(row.gap_half ? { gapHalf: true as const } : {}),
   };
 }
 
@@ -606,6 +630,8 @@ function toOutcome(row: Row, prefix: "w" | "b", order: GradeOrder): Outcome {
     exit: num(row[`${prefix}_exit`]),
     r: Number(row[`${prefix}_r`]),
     pnl: Number(row[`${prefix}_pnl`]),
+    mfeR: num(row[`${prefix}_mfe`]),
+    maeR: num(row[`${prefix}_mae`]),
   };
 }
 

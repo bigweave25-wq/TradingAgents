@@ -15,6 +15,32 @@ export interface GradePlan {
   anchor?: "open" | "pullback" | undefined;
   /** "time" or "trail": no targets (see Genes.exit). */
   exit?: "targets" | "time" | "trail" | undefined;
+  /** Multi-day holds: the stop moves to the entry once a session went this many R your way (Genes.breakEvenR). */
+  breakEvenR?: number | undefined;
+  /** Half size when it opens past the entry range (Genes.gapHalf). */
+  gapHalf?: true | undefined;
+}
+
+/** The furthest a trade went for and against it, in R from the fill (see Outcome.mfeR). */
+function excursions(
+  side: "long" | "short",
+  fill: number,
+  risk: number,
+  bars: readonly Bar[],
+  stoppedAt: number | null,
+): { mfeR: number | null; maeR: number | null } {
+  if (risk <= 0 || bars.length === 0) return { mfeR: null, maeR: null };
+  const dir = side === "long" ? 1 : -1;
+  let fav = 0;
+  let adv = 0;
+  for (const b of bars) {
+    fav = Math.max(fav, dir * ((side === "long" ? b.high : b.low) - fill));
+    adv = Math.max(adv, dir * (fill - (side === "long" ? b.low : b.high)));
+  }
+  // Out at the stop: what happened after it was not lived through.
+  if (stoppedAt !== null) adv = Math.min(adv, Math.max(0, dir * (fill - stoppedAt)));
+  const r2 = (x: number) => Math.round((x / risk) * 100) / 100;
+  return { mfeR: r2(fav), maeR: r2(adv) };
 }
 
 export interface Costs {
@@ -137,6 +163,7 @@ export function gradeDay(
     half * (dir * (first - fill)) +
     (plan.shares - half) * (dir * (rest - fill)) -
     2 * costs.commissionPerShare * plan.shares;
+  const size = plan.gapHalf && gappedIn && !anchored && !pullback ? 0.5 : 1;
   return {
     proposalId,
     order,
@@ -144,8 +171,9 @@ export function gradeDay(
     status,
     fill: round4(fill),
     exit: round4(exit),
-    r: Math.round((perShare / risk) * 1000) / 1000,
-    pnl: Math.round(pnl * 100) / 100,
+    r: Math.round(((size * perShare) / risk) * 1000) / 1000,
+    pnl: Math.round(size * pnl * 100) / 100,
+    ...excursions(plan.side, fill, risk, [bar], status === "stop" ? rest : null),
   };
 }
 
@@ -194,10 +222,12 @@ export function gradeHold(
   let restExit: number | null = null;
   let exitDate = first0.date;
   let stopped = false;
+  const held: Bar[] = [];
   const last = days.length - 1;
   for (let k = 0; k < days.length && restExit === null; k++) {
     const bar = days[k] as Bar;
     exitDate = bar.date;
+    held.push(bar);
     const reachedAgainst = plan.side === "long" ? bar.low <= level.stop : bar.high >= level.stop;
     const through = (lvl: number) => !noTargets && (plan.side === "long" ? bar.high > lvl : bar.low < lvl);
     if (k > 0) {
@@ -242,10 +272,16 @@ export function gradeHold(
       const closeExit = bar.close * (1 - dir * slip);
       firstExit ??= closeExit;
       restExit = closeExit;
-    } else if (plan.exit === "trail") {
-      // The stop follows the best close by the planned risk, never back.
-      const trailed = bar.close - dir * risk;
-      if (past(trailed, level.stop) > 0) level.stop = trailed;
+    } else {
+      if (plan.exit === "trail") {
+        // The stop follows the best close by the planned risk, never back.
+        const trailed = bar.close - dir * risk;
+        if (past(trailed, level.stop) > 0) level.stop = trailed;
+      }
+      // A break-even stop: once a session went far enough your way, the stop moves to the entry.
+      const best = plan.side === "long" ? bar.high : bar.low;
+      if (plan.breakEvenR && past(best, fill) >= plan.breakEvenR * risk && past(fill, level.stop) > 0)
+        level.stop = fill;
     }
   }
   const a = firstExit as number;
@@ -268,6 +304,10 @@ export function gradeHold(
     half * (dir * (a - fill)) +
     (plan.shares - half) * (dir * (b - fill)) -
     2 * costs.commissionPerShare * plan.shares;
+  // Half size on a gapper (Genes.gapHalf): it opened past the entry range on the entry day.
+  const nearEntry = plan.side === "long" ? plan.entryLow : plan.entryHigh;
+  const gapped = !anchored && plan.anchor !== "pullback" && past(first0.open, nearEntry) > 0;
+  const size = plan.gapHalf && gapped ? 0.5 : 1;
   return {
     proposalId,
     order,
@@ -275,7 +315,8 @@ export function gradeHold(
     status,
     fill: round4(fill),
     exit: round4(exit),
-    r: risk > 0 ? Math.round((perShare / risk) * 1000) / 1000 : 0,
-    pnl: Math.round(pnl * 100) / 100,
+    r: risk > 0 ? Math.round(((size * perShare) / risk) * 1000) / 1000 : 0,
+    pnl: Math.round(size * pnl * 100) / 100,
+    ...excursions(plan.side, fill, risk, held, stopped ? b : null),
   };
 }
