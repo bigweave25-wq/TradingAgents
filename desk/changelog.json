@@ -421,6 +421,12 @@
   },
   {
     "date": "2026-12-15",
+    "change": "added",
+    "what": "The desk workflow deletes the old plain desk-ledger caches itself, once a run on main has saved the encrypted vault",
+    "why": "Pull-request runs in a public repository can read caches, and nobody should have to clean them up by hand."
+  },
+  {
+    "date": "2026-12-15",
     "change": "changed",
     "what": "The strategy lab keeps the newest 12 months as a lock box: team-ups, refinements and the best variant are chosen on the months before it, and a survivor must also make money in it",
     "why": "Choosing on the same months a rule is judged on makes luck look like skill."
