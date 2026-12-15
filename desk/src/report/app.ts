@@ -1,0 +1,308 @@
+// The phone app's data: app.json, published beside the dashboard on GitHub Pages and read by the
+// installable web app in desk/app/. The repository is public, so this holds only what the desk computes
+// from market data: no taps, pass notes, chat IDs, real fills or keys. Paper only; nothing is ordered.
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { nextTradingDay, outByFor } from "../core/calendar.ts";
+import { DESK_ROOT } from "../core/config.ts";
+import type { GradedRow, ProposalRow, TicketRow } from "../core/db.ts";
+import type { Bar, DeskConfig, Outcome, Verdict } from "../core/types.ts";
+import { gateScore } from "../exec/engine.ts";
+
+/** Minutes before the out-by time that new ideas stop (the intraday scan's last run). */
+export const CUTOFF_BEFORE_OUT_MIN = 30;
+/** Stats stay hidden until this many alerts are graded, so a few trades don't read as a record. */
+export const MIN_GRADED_FOR_STATS = 10;
+/** At most this many ideas on the Today screen. */
+export const TODAY_MAX = 5;
+
+export type AppStatus = "Waiting" | "Target hit" | "Stopped out" | "Closed at time stop" | "Never filled";
+
+export interface AppIdea {
+  id: string;
+  symbol: string;
+  side: "long" | "short";
+  agent: string;
+  /** 1 to 10: where this setup's strength ranks among every idea the desk has logged. */
+  score: number;
+  buyLow: number;
+  buyHigh: number;
+  target: number;
+  target2: number;
+  stop: number;
+  reason: string;
+  /** Ivan's case against, when he gave one. */
+  against: string | null;
+  status: AppStatus;
+  /** Result in R once graded. */
+  r: number | null;
+  session: string;
+  /** Recent daily bars for the small chart, oldest first: [date, open, high, low, close]. */
+  bars: [string, number, number, number, number][];
+}
+
+export interface AppAgent {
+  name: string;
+  about: string;
+  graded: number;
+  winRate: number | null;
+  avgR: number | null;
+  /** Running total in R, one point per graded trade, for the small trend line. */
+  trend: number[];
+}
+
+export interface AppStrategy {
+  name: string;
+  graded: number;
+  avgR: number | null;
+  /** Years with a positive total, of the years with trades. */
+  yearsUp: number;
+  years: number;
+}
+
+export interface AppFeed {
+  updated_at: string;
+  cutoff: { session: string; time: string; zone: string; label: string };
+  market: string | null;
+  limits: { alertsPerDay: number; riskPerTradePct: number };
+  today: AppIdea[];
+  recent: AppIdea[];
+  agents: AppAgent[];
+  strategies: AppStrategy[];
+  score: {
+    graded: number;
+    gate: { done: number; target: number };
+    showStats: boolean;
+    winRate: number | null;
+    avgR: number | null;
+    deskPct: number | null;
+    spyPct: number | null;
+  };
+  lesson: string | null;
+}
+
+/** One line on each desk member, for the How it's doing screen. */
+export const AGENT_ABOUT: Record<string, string> = {
+  rico: "Rico hunts breakouts and pullbacks on liquid stocks: patient, rule-bound, cuts losers fast.",
+  mo: "Mo scouts moonshots from Reddit buzz and short interest: high risk, small size on purpose.",
+  hank: "Hank reads the market's mood from SPY and tilts the desk with the trend.",
+  ivan: "Ivan argues the case against every alert, so nothing goes out unchallenged.",
+};
+
+export function appStatus(worst: Outcome | null): AppStatus {
+  if (!worst) return "Waiting";
+  switch (worst.status) {
+    case "target1":
+    case "target2":
+      return "Target hit";
+    case "stop":
+      return "Stopped out";
+    case "close":
+      return "Closed at time stop";
+    case "expired":
+    case "no_fill":
+      return "Never filled";
+  }
+}
+
+/** HH:MM minus some minutes. */
+function minus(hhmm: string, minutes: number): string {
+  const [h, m] = hhmm.split(":").map(Number) as [number, number];
+  const t = h * 60 + m - minutes;
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+
+const round2 = (x: number) => Math.round(x * 100) / 100;
+
+/** The running total of a list, rounded. */
+function running(rs: readonly number[]): number[] {
+  const out: number[] = [];
+  let sum = 0;
+  for (const r of rs) {
+    sum += r;
+    out.push(round2(sum));
+  }
+  return out;
+}
+
+function stats(rows: readonly GradedRow[]) {
+  const filled = rows.filter((g) => g.worst.fill !== null);
+  const rs = filled.map((g) => g.worst.r);
+  return {
+    graded: filled.length,
+    winRate: rs.length ? round2(rs.filter((r) => r > 0).length / rs.length) : null,
+    avgR: rs.length ? round2(rs.reduce((a, b) => a + b, 0) / rs.length) : null,
+    trend: running(rs),
+  };
+}
+
+export interface AppInput {
+  ideas: readonly ProposalRow[];
+  graded: readonly GradedRow[];
+  tickets: readonly TicketRow[];
+  config: DeskConfig;
+  spy: readonly Bar[] | null;
+  /** Ivan's verdicts, for the case against. */
+  ivan: readonly Verdict[];
+  /** The trend dial's line, e.g. "SPY uptrend: longs first (...)". */
+  market: string | null;
+  /** Recent bars for the ideas shown, by symbol. */
+  bars: ReadonlyMap<string, readonly Bar[]>;
+  now?: Date;
+}
+
+export function appFeed(input: AppInput): AppFeed {
+  const { config } = input;
+  const now = input.now ?? new Date();
+  const gradedById = new Map(input.graded.map((g) => [g.proposal.id, g]));
+  const against = new Map(
+    input.ivan.filter((v) => v.kind !== "approve").map((v) => [v.proposalId, v.reason]),
+  );
+  const scores = input.ideas.map((p) => p.score).sort((a, b) => a - b);
+  const rank = (s: number) => {
+    if (scores.length < 2) return 5;
+    const below = scores.filter((x) => x < s).length;
+    return Math.max(1, Math.min(10, Math.ceil(((below + 1) / scores.length) * 10)));
+  };
+  const toIdea = (p: ProposalRow): AppIdea => {
+    const g = gradedById.get(p.id);
+    const bars = (input.bars.get(p.symbol) ?? []).filter((b) => b.date <= p.basedOn).slice(-40);
+    return {
+      id: p.id,
+      symbol: p.symbol,
+      side: p.side,
+      agent: p.agent,
+      score: rank(p.score),
+      buyLow: p.entryLow,
+      buyHigh: p.entryHigh,
+      target: p.target1,
+      target2: p.target2,
+      stop: p.stop,
+      reason: p.why,
+      against: against.get(p.id) ?? null,
+      status: appStatus(g?.worst ?? null),
+      r: g && g.worst.fill !== null ? round2(g.worst.r) : null,
+      session: nextTradingDay(p.basedOn),
+      bars: bars.map((b) => [b.date, b.open, b.high, b.low, b.close]),
+    };
+  };
+  const alerts = input.ideas.filter((p) => p.status === "alerted");
+  const latest = alerts
+    .map((p) => p.basedOn)
+    .sort()
+    .at(-1);
+  const today = alerts
+    .filter((p) => p.basedOn === latest)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, TODAY_MAX);
+  const recent = alerts
+    .filter((p) => p.basedOn !== latest)
+    .sort((a, b) => b.basedOn.localeCompare(a.basedOn))
+    .slice(0, 20);
+  const session = latest ? nextTradingDay(latest) : now.toISOString().slice(0, 10);
+  const outBy = outByFor(session, config.outBy, config.timezone);
+
+  const graded = input.graded.filter((g) => g.alerted);
+  const byAgent = new Map<string, GradedRow[]>();
+  for (const g of graded) byAgent.set(g.proposal.agent, [...(byAgent.get(g.proposal.agent) ?? []), g]);
+  const agents = [...byAgent].map(([name, rows]) => ({
+    name,
+    about: AGENT_ABOUT[name] ?? `${name} is a member of the desk.`,
+    ...stats(rows),
+  }));
+
+  const byRecipe = new Map<string, GradedRow[]>();
+  for (const g of graded)
+    byRecipe.set(g.proposal.recipeId, [...(byRecipe.get(g.proposal.recipeId) ?? []), g]);
+  const strategies = [...byRecipe]
+    .map(([name, rows]) => {
+      const years = new Map<string, number>();
+      for (const g of rows)
+        if (g.worst.fill !== null)
+          years.set(
+            g.worst.tradeDate.slice(0, 4),
+            (years.get(g.worst.tradeDate.slice(0, 4)) ?? 0) + g.worst.r,
+          );
+      const s = stats(rows);
+      return {
+        name,
+        graded: s.graded,
+        avgR: s.avgR,
+        yearsUp: [...years.values()].filter((r) => r > 0).length,
+        years: years.size,
+      };
+    })
+    .sort((a, b) => (b.avgR ?? -99) - (a.avgR ?? -99));
+
+  const all = stats(graded);
+  const gate = gateScore(input.tickets, config, input.spy);
+  const showStats = all.graded >= MIN_GRADED_FOR_STATS;
+  return {
+    updated_at: now.toISOString(),
+    cutoff: {
+      session,
+      time: minus(outBy, CUTOFF_BEFORE_OUT_MIN),
+      zone: config.timezone,
+      label: config.timezoneLabel,
+    },
+    market: input.market,
+    limits: { alertsPerDay: config.risk.maxAlertsPerDay, riskPerTradePct: config.risk.riskPerTradePct },
+    today: today.map(toIdea),
+    recent: recent.map(toIdea),
+    agents,
+    strategies,
+    score: {
+      graded: all.graded,
+      gate: { done: gate.trades, target: gate.needed },
+      showStats,
+      winRate: showStats ? all.winRate : null,
+      avgR: showStats ? all.avgR : null,
+      deskPct: gate.returnPct,
+      spyPct: gate.spyReturnPct,
+    },
+    lesson: lessonOf(graded),
+  };
+}
+
+/**
+ * A short lesson from real graded trades: what the last 20 say about stops, targets and the setups
+ * doing best and worst. None until there are enough trades to say anything.
+ */
+export function lessonOf(graded: readonly GradedRow[]): string | null {
+  const last = graded.filter((g) => g.worst.fill !== null).slice(-20);
+  if (last.length < MIN_GRADED_FOR_STATS) return null;
+  const stops = last.filter((g) => g.worst.status === "stop").length;
+  const targets = last.filter((g) => g.worst.status === "target1" || g.worst.status === "target2").length;
+  const timeouts = last.filter((g) => g.worst.status === "close").length;
+  const parts = [
+    `Of the last ${last.length} graded trades, ${targets} reached a target, ${stops} were stopped out and ${timeouts} closed at the time stop.`,
+  ];
+  if (timeouts > targets + stops)
+    parts.push("Most trades went nowhere by the cutoff: the moves were smaller than the targets assumed.");
+  else if (stops > targets)
+    parts.push(
+      "Stops hit more often than targets: a small, fixed loss on each is what kept the account intact.",
+    );
+  else
+    parts.push("Targets hit more often than stops: the plan is working, so the job is to keep following it.");
+  return parts.join(" ");
+}
+
+const APP_DIR = join(DESK_ROOT, "app");
+
+/** Copies the app's files into `<site>/app/`, draws its PNG icons and writes its app.json. */
+export function writeAppSite(site: string, feed: AppFeed): void {
+  const out = join(site, "app");
+  mkdirSync(out, { recursive: true });
+  for (const name of readdirSync(APP_DIR)) copyFileSync(join(APP_DIR, name), join(out, name));
+  const require = createRequire(import.meta.url);
+  const { Resvg } = require("@resvg/resvg-js") as typeof import("@resvg/resvg-js");
+  const svg = readFileSync(join(APP_DIR, "icon.svg"), "utf8");
+  for (const size of [192, 512])
+    writeFileSync(
+      join(out, `icon-${size}.png`),
+      new Resvg(svg, { fitTo: { mode: "width", value: size } }).render().asPng(),
+    );
+  writeFileSync(join(out, "app.json"), `${JSON.stringify(feed)}\n`);
+}

@@ -372,6 +372,16 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   news and filings are read only at scan time, and the lab uses no news at all (a gap on heavy volume
   stands in for it), so nothing is used before it was published. Stops, targets and size come from code
   only: AI agents can veto or comment but never set them.
+- **Phone app.** The dashboard build also publishes an installable phone web app at `/app/` on the same
+  GitHub Pages site (open it in the phone's browser, then Add to Home Screen). Five screens: Today (what
+  needs you before the 1:15 PM MT cutoff, the market's direction, up to 5 idea cards in plain words with a
+  1-10 score), each idea's chart with its case for and against and a button that copies the numbers for
+  typing into your own broker app, How it's doing (each desk member and strategy in plain words, and a
+  lesson from real graded trades), Scorecard (the road to 50 graded trades and the result against SPY,
+  with stats hidden until 10 are graded) and Settings (Simple, Standard or Expert wording, theme). Tap any
+  dotted word for a plain explanation; the deeper panels sit under Advanced. It reads `app/app.json`,
+  built from the same public data as the dashboard: no taps, notes, chat IDs, real fills or keys, and it
+  cannot place an order. Code in `desk/app/` and `src/report/app.ts`.
 - **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog/`, one small JSON file per change
   (`<date>-<short-name>.json` with `date`, `change` (added, changed or removed), `what` and `why`), so pull
   requests made side by side never collide on it.
