@@ -39,6 +39,16 @@ export const LAB = {
   /** Before the first out-of-sample quarter, at most this much history to learn from. */
   firstTestYears: 2,
   minTrades: 30,
+  /**
+   * The lock box: the newest stretch of the out-of-sample record, at most this many months and at most
+   * half of it. Nothing is chosen on it (team-ups, refinements, the best variant of a rule); it is only
+   * the last test, which a rule must pass with a positive average.
+   */
+  lockBoxMonths: 12,
+  /** Out-of-sample trades before the lock box a rule needs to be picked for team-ups or refinement. */
+  minPickTrades: 20,
+  /** Trades in the lock box a survivor needs. */
+  minLockTrades: 10,
   dsrProbability: 0.95,
   /** Trades in a market condition before the rule may trade in it. */
   minRegimeTrades: 10,
@@ -161,6 +171,10 @@ export interface Candidate {
     maxDrawdownR: number;
     from: string;
   };
+  /** The out-of-sample record before the lock box: the only part choices are made on. */
+  pick: { trades: number; avgR: number | null };
+  /** The lock box: the newest months, used only as the final test. */
+  lock: { trades: number; avgR: number | null; from: string };
   /** Where it may trade now, learned from all its history. */
   regimes: RegimeName[];
   byRegime: Record<RegimeName, { trades: number; avgR: number | null }>;
@@ -285,6 +299,16 @@ export function walkForwardGate(
   return out;
 }
 
+/** Where a group's lock box starts: the newest `LAB.lockBoxMonths`, at most half the out-of-sample span. */
+export function lockFrom(group: Pick<LabGroup, "testFrom" | "to">): string {
+  const full = addMonths(group.to, -LAB.lockBoxMonths);
+  const span = (Date.parse(`${group.to}T00:00:00Z`) - Date.parse(`${group.testFrom}T00:00:00Z`)) / 86_400_000;
+  const half = new Date(Date.parse(`${group.testFrom}T00:00:00Z`) + (span / 2) * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  return [full, half].sort()[1] as string;
+}
+
 // --- Against buy-and-hold SPY ---
 
 const sharpeOf = (xs: readonly number[]) => {
@@ -368,6 +392,10 @@ export function replayCandidate(
     (t) => t.worst.fill !== null,
   );
   const s = summarize(oosTrades.map((t) => t.worst));
+  const lockStart = lockFrom(group);
+  const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const pickRs = oosTrades.filter((t) => t.proposal.basedOn < lockStart).map((t) => t.worst.r);
+  const lockRs = oosTrades.filter((t) => t.proposal.basedOn >= lockStart).map((t) => t.worst.r);
   const byRegime = Object.fromEntries(
     REGIMES.map((r) => {
       const rs = filled.filter((t) => group.regimeOf(t.proposal.basedOn) === r).map((t) => t.worst.r);
@@ -401,6 +429,8 @@ export function replayCandidate(
         maxDrawdownR: Math.round(s.maxDrawdownR * 100) / 100,
         from: group.testFrom,
       },
+      pick: { trades: pickRs.length, avgR: mean(pickRs) },
+      lock: { trades: lockRs.length, avgR: mean(lockRs), from: lockStart },
       regimes: winningRegimes(filled, group.regimeOf),
       byRegime,
       dsr: null,
@@ -439,6 +469,10 @@ export function judge(r: Replayed, group: LabGroup, trials: number): string | nu
   if (c.oos.trades < LAB.minTrades)
     return `only ${c.oos.trades} out-of-sample trades (needs ${LAB.minTrades})`;
   if ((c.oos.avgR ?? 0) <= 0) return `lost money out of sample after costs (${fmtR(c.oos.avgR)} a trade)`;
+  if (c.lock.trades < LAB.minLockTrades)
+    return `only ${c.lock.trades} trades in the untouched final months from ${c.lock.from} (needs ${LAB.minLockTrades})`;
+  if ((c.lock.avgR ?? 0) <= 0)
+    return `lost money in the untouched final months from ${c.lock.from} (${fmtR(c.lock.avgR)} a trade)`;
   const suspicious = tooGood(r.oosTrades.map((t) => t.worst));
   if (suspicious) return `looks too good to trust: ${suspicious}`;
   c.baselines = baselines({
@@ -509,8 +543,13 @@ export interface LabReport {
   survivors: Candidate[];
 }
 
+/** Best first, on the record before the lock box only, so the final months never pick the winner. */
 const rank = (a: Candidate, b: Candidate) =>
-  (b.dsr ?? 0) - (a.dsr ?? 0) || (b.oos.avgR ?? 0) - (a.oos.avgR ?? 0);
+  (b.pick.avgR ?? Number.NEGATIVE_INFINITY) - (a.pick.avgR ?? Number.NEGATIVE_INFINITY) ||
+  b.pick.trades - a.pick.trades;
+
+/** Good enough, before the lock box, to be built on (team-ups and refinements). */
+const pickable = (c: Candidate) => c.pick.trades >= LAB.minPickTrades && (c.pick.avgR ?? 0) > 0;
 
 /**
  * Runs the library through the filter on each market, then team-ups, then refinements. Pure apart from
@@ -542,12 +581,11 @@ export function runLab(opts: {
       mine.push(r);
       add(r, group);
     }
-    // Team-ups: the best few rules a side (out of sample, with enough trades and a positive average).
+    // Team-ups: the best few rules a side, chosen on the record before the lock box.
     for (const side of ["long", "short"] as const) {
       const top = mine
-        .filter((r) => r.candidate.recipe.genes.side === side && r.candidate.oos.trades >= LAB.minTrades)
-        .filter((r) => (r.candidate.oos.avgR ?? 0) > 0)
-        .sort((a, b) => (b.candidate.oos.avgR ?? 0) - (a.candidate.oos.avgR ?? 0))
+        .filter((r) => r.candidate.recipe.genes.side === side && pickable(r.candidate))
+        .sort((a, b) => rank(a.candidate, b.candidate))
         .slice(0, LAB.teamTop);
       for (let i = 0; i < top.length; i++)
         for (let j = i + 1; j < top.length; j++) {
@@ -569,16 +607,15 @@ export function runLab(opts: {
     return deep.get(r) ?? null;
   };
 
-  // Refine each survivor so far: its entry and exit, one variant at a time.
-  let trials = variantsTried(opts.ledger);
-  const early = all.filter((r) => verdict(r, trials) === null);
+  // Refine each rule that did well before the lock box: its entry and exit, one variant at a time.
+  const early = all.filter((r) => pickable(r.candidate));
   for (const r of early) {
     const g = groupOf.get(r) as LabGroup;
     for (const v of refinements(r.candidate.recipe)) add(replayCandidate(v, g, "refined", opts.ledger), g);
   }
 
   // Final verdicts, every candidate judged with every variant counted.
-  trials = variantsTried(opts.ledger);
+  const trials = variantsTried(opts.ledger);
   for (const r of all) {
     const reason = verdict(r, trials);
     r.candidate.verdict = reason === null ? "survivor" : "failed";
@@ -657,7 +694,7 @@ export function labSummary(report: LabReport): string[] {
 }
 
 export function candidateLine(c: Candidate): string {
-  return `${c.recipe.name} on ${MARKET_LABEL[c.market]}: ${c.oos.trades} out-of-sample trades, ${fmtR(c.oos.avgR)} a trade, deflated Sharpe ${pct(c.dsr)}, Sharpe ${c.haircut ?? "n/a"} after the luck haircut vs SPY ${c.spySharpe ?? "n/a"}, trades in ${c.regimes.join("/") || "no"} markets`;
+  return `${c.recipe.name} on ${MARKET_LABEL[c.market]}: ${c.oos.trades} out-of-sample trades, ${fmtR(c.oos.avgR)} a trade, deflated Sharpe ${pct(c.dsr)}, Sharpe ${c.haircut ?? "n/a"} after the luck haircut vs SPY ${c.spySharpe ?? "n/a"}, trades in ${c.regimes.join("/") || "no"} markets${c.lock ? `, untouched final months ${fmtR(c.lock.avgR)} a trade over ${c.lock.trades}` : ""}`;
 }
 
 export const fmtR = (r: number | null) => (r === null ? "n/a" : `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`);

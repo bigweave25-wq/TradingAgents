@@ -4,7 +4,14 @@ import { arxivLeads, githubLeads, scout, scoutText } from "../src/agents/scout.t
 import { Ledger } from "../src/core/db.ts";
 import { checkScoutRequest, GuardError } from "../src/core/guard.ts";
 import type { Bar } from "../src/core/types.ts";
-import { LEAGUE, lastLeagueTable, leagueChanges, leagueRecipes, runLeague } from "../src/lab/league.ts";
+import {
+  holdoutDsr,
+  LEAGUE,
+  lastLeagueTable,
+  leagueChanges,
+  leagueRecipes,
+  runLeague,
+} from "../src/lab/league.ts";
 import { monteCarlo, synthetic } from "../src/lab/montecarlo.ts";
 import { seeded } from "../src/lab/stats.ts";
 import { leagueHtml } from "../src/report/league.ts";
@@ -88,12 +95,22 @@ test("a challenger is promoted only on a clear hold-out margin, and a file marke
   const promoted = changes.find((c) => c.action === "promoted");
   const now = leagueRecipes([champ, good, off], ledger);
   if (promoted) {
+    const row = lastLeagueTable(ledger)?.rows.find((x) => x.recipeId === promoted.recipeId);
+    assert.ok((row?.holdout.dsr ?? 0) >= LEAGUE.promoteDsr, "promotion clears the luck bar");
     assert.equal(now.find((r) => r.id === promoted.recipeId)?.status, "champion");
     assert.equal(now.find((r) => r.id === champ.id)?.status, "challenger");
     assert.ok(changes.some((c) => c.action === "demoted" && c.recipeId === champ.id));
   }
   assert.equal(now.filter((r) => r.status === "champion" && r.genes.side === "long").length, 1);
   assert.equal(now.find((r) => r.id === off.id)?.status, "retired");
+});
+
+test("the hold-out luck bar gets harder as more variants are tried on the same months", () => {
+  const rs = Array.from({ length: 40 }, (_, i) => (i % 3 === 0 ? -1 : 0.8));
+  const one = holdoutDsr(rs, 1) ?? 0;
+  const many = holdoutDsr(rs, 40) ?? 0;
+  assert.ok(one > many, `${one} vs ${many}`);
+  assert.equal(holdoutDsr([0.5, 0.5], 5), null, "too few trades to judge");
 });
 
 test("the variant caps hold over many rounds", () => {
