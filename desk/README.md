@@ -392,6 +392,14 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   address). The evening grading sends one "Today's results" message: each alert that hit its target or
   stop, any outlier review with its link, and the recap. A trade you tapped Paper trade it on still gets
   its own card. The weekly league run sends one report instead of separate messages.
+- **Same-day mode.** The intraday scanner puts the day's movers first: a stock is "in play" when it
+  opened 2% or more away from the prior close, or has moved at least one 14-day ATR since. In-play ideas
+  get the daily budget before stronger-scoring quiet ones, and their reason starts with the tag (for
+  example "in play (gap +3.1%, +1.4 ATR)") so the lab can grade in-play against not. It uses price only,
+  because the free live feed sees one exchange's volume. Every long alert also says how much settled cash
+  the ticket needs and warns that buying with unsettled sale money and selling the same day is a
+  good-faith violation. Sizing already never reuses the day's proceeds. Trades still close by the
+  out-by time.
 - **Earned vote weight and the deputy.** Each AI specialist's vote counts by its record: how much
   better its takes did than its passes, shrunk toward an even say while it has few graded votes, and
   capped between 0.5 and 2 so no seat can dominate. The tally on each alert shows the weighted take share

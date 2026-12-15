@@ -200,7 +200,7 @@ export interface DeskConfig {
   outBy: string;
   account: { size: number };
   risk: RiskLimits;
-  costs: { slippageBps: number; commissionPerShare: number };
+  costs: { slippageBps: number; commissionPerShare: number; borrowPctPerYear?: number };
   watchlist: string[];
   /** How paper tickets are sized and how many settled trades the money gate needs. Optional. */
   execution?: ExecutionSettings;
