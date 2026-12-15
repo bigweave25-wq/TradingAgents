@@ -65,7 +65,7 @@ test("follow-up captions: a target is a win, a stop is the plan, anything else s
   );
   assert.match(
     followCaption(P, { ...o, status: "stop", r: -1 }) ?? "",
-    /🛑 <b>AAPL was stopped out<\/b>[^]*-1\.00R/,
+    /🛑 <b>AAPL was stopped out<\/b>[\s\S]*-1\.00R/,
   );
   assert.equal(followCaption(P, { ...o, status: "no_fill", r: 0 }), null);
   assert.deepEqual(linkRow(null), [["📋 Details", "details"]]);
