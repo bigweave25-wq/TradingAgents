@@ -7,6 +7,7 @@ import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import type { LiveQuote } from "../data/alpaca.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { inPlay, inPlayTag } from "../engine/inPlay.ts";
 import { runSetup } from "../engine/setups.ts";
 import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { PaperAdapter } from "../exec/paper.ts";
@@ -147,7 +148,8 @@ export async function intradayScan(opts: {
       ? [{ recipe: opts.moonshot.recipe, symbols: moonSymbols, moonshot: true }]
       : []),
   ];
-  const candidates: { proposal: Proposal; moonshot: boolean; recipe: Recipe; bars: Bar[] }[] = [];
+  const candidates: { proposal: Proposal; moonshot: boolean; recipe: Recipe; bars: Bar[]; hot: boolean }[] =
+    [];
   for (const plan of plans) {
     for (const symbol of plan.symbols) {
       const series = daily.get(symbol);
@@ -173,6 +175,8 @@ export async function intradayScan(opts: {
       // The entry has to be still ahead of the price, or it's a chase.
       const ahead = idea.side === "long" ? idea.entryLow > quote.last : idea.entryHigh < quote.last;
       if (!ahead) continue;
+      const play = inPlay(series, quote.today);
+      const tag = play?.inPlay ? `${inPlayTag(play)}; ` : "";
       candidates.push({
         proposal: {
           ...idea,
@@ -180,20 +184,25 @@ export async function intradayScan(opts: {
           basedOn: session,
           lastClose: quote.last,
           why: preMarket
-            ? `spotted before the open on thin pre-market prices: ${idea.why}`
-            : `spotted during the session on today's bar so far: ${idea.why}`,
+            ? `spotted before the open on thin pre-market prices: ${tag}${idea.why}`
+            : `spotted during the session on today's bar so far: ${tag}${idea.why}`,
           id: `${session}:${symbol}:${id}`,
           runId,
         },
         moonshot: plan.moonshot,
         recipe: plan.recipe,
         bars: withToday,
+        hot: play?.inPlay ?? false,
       });
     }
   }
-  // Strongest first, as in the morning: the shared daily budget goes to the best ideas.
+  // Same-day mode: the day's movers ("in play") first, then strongest first, as in the morning, so
+  // the shared daily budget goes to the stocks most likely to move before the out-by time.
   candidates.sort(
-    (a, b) => b.proposal.score - a.proposal.score || a.proposal.symbol.localeCompare(b.proposal.symbol),
+    (a, b) =>
+      Number(b.hot) - Number(a.hot) ||
+      b.proposal.score - a.proposal.score ||
+      a.proposal.symbol.localeCompare(b.proposal.symbol),
   );
   // The trend dial: ideas on the trend's side first.
   const ordered = trendFirst(

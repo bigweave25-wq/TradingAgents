@@ -20,6 +20,7 @@ import { flips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position } from "../risk/linked.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
+import { settledCashLine } from "../risk/settled.ts";
 import { formatAlert } from "./alert.ts";
 import { MIN_GRADED, recipeRecord } from "./record.ts";
 import { holdsOf, type ReviewResult, review } from "./review.ts";
@@ -432,13 +433,16 @@ export async function issueAlert(
     riskDollars: ticket.riskDollars,
     outBy: config.outBy,
     text: withLine(
-      withOptionsIdea(
-        how.extra
-          ? `HIGH-CONVICTION EXTRA (over the daily budget of ${config.risk.maxAlertsPerDay}): ${HIGH_CONVICTION_BAR}\n${text}`
-          : text,
-        optionsIdea(proposal, regime),
+      withLine(
+        withOptionsIdea(
+          how.extra
+            ? `HIGH-CONVICTION EXTRA (over the daily budget of ${config.risk.maxAlertsPerDay}): ${HIGH_CONVICTION_BAR}\n${text}`
+            : text,
+          optionsIdea(proposal, regime),
+        ),
+        rangeLine(proposal, bars),
       ),
-      rangeLine(proposal, bars),
+      proposal.side === "long" ? settledCashLine(ticket.quantity, proposal.entryHigh) : null,
     ),
     createdAt: now.toISOString(),
   };
