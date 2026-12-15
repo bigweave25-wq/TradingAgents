@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Market-mood check (Hank): no longs while SPY is under its 200-day average",
+  "why": "Breakout longs tend to fail in falling markets; backtests apply the same rule."
+}

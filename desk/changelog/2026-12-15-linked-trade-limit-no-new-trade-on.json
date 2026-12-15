@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "Linked-trade limit: no new trade on the same side as an open one it moves with (correlation 0.8+ over 60 sessions, or 0.6+ in the same sector), live and in the backtest",
+  "why": "Two longs that move together, like NVDA and AMD, are one bet at twice the size."
+}

@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "added",
+  "what": "Saved data behind every alert, and a replay command",
+  "why": "The exact bars and recipe behind each idea are kept, so any alert can be replayed and checked."
+}

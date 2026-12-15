@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "SEC catalysts: insider buys and sells, estimated earnings dates",
+  "why": "The desk's one SEC reader now also reads Form 4 transaction codes and past 8-K item 2.02 dates: alerts show open-market insider trades over 30 days, and stocks the earnings calendar misses are kept out around an estimated report date. No new library or service."
+}

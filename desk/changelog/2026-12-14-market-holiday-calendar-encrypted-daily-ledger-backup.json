@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Market holiday calendar, encrypted daily ledger backup, workflow keep-alive",
+  "why": "No runs on market holidays, no lost history, and no schedule paused by GitHub after 60 quiet days."
+}

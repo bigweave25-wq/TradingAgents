@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Weekly Claude overseer (anthropics/claude-code-action)",
+  "why": "Once a week Claude looks for at most two clear problems in the code and the public paper results and fixes each with a test, opened as a draft pull request only after the paper-only guard and every test pass. No memo: the Chief's weekly memo stays the only one. Capped at $3 a run."
+}

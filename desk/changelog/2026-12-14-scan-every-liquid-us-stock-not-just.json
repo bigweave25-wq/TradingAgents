@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Scan every liquid US stock, not just 10 names",
+  "why": "You asked for all stocks. Each day the desk reads Nasdaq Trader's free list of every US-listed stock and ETF, keeps those at $5 or more trading 1 million shares a day, and scans the 1,500 most traded in dollars with Alpaca's free daily prices. The daily alert budget is unchanged, so the strongest setups across the whole list go first."
+}

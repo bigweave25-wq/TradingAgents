@@ -61,23 +61,24 @@ D below). Until then it says _Unproven_. The backtest line is shown beside it, n
 
 Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `config/desk.json`:
 
-| Rule                                                         | Setting                                                                 |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                               |
-| Most in one stock (no margin)                                | 25% of the account                                                      |
-| Cash (no margin)                                             | a trade gets only the cash that open positions and today's alerts leave |
-| Positions held overnight in the stock account                | 2; a multi-day idea waits until one exits                               |
-| Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below)        |
-| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period              |
-| Losing trades a day                                          | 2, then watch-only                                                      |
-| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`                  |
-| Smallest stock                                               | $5 and 1,000,000 shares a day on average                                |
-| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost               |
-| One entry per stock per day, no re-entry after a stop-out    | always                                                                  |
-| Cooldown after a stop-out                                    | the stock sits out the next 3 sessions                                  |
-| Earnings                                                     | no new idea in a stock reporting around the session (below)             |
-| Losing streak                                                | 4 losing alerts in a row: no new alerts the next session                |
-| Kill switch                                                  | `npm run desk -- kill`                                                  |
+| Rule                                                         | Setting                                                                                                                                                |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                                                                                                              |
+| Most in one stock (no margin)                                | 25% of the account                                                                                                                                     |
+| Cash (no margin)                                             | a trade gets only the cash that open positions and today's alerts leave                                                                                |
+| Positions held overnight in the stock account                | 2; a multi-day idea waits until one exits                                                                                                              |
+| Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below)                                                                                       |
+| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period                                                                                             |
+| Losing trades a day                                          | 2, then watch-only                                                                                                                                     |
+| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`                                                                                                 |
+| Smallest stock                                               | $5 and 1,000,000 shares a day on average                                                                                                               |
+| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost                                                                                              |
+| One entry per stock per day, no re-entry after a stop-out    | always                                                                                                                                                 |
+| Cooldown after a stop-out                                    | the stock sits out the next 3 sessions                                                                                                                 |
+| Earnings                                                     | no new idea in a stock reporting around the session (below)                                                                                            |
+| Losing streak                                                | 4 losing alerts in a row: no new alerts the next session                                                                                               |
+| Linked trades (`src/risk/linked.ts`)                         | none on the same side as an open trade it moves with: daily returns correlated 0.8+ over 60 sessions, or 0.6+ in the same sector; also in the backtest |
+| Kill switch                                                  | `npm run desk -- kill`                                                                                                                                 |
 
 Two more checks sit beside the Risk Desk:
 
@@ -372,7 +373,9 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   news and filings are read only at scan time, and the lab uses no news at all (a gap on heavy volume
   stands in for it), so nothing is used before it was published. Stops, targets and size come from code
   only: AI agents can veto or comment but never set them.
-- **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog.json`.
+- **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog/`, one small JSON file per change
+  (`<date>-<short-name>.json` with `date`, `change` (added, changed or removed), `what` and `why`), so pull
+  requests made side by side never collide on it.
 
 ## Strategy lab and council
 

@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "changed",
+  "what": "Targets need price to trade through; gapped stops fill at the gapped price",
+  "why": "Lessons from other bots: touching a limit is not a fill, and a stop is a trigger, not a price."
+}

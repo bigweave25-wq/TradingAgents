@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-15",
+  "change": "changed",
+  "what": "Failed phone sends are sent again on the next run until the out-by time, and the run fails its health ping",
+  "why": "A send that failed after the morning list was lost for good while the run looked green."
+}

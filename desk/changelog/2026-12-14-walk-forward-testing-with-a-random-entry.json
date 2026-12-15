@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-14",
+  "change": "added",
+  "what": "Walk-forward testing with a random-entry baseline",
+  "why": "Picking the best recipe on one stretch of history and judging it on the next shows whether it was skill or luck."
+}
