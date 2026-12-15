@@ -122,3 +122,17 @@ test("the kill rule benches a champion 8R below its best at once, before 20 grad
   assert.equal(belowBest([1, 2, -1, 0.5]), 0.5);
   assert.equal(belowBest([]), 0);
 });
+
+test("a champion benched by the kill rule isn't reinstated while it's still 8R down", () => {
+  const ledger = new Ledger(":memory:");
+  const champ = recipe("champ-hole");
+  graded(ledger, champ, [10, -12]);
+  assert.equal(selfReview(ledger, [champ])[0]?.action, "benched");
+  // 20 small wins: the rolling average is positive, but it is still 10R below its best.
+  graded(ledger, champ, Array(20).fill(0.1));
+  assert.deepEqual(selfReview(ledger, [champ]), []);
+  assert.ok(isBenched(ledger, champ.id));
+  // Out of the hole: back on probation.
+  graded(ledger, champ, Array(20).fill(0.4));
+  assert.equal(selfReview(ledger, [champ])[0]?.action, "reinstated");
+});
