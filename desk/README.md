@@ -430,9 +430,13 @@ can place, change or approve a trade, and every one is off until you add a key.
   benched and probation recipes, kill switch, AI spend) goes into `desk.json` beside the dashboard, with
   `nextUpdateBy`: a reader such as Claude Duet who finds the feed older than that knows the desk itself
   stopped. `status` prints the same check.
+- **The trade autopsy.** Every grade records how far price went the trade's way (MFE) and against it
+  (MAE) before the exit, in R. The weekly league run prints, for each recipe with 10+ filled ideas, the
+  average of each, the share of the best price its exits kept, and how many losers were +1R first. On
+  daily bars the best price may have come after the stop that day, so it reads as an upper bound.
 - **The learning loop** (code, always on; borrowed from Life City's garage, doctor and school). A
   champion that slips is benched (no alerts). On Saturdays the Doctor replays its last 40 graded ideas
-  as they were and with one setting changed at a time, and keeps the change that helped most. Every replay counts as a try against luck. That is
+  as they were and with one setting changed at a time, and keeps the change that helped most. Besides the stop, targets, entry and look-back, it tries a break-even stop after +1R, a trailing stop (both on a 3-day hold) and half size on gappers. Every replay counts as a try against luck. That is
   in-sample, so it proves nothing yet: the School breeds it as a challenger, and it replaces the champion
   only after beating it on 20 or more new forward ideas, plus the league's usual tests. A recipe coming
   back (reinstated, or a School graduate) is on probation: half size for its next 10 graded ideas. If

@@ -185,9 +185,12 @@ test("the Doctor's one-step changes each move one setting and keep the genes val
   for (const c of ONE_CHANGES) {
     const g = c.apply(GENES);
     if (!g) continue;
-    const moved = Object.keys(GENES).filter(
-      (k) => JSON.stringify(g[k as keyof typeof g]) !== JSON.stringify(GENES[k as keyof typeof GENES]),
-    );
+    // An exit change for a multi-day hold may also lengthen the hold to three days, and says so.
+    const moved = [...new Set([...Object.keys(GENES), ...Object.keys(g)])]
+      .filter(
+        (k) => JSON.stringify(g[k as keyof typeof g]) !== JSON.stringify(GENES[k as keyof typeof GENES]),
+      )
+      .filter((k) => !(k === "holdDays" && c.label.includes("held 3+ days")));
     assert.equal(moved.length, 1, `${c.label} moved ${moved}`);
     assert.ok(g.stopAtr > 0 && g.target1R > 0 && g.target2R >= g.target1R, c.label);
   }

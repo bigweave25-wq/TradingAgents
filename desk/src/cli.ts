@@ -53,6 +53,7 @@ import { holdsOf, review } from "./flow/review.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
+import { autopsy, autopsyLine } from "./lab/autopsy.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
 import { councilBoard, councilBoardText, councilWeekly, formCouncil, loadCouncil } from "./lab/council.ts";
@@ -661,6 +662,12 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
     saveDiagnosis(ledger, d);
     console.log(`Doctor: ${d.summary}.`);
     if (desk) await desk.bot.send(desk.chatId, `DOCTOR: ${d.summary}.`);
+  }
+  // The trade autopsy: how much of each recipe's best price its exits kept.
+  for (const a of autopsy(ledger.graded())) {
+    const name = active.find((r) => r.id === a.recipeId)?.name;
+    if (!name) continue;
+    console.log(`Autopsy: ${autopsyLine(a, name)}.`);
   }
   // The School: the Doctor's best change for each benched champion, bred as a challenger to prove itself.
   const courses: Course[] = Object.values(diagnoses(ledger)).flatMap((d) =>
