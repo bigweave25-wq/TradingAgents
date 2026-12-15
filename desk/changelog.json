@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-12-15",
+    "change": "added",
+    "what": "Three-step trend dial (up, caution, down) in the lab, with a dial-test against the live two-step dial",
+    "why": "Tested before use: it goes live only if it makes more and falls no further than the current dial."
+  },
+  {
     "date": "2026-12-14",
     "change": "added",
     "what": "Market holiday calendar, encrypted daily ledger backup, workflow keep-alive",
