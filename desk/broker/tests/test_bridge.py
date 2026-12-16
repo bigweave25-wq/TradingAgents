@@ -509,7 +509,7 @@ def test_bracket_two_entry_is_cancelled_at_the_cutoff_after_bracket_one_finished
     assert rows(settings)["AAPL"]["status"] == "done"
 
 
-def test_a_late_fill_on_a_done_ticket_is_still_closed_at_out_by(settings, tickets):
+def test_a_late_fill_on_a_done_ticket_is_reopened_and_closed(settings, tickets):
     b = FakeBroker()
     aapl = tickets[0]
     cycle(b, settings, tickets[:1], at(9, 0))
@@ -521,9 +521,9 @@ def test_a_late_fill_on_a_done_ticket_is_still_closed_at_out_by(settings, ticket
     b.fill(aapl.id, "e2", "BUY", 13, 100.4)  # the cancel lost the race: bracket 2 filled after all
     b.positions["AAPL"] = 13
     lines = cycle(b, settings, tickets[:1], at(15, 40))
-    assert rows(settings)["AAPL"]["status"] == "working" and any("after the ticket was finished" in x for x in lines)
-    cycle(b, settings, tickets[:1], at(15, 46))
-    assert b.closed == [("AAPL", "SELL", 13)]
+    assert any("after the ticket was finished" in x for x in lines)
+    # Its stop went with the cancel, so the shares are unprotected: closed at once, not at the out-by time.
+    assert b.closed == [("AAPL", "SELL", 13)] and rows(settings)["AAPL"]["status"] == "flat"
 
 
 def test_out_by_waits_for_ibkr_to_confirm_the_cancels(settings, tickets):
@@ -660,4 +660,57 @@ def test_out_by_refuses_and_alerts_when_the_account_holds_less(settings, tickets
     assert any("NOT closed" in m for m in sent)
     assert state.rows(SESSION)[0]["status"] != "done"
     assert state.db.execute("SELECT COUNT(*) FROM events WHERE kind = 'mismatch'").fetchone()[0] == 1
+    state.close()
+
+
+# --- rejected orders and unprotected positions (B7) ----------------------------------------------------
+
+
+def test_a_rejected_leg_cancels_the_ticket_and_says_why(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    b.reject["s2"] = "Order rejected - reason: stop price is too close (code 201)"
+    sent = []
+    state = State(settings.path("state_db"))
+    run_cycle(b, state, settings, tickets[:1], "DU1", at(9, 0), send=True, kill=False, notify=sent.append)
+    row = state.rows(SESSION)[0]
+    assert row["status"] == "rejected" and "too close" in row["note"]
+    assert (aapl.id, False) in b.cancelled and not [o for o in b.orders if o.ticket_id == aapl.id]
+    assert any("REJECTED" in m and "too close" in m for m in sent)
+    state.close()
+
+
+def test_a_filled_entry_without_a_live_stop_is_closed_at_once(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.positions["AAPL"] = 12
+    b.orders = [o for o in b.orders if o.leg != "s1"]  # the stop leg is gone (rejected after the fill)
+    sent = []
+    state = State(settings.path("state_db"))
+    run_cycle(b, state, settings, tickets[:1], "DU1", at(10, 0), send=True, kill=False, notify=sent.append)
+    assert b.closed == [("AAPL", "SELL", 12)]
+    assert any("stop for bracket 1 is not live" in m for m in sent)
+    state.close()
+
+
+def test_a_stop_still_waiting_for_ibkr_is_given_a_pass(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.orders = [OpenOrder(o.ref, o.symbol, o.action, o.quantity, "PendingSubmit" if o.leg == "s1" else o.status,
+                          o.order_type, o.limit) for o in b.orders]
+    cycle(b, settings, tickets[:1], at(10, 0))
+    assert b.closed == []
+
+
+def test_ibkr_error_codes_are_logged(settings, tickets):
+    b = FakeBroker()
+    b.errors = ["IBKR 201 (request 7 AAPL): Order rejected", "IBKR 2104 (request -1): Market data farm is OK"]
+    state = State(settings.path("state_db"))
+    lines = run_cycle(b, state, settings, [], "DU1", at(9, 0), send=True, kill=False)
+    logged = [r[0] for r in state.db.execute("SELECT text FROM events WHERE kind = 'ibkr'")]
+    assert len(logged) == 2 and any("201" in x for x in lines) and not any("2104" in x for x in lines)
     state.close()

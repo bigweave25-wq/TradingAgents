@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ibkr_bridge.model import FillRow, OpenOrder, UnknownStock, of_ticket, parse_ref
+from ibkr_bridge.model import FillRow, LegResult, OpenOrder, UnknownStock, of_ticket, parse_ref
 
 
 class FakeBroker:
@@ -16,6 +16,8 @@ class FakeBroker:
         self.fail: dict[str, Exception] = {}  # method name -> error to raise
         self.connected = True
         self.on_cancel = None  # called inside cancel(), e.g. to make a fill arrive while cancelling
+        self.reject: dict[str, str] = {}  # leg ("s1") -> IBKR's message, to reject that leg when placed
+        self.errors: list[str] = []
 
     def _maybe_fail(self, name):
         if name in self.fail:
@@ -32,11 +34,20 @@ class FakeBroker:
     def place(self, t, brackets, account):
         self._maybe_fail("place")
         self.placed.append((t.id, brackets, account))
+        out = []
         for i, b in enumerate(brackets, 1):
             for leg in b.legs:
-                self.orders.append(OpenOrder(f"{t.id}|{leg.role[0]}{i}", t.symbol, leg.action, leg.quantity,
-                                             "PreSubmitted", leg.order_type, leg.limit))
-        return list(range(len(brackets) * 3))
+                name = f"{leg.role[0]}{i}"
+                status = "Inactive" if name in self.reject else "PreSubmitted"
+                order = OpenOrder(f"{t.id}|{name}", t.symbol, leg.action, leg.quantity, status, leg.order_type, leg.limit)
+                if status != "Inactive":
+                    self.orders.append(order)
+                out.append(LegResult(order.ref, status, self.reject.get(name, "")))
+        return out
+
+    def drain_errors(self):
+        out, self.errors = self.errors, []
+        return out
 
     def cancel(self, ticket_id, entries_only):
         self._maybe_fail("cancel")

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from ib_async import IB, ExecutionFilter, LimitOrder, MarketOrder, Order, Stock, StopLimitOrder, StopOrder
 
-from .model import CancelNotConfirmed, FillRow, OpenOrder, UnknownStock, of_ticket, parse_ref, ref
+from .model import ON_ITS_WAY, CancelNotConfirmed, FillRow, LegResult, OpenOrder, UnknownStock, of_ticket, parse_ref, ref
 from .orders import Bracket
 from .tickets import Ticket
 
@@ -39,13 +39,22 @@ def commission_of(fill) -> float:
     return value if 0 <= value < 1e6 else 0.0
 
 
+def last_message(trade) -> str:
+    """IBKR's latest message on an order (why it was rejected, say), or ""."""
+    for entry in reversed(trade.log or []):
+        if entry.message:
+            return f"{entry.message} (code {entry.errorCode})" if entry.errorCode else entry.message
+    return ""
+
+
 class IbBroker:
     def __init__(self, host: str, port: int, client_id: int, *, readonly: bool):
         self.ib = IB()
         self._args = dict(host=host, port=port, clientId=client_id, readonly=readonly, timeout=10)
+        self._contracts: dict[str, Stock] = {}
+        self._listen()
         # Read-only when not sending: then even a bug cannot place an order.
         self.ib.connect(**self._args)
-        self._contracts: dict[str, Stock] = {}
 
     @classmethod
     def attach(cls, ib) -> "IbBroker":
@@ -54,7 +63,23 @@ class IbBroker:
         broker.ib = ib
         broker._args = {}
         broker._contracts = {}
+        broker._listen()
         return broker
+
+    def _listen(self) -> None:
+        """Keeps every IBKR error and warning (code and text) for the pass to log."""
+        self._errors: list[str] = []
+        event = getattr(self.ib, "errorEvent", None)
+        if event is not None:
+            event += self._on_error
+
+    def _on_error(self, req_id, code, message, contract=None) -> None:
+        symbol = f" {contract.symbol}" if contract is not None and getattr(contract, "symbol", "") else ""
+        self._errors.append(f"IBKR {code} (request {req_id}{symbol}): {message}")
+
+    def drain_errors(self) -> list[str]:
+        out, self._errors = self._errors, []
+        return out
 
     def ensure_connected(self, tries: int = 3) -> bool:
         """Reconnects after TWS or IB Gateway restarts or drops the socket. Orders already at IBKR are not
@@ -160,9 +185,10 @@ class IbBroker:
         return None
 
     # --- writes --------------------------------------------------------------------------------------
-    def place(self, t: Ticket, brackets: list[Bracket], account: str) -> list[int]:
+    def place(self, t: Ticket, brackets: list[Bracket], account: str) -> list[LegResult]:
+        """Sends the brackets and reports each leg's status once IBKR has answered (or after 5 seconds)."""
         contract = self.contract(t.symbol)
-        ids = []
+        trades = []
         for i, b in enumerate(brackets, 1):
             parent = StopLimitOrder(b.entry.action, b.entry.quantity, b.entry.limit, b.entry.stop)
             target = LimitOrder(b.target.action, b.target.quantity, b.target.limit)
@@ -179,10 +205,12 @@ class IbBroker:
             target.transmit = False
             stop.transmit = True
             for order in (parent, target, stop):
-                self.ib.placeOrder(contract, order)
-                ids.append(order.orderId)
-        self.ib.sleep(1)
-        return ids
+                trades.append(self.ib.placeOrder(contract, order))
+        waited = 0.0
+        while waited < 5 and any(tr.orderStatus.status in ON_ITS_WAY for tr in trades):
+            self.ib.sleep(0.5)
+            waited += 0.5
+        return [LegResult(tr.order.orderRef, tr.orderStatus.status, last_message(tr)) for tr in trades]
 
     def _common(self, order: Order, account: str, order_ref: str) -> None:
         order.account = account

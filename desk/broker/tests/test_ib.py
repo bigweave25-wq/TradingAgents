@@ -68,3 +68,38 @@ def test_position_with_decimal_and_none():
     broker = IbBroker.attach(StubIB(positions=[Position("DU1", aapl, Decimal("25"), Decimal("100.2")),
                                                Position("DU1", aapl, None, None)]))
     assert broker.position("AAPL", "DU1") == 25.0
+
+
+def test_place_reports_each_legs_status_and_ibkrs_message():
+    import json
+
+    from ib_async import OrderStatus, Trade, TradeLogEntry
+
+    from ibkr_bridge.orders import brackets_for
+    from ibkr_bridge.tickets import parse_ticket
+
+    body = json.loads((Path(__file__).parent / "desk_tickets.json").read_text())[0]
+    t = parse_ticket(body)
+
+    class Client:
+        n = 0
+
+        def getReqId(self):
+            Client.n += 1
+            return Client.n
+
+    class PlacingIB(StubIB):
+        client = Client()
+
+        def qualifyContracts(self, c):
+            return [c]
+
+        def placeOrder(self, contract, order):
+            status = "Inactive" if order.orderRef.endswith("|s2") else "PreSubmitted"
+            log = [TradeLogEntry(datetime.now(timezone.utc), status, "Order rejected" if status == "Inactive" else "", 201 if status == "Inactive" else 0)]
+            return Trade(contract, order, OrderStatus(orderId=order.orderId, status=status), [], log)
+
+    legs = IbBroker.attach(PlacingIB()).place(t, brackets_for(t), "DU1")
+    assert len(legs) == 6
+    assert [leg.ref.rpartition("|")[2] for leg in legs if leg.rejected] == ["s2"]
+    assert "Order rejected (code 201)" in [leg.message for leg in legs if leg.rejected][0]

@@ -31,7 +31,7 @@ from .safety import ticket_problems
 from .settings import Settings
 from .state import SETTLED, State, record_in_desk
 from .close import close_ticket
-from .model import AtIbkr, Broker, FillRow, OpenOrder, Tally, UnknownStock, of_ticket, ref, shares_held, tally  # noqa: F401
+from .model import AtIbkr, Broker, FillRow, OpenOrder, Tally, UnknownStock, of_ticket, ref, shares_held, tally, unprotected_brackets  # noqa: F401
 from .tickets import Ticket
 
 NY = ZoneInfo("America/New_York")
@@ -158,9 +158,23 @@ def run_cycle(
             watch(p, row, by_id.get(row["ticket_id"]))
         except Exception as e:  # noqa: BLE001  (one ticket's trouble must not stop the others)
             p.failed(f"watching {row['symbol']}", e, row["ticket_id"])
+    log_ibkr_messages(p)
     if not p.report:
         p.say(f"{p.session}: nothing to do.")
     return p.report
+
+
+# IBKR's "market data farm is OK" notices: logged, not printed.
+QUIET_CODES = ("2104", "2106", "2107", "2108", "2119", "2158")
+
+
+def log_ibkr_messages(p: Pass) -> None:
+    """Every error or warning IBKR sent since the last pass, with its code, into the bridge's ledger."""
+    for text in getattr(p.broker, "drain_errors", list)():
+        if p.send:
+            p.state.log("ibkr", text)
+        if not any(f"IBKR {code} " in text for code in QUIET_CODES):
+            p.say(text)
 
 
 def settle_interrupted_sends(p: Pass) -> None:
@@ -246,13 +260,31 @@ def send_one(p: Pass, t: Ticket, at_ibkr: AtIbkr) -> None:
         p.say(f"skip {t.symbol} ({t.id}): " + "; ".join(problems))
         return
     brackets = O.brackets_for(t)
-    if p.send:
-        p.broker.qualify(t.symbol)
-        p.state.record_sending(t, p.account, p.settings["mode"], json.dumps(t.raw))
-        ids = p.broker.place(t, brackets, p.account)
-        p.state.update(t.id, status="sent")
-        p.state.log("sent", f"order ids {ids}", t.id)
+    if not p.send:
+        p.act("send " + O.describe(t, brackets), t.id)
+        return
+    p.broker.qualify(t.symbol)
+    p.state.record_sending(t, p.account, p.settings["mode"], json.dumps(t.raw))
+    legs = p.broker.place(t, brackets, p.account)
+    p.state.log("sent", "; ".join(f"{leg.ref} {leg.status}" for leg in legs), t.id)
+    rejected = [leg for leg in legs if leg.rejected]
+    if rejected:
+        reject(p, t, rejected)
+        return
+    p.state.update(t.id, status="sent")
     p.act("send " + O.describe(t, brackets), t.id)
+
+
+def reject(p: Pass, t: Ticket, rejected: list) -> None:
+    """IBKR refused at least one leg: cancel whatever else of the ticket went in, so no entry is left without
+    its stop, and say why."""
+    why = "; ".join(f"{leg.ref.rpartition('|')[2]} {leg.status}" + (f": {leg.message}" if leg.message else "")
+                    for leg in rejected)
+    try:
+        p.broker.cancel(t.id, entries_only=False)
+    finally:
+        p.state.update(t.id, status="rejected", note=f"IBKR rejected: {why}")
+    p.act(f"{t.symbol}: IBKR REJECTED the order ({why}). Nothing else of this ticket is left at IBKR.", t.id)
 
 
 def ticket_is_long(row, t: Ticket | None) -> bool:
@@ -293,6 +325,9 @@ def watch(p: Pass, row, t: Ticket | None) -> None:
             p.state.update(tid, status=status, entry_avg=tl.entry_avg)
         p.act(f"{symbol} entry filled: {tl.entry_qty:g} at {tl.entry_avg:.2f}", tid)
 
+    if status != "flat" and unprotected_brackets(fills, orders):
+        protect(p, row, unprotected_brackets(fills, orders))
+        return
     now_desk = p.clock.desk.time()
     if now_desk >= out_by_of(row, t, p.cutoff):
         out_by_close(p, row, tl, own)
@@ -307,6 +342,25 @@ def watch(p: Pass, row, t: Ticket | None) -> None:
         return
     if own == 0 and not orders:
         finish(p, row, tl)
+
+
+def protect(p: Pass, row, brackets: list[str]) -> None:
+    """An entry filled but its stop is not live at IBKR (rejected, or cancelled outside the bridge): the
+    position has no protection, so close the ticket now."""
+    tid, symbol = row["ticket_id"], row["symbol"]
+    what = f"{symbol}: the stop for bracket {', '.join(brackets)} is not live at IBKR"
+    if not p.send:
+        p.act(f"{what}; would close the ticket now", tid)
+        return
+    closing = close_ticket(p.broker, tid, symbol, p.account)
+    if closing.status == "flat":
+        return  # the stop or target had just filled: nothing was unprotected
+    if closing.status == "refused":
+        p.alert(f"refused:{tid}", f"{what}, and {closing.describe(symbol)}")
+        return
+    p.state.update(tid, status="flat", close_tries=(row["close_tries"] or 0) + 1, note="stop not live: closed early")
+    p.act(f"WARNING {what}. Closed the ticket at once: {closing.describe(symbol)}", tid)
+    p.alert(f"unprotected:{tid}", f"WARNING {what}. The bridge closed it at once.")
 
 
 def entry_too_late(p: Pass, t: Ticket | None, tl: Tally, long: bool) -> str | None:

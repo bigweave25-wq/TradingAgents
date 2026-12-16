@@ -78,6 +78,25 @@ class OpenOrder:
         return self.live and self.status != "PendingCancel"
 
 
+# What a leg's status says right after it was placed.
+REJECTED = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
+PROTECTING = frozenset({"Submitted", "PreSubmitted"})  # a stop leg that is live at IBKR
+ON_ITS_WAY = frozenset({"PendingSubmit", "ApiPending"})  # not acknowledged yet: look again next pass
+
+
+@dataclass(frozen=True)
+class LegResult:
+    """One order just placed: its reference, the status IBKR gave it, and IBKR's message if any."""
+
+    ref: str
+    status: str
+    message: str = ""
+
+    @property
+    def rejected(self) -> bool:
+        return self.status in REJECTED
+
+
 @dataclass
 class Tally:
     entry_qty: float
@@ -125,6 +144,21 @@ class CancelNotConfirmed(RuntimeError):
     sold twice."""
 
 
+def unprotected_brackets(fills: list[FillRow], orders: list[OpenOrder]) -> list[str]:
+    """Brackets whose entry filled and still hold shares, but whose stop is not live at IBKR. A stop that
+    IBKR has not acknowledged yet is given until the next pass."""
+    out = []
+    for n in sorted({f.leg[1:] for f in fills if f.leg.startswith("e")}):
+        legs = (f"e{n}", f"t{n}", f"s{n}")
+        if not shares_held([f for f in fills if f.leg in legs]):
+            continue
+        stops = [o for o in orders if o.leg == f"s{n}"]
+        if any(o.status in PROTECTING or o.status in ON_ITS_WAY for o in stops):
+            continue
+        out.append(n)
+    return out
+
+
 def of_ticket(items, ticket_id: str) -> list:
     """The fills or open orders that belong to one ticket."""
     return [x for x in items if (parse_ref(x.ref) or ("",))[0] == ticket_id]
@@ -163,7 +197,7 @@ class AtIbkr:
 
 class Broker(Protocol):
     def qualify(self, symbol: str) -> None: ...  # raises UnknownStock
-    def place(self, t, brackets: list, account: str) -> list[int]: ...
+    def place(self, t, brackets: list, account: str) -> list[LegResult]: ...
     def cancel(self, ticket_id: str, entries_only: bool) -> int: ...
     def fills(self, ticket_id: str) -> list[FillRow]: ...
     def executions(self) -> list[FillRow]: ...  # every bridge fill IBKR reports for today
