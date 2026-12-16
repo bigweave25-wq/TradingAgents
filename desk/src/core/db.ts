@@ -72,16 +72,21 @@ CREATE TABLE IF NOT EXISTS reviews (
   proposal_id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
--- your own fills, replied from your phone: private, never on the public dashboard
+-- your own fills, replied from your phone: private, never on the public dashboard. source says where a
+-- fill came from: telegram (your reply), ibkr-paper or ibkr-live (the IBKR bridge)
 CREATE TABLE IF NOT EXISTS my_fills (
-  alert_id TEXT PRIMARY KEY, entry REAL NOT NULL, exit REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  alert_id TEXT PRIMARY KEY, entry REAL NOT NULL, exit REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'telegram'
 );
 `;
 
 /** A Telegram message the desk sent: the alert itself, or a question you can reply to. */
 export type MessageKind = "alert" | "why" | "fill";
 
-/** Your own fill on an alert, as you replied it. */
+/** Where a fill came from: your Telegram reply, or the IBKR bridge on its paper or live account. */
+export type FillSource = "telegram" | "ibkr-paper" | "ibkr-live";
+
+/** Your own fill on an alert, as you replied it (or as the IBKR bridge recorded it). */
 export interface MyFill {
   alertId: string;
   entry: number;
@@ -89,6 +94,16 @@ export interface MyFill {
   createdAt: string;
   /** When the fill was last changed: for a logged exit, about when you sold. */
   updatedAt?: string;
+  /** Missing means "telegram": every fill before the column existed was a reply. */
+  source?: FillSource;
+}
+
+/**
+ * A fill with real money behind it. IBKR paper fills are a simulation, like the desk's own paper
+ * tickets: they stay out of the wash-sale warning, the real-vs-paper scorecard and the money gate.
+ */
+export function isRealFill(f: Pick<MyFill, "source">): boolean {
+  return (f.source ?? "telegram") !== "ibkr-paper";
 }
 
 export type TicketState = "working" | "settled" | "cancelled";
@@ -162,6 +177,8 @@ export class Ledger {
     if (!has("outcomes", "mae_r")) this.db.exec("ALTER TABLE outcomes ADD COLUMN mae_r REAL");
     if (!has("proposals", "break_even_r")) this.db.exec("ALTER TABLE proposals ADD COLUMN break_even_r REAL");
     if (!has("proposals", "gap_half")) this.db.exec("ALTER TABLE proposals ADD COLUMN gap_half INTEGER");
+    if (!has("my_fills", "source"))
+      this.db.exec("ALTER TABLE my_fills ADD COLUMN source TEXT NOT NULL DEFAULT 'telegram'");
   }
 
   close(): void {
@@ -485,15 +502,19 @@ export class Ledger {
     return row ? { alertId: String(row.alert_id), kind: row.kind as MessageKind } : null;
   }
 
-  /** Saves your fill on an alert. A later reply replaces it, e.g. to add the exit. */
-  saveMyFill(alertId: string, entry: number, exit: number | null): void {
+  /**
+   * Saves your fill on an alert. A later reply replaces it, e.g. to add the exit. A paper fill from the
+   * IBKR bridge never replaces a real one.
+   */
+  saveMyFill(alertId: string, entry: number, exit: number | null, source: FillSource = "telegram"): void {
     this.db
       .prepare(
-        `INSERT INTO my_fills (alert_id, entry, exit, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO my_fills (alert_id, entry, exit, created_at, updated_at, source) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (alert_id) DO UPDATE SET entry = excluded.entry, exit = excluded.exit,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at, source = excluded.source
+         WHERE excluded.source <> 'ibkr-paper' OR my_fills.source = 'ibkr-paper'`,
       )
-      .run(alertId, entry, exit, now(), now());
+      .run(alertId, entry, exit, now(), now(), source);
   }
 
   myFills(): MyFill[] {
@@ -506,6 +527,7 @@ export class Ledger {
         exit: r.exit == null ? null : Number(r.exit),
         createdAt: String(r.created_at),
         updatedAt: String(r.updated_at),
+        source: (r.source == null ? "telegram" : String(r.source)) as FillSource,
       }));
   }
 

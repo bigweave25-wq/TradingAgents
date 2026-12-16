@@ -32,7 +32,7 @@ import { spottedIntraday } from "./core/buckets.ts";
 import { outByFor, zonedInstant } from "./core/calendar.ts";
 import { clockLabel, dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
-import { Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
+import { isRealFill, Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
 import { dataFetch, earningsFetch } from "./core/guard.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Proposal, Recipe } from "./core/types.ts";
@@ -850,11 +850,14 @@ async function sendToPhone(
     text: phoneText(ledger, a.proposalId, a.text),
   }));
   // Your own logged fills, for the wash-sale warning on new buys. Private: Telegram only.
-  const fillFacts = ledger.myFills().flatMap((fill) => {
-    const alert = ledger.alert(fill.alertId);
-    const p = alert ? ledger.proposal(alert.proposalId) : null;
-    return p ? [{ fill, symbol: p.symbol, side: p.side }] : [];
-  });
+  const fillFacts = ledger
+    .myFills()
+    .filter(isRealFill)
+    .flatMap((fill) => {
+      const alert = ledger.alert(fill.alertId);
+      const p = alert ? ledger.proposal(alert.proposalId) : null;
+      return p ? [{ fill, symbol: p.symbol, side: p.side }] : [];
+    });
   // One fetch of bars per symbol serves both the card and the caption.
   const bars = new Map<string, Promise<Bar[]>>();
   const inputFor = async (alert: Alert) => {
@@ -2486,7 +2489,10 @@ function listTickets(ledger: Ledger, config: DeskConfig, spy: Bar[] | null): voi
 
 /** Your own fills beside the paper engine's, per share. Here only: never on the public dashboard. */
 function printMyFills(ledger: Ledger, rows: readonly TicketRow[]): void {
-  const fills = ledger.myFills();
+  const all = ledger.myFills();
+  const fills = all.filter(isRealFill);
+  const ibkrPaper = all.length - fills.length;
+  if (ibkrPaper) console.log(`\n${ibkrPaper} IBKR paper fills are kept apart from your own trades.`);
   if (fills.length === 0) return;
   const byAlert = new Map(rows.map((r) => [r.ticket.alertId, r]));
   const px = (x: number | null | undefined) => (x == null ? "-" : x.toFixed(2));
