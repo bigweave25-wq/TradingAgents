@@ -431,6 +431,11 @@ jobs:
   pages:
     needs: desk
     if: always() && needs.desk.outputs.site == 'success'
+    # Merge runs and timed runs build the dashboard in separate queues, so two deployments could
+    # overlap. Here they take turns; when several wait, the newest one is published.
+    concurrency:
+      group: desk-pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

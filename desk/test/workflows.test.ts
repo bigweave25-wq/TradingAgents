@@ -250,3 +250,8 @@ test("the clock can start every timed command, and the lab gets its long timeout
     assert.ok(options.includes(c), c);
   assert.match(desk.jobs.desk["timeout-minutes"], /inputs\.command == 'lab' \|\|/);
 });
+
+test("dashboard deployments never overlap: a merge's and a timed run's take turns", () => {
+  const { jobs } = deskJob();
+  assert.deepEqual(jobs.pages?.concurrency, { group: "desk-pages", "cancel-in-progress": false });
+});
