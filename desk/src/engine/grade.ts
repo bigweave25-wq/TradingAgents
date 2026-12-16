@@ -58,6 +58,12 @@ export interface Costs {
    * a filled trade. Missing or 0: no minimum, only the per-share commission.
    */
   commissionMinPerOrder?: number;
+  /**
+   * The broker's own commission per share, when `commissionPerShare` also carries other per-share fees
+   * (the lab folds a short's borrow into it, lab.ts harshCosts). The per-order minimum is weighed against
+   * this alone, so a borrow fee never waives it. Missing: `commissionPerShare` is all commission.
+   */
+  brokerCommissionPerShare?: number;
 }
 
 /** The orders a position of `shares` is split into: one per half (one bracket each), as the bridge sends. */
@@ -71,13 +77,20 @@ function orderSizes(shares: number): number[] {
 /** Commission on a filled trade of `shares`, in dollars: each order in and out pays at least the minimum. */
 export function commissionDollars(shares: number, costs: Costs): number {
   const min = costs.commissionMinPerOrder ?? 0;
-  return orderSizes(shares).reduce((t, q) => t + 2 * Math.max(min, q * costs.commissionPerShare), 0);
+  const rate = brokerRate(costs);
+  return orderSizes(shares).reduce((t, q) => t + 2 * Math.max(min, q * rate), 0);
 }
 
-/** What the per-order minimum adds on top of the per-share commission, in dollars. */
+/** The per-share commission the per-order minimum is weighed against: the broker's own, no borrow. */
+const brokerRate = (costs: Costs) => costs.brokerCommissionPerShare ?? costs.commissionPerShare;
+
+/**
+ * What the per-order minimum adds on top of the broker's per-share commission, in dollars. Borrow folded
+ * into `commissionPerShare` is paid on top, as before, and never counts toward the minimum.
+ */
 export function minimumTopUp(shares: number, costs: Costs): number {
   if (!(costs.commissionMinPerOrder && shares > 0)) return 0;
-  return Math.max(0, commissionDollars(shares, costs) - 2 * costs.commissionPerShare * shares);
+  return Math.max(0, commissionDollars(shares, costs) - 2 * brokerRate(costs) * shares);
 }
 
 /**

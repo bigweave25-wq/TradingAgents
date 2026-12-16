@@ -103,11 +103,18 @@ function notABracket(plan: CardTicket["plan"]): string | null {
 }
 
 /**
+ * The owner's rule for a real account: at most this percent of it in one trade (the IBKR bridge's
+ * `max_pct_of_netliq_per_ticket`, broker/ibkr_bridge/settings.py).
+ */
+export const OWN_ACCOUNT_PCT_PER_TRADE = 10;
+
+/**
  * The top pick's ticket written out as the orders to type into your own broker before 7:30 AM MT, so
- * the exits run while you're at work. Built from the ticket itself, so the card and the ticket (the one
- * the paper engine grades and the IBKR bridge sends) are the same trade: a stop-limit entry from the
- * near end of the range to the far end, and one bracket per half, each with its own target and the
- * shared stop. Text only: the desk sends nothing to any broker.
+ * the exits run while you're at work. Built from the ticket itself, so its orders are the ticket's: a
+ * stop-limit entry from the near end of the range to the far end, and one bracket per half, each with
+ * its own target and the shared stop. The shares are the paper ticket's, sized for the desk's paper
+ * account, not for yours; the card says so and gives the per-trade cap to size it down by (the IBKR
+ * bridge cuts its own orders to its caps the same way). Text only: the desk sends nothing to any broker.
  */
 export function bracketLines(t: CardTicket): string[] {
   const long = t.side === "long";
@@ -121,8 +128,11 @@ export function bracketLines(t: CardTicket): string[] {
   // One bracket per half with shares in it, as the bridge sends them (a 1-share ticket is one bracket).
   const halves = t.targets.filter((x) => x.quantity > 0);
   const n = halves.length;
+  const value = `$${Math.round(t.quantity * far).toLocaleString("en-US")}`;
+  const pct = OWN_ACCOUNT_PCT_PER_TRADE;
   return [
     `🕖 <b>Set before 7:30 AM MT</b> (${n === 1 ? "1 bracket" : `${n} brackets`}, Day):`,
+    `⚠️ ${t.quantity} shares (${value}) is the paper ticket's size, not yours: put at most ${pct}% of your own account in one trade (${pct}% of it divided by ${usd(far)} a share, split between the brackets).`,
     ...halves.map(
       (x, i) =>
         `${n > 1 ? `${i + 1}) ` : ""}${open} ${x.quantity} STOP LIMIT stop ${usd(near)} limit ${usd(far)} · take profit ${close} LIMIT ${usd(x.price)} · stop loss ${close} STOP ${usd(t.stop)}`,

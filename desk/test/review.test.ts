@@ -9,7 +9,7 @@ import { freezeLine, freezeStatus, onTimeDays } from "../src/flow/freeze.ts";
 import { noteTest, TEST_CAPS, testsLeft } from "../src/flow/rules.ts";
 import { blendWeights } from "../src/flow/scoring.ts";
 import { harshCosts } from "../src/lab/lab.ts";
-import { alertCaption, bracketLines } from "../src/notify/fancy.ts";
+import { alertCaption, bracketLines, OWN_ACCOUNT_PCT_PER_TRADE } from "../src/notify/fancy.ts";
 import { lastMonth, monthCard, monthCardText, spyMonthPct } from "../src/report/monthCard.ts";
 import { realVsPaper, scorecardText } from "../src/report/scorecard.ts";
 import { DEFAULT_WEIGHTS, FACTORS, SCORE } from "../src/report/tradeScore.ts";
@@ -67,6 +67,7 @@ test("the top pick's card writes out the ticket's own orders: a stop-limit and o
   const t = buildTicket(P, 40, CONFIG, "2027-01-11T13:00:00Z");
   assert.deepEqual(bracketLines(t), [
     "🕖 <b>Set before 7:30 AM MT</b> (2 brackets, Day):",
+    "⚠️ 40 shares ($4,000) is the paper ticket's size, not yours: put at most 10% of your own account in one trade (10% of it divided by $100.00 a share, split between the brackets).",
     "1) BUY 20 STOP LIMIT stop $99.00 limit $100.00 · take profit SELL LIMIT $110.00 · stop loss SELL STOP $95.00",
     "2) BUY 20 STOP LIMIT stop $99.00 limit $100.00 · take profit SELL LIMIT $120.00 · stop loss SELL STOP $95.00",
     "Flat by 1:45 PM MT: cancel what's left and close.",
@@ -77,17 +78,17 @@ test("the top pick's card writes out the ticket's own orders: a stop-limit and o
   const short = buildTicket({ ...P, side: "short", stop: 105, target1: 90, target2: 85 }, 9, CONFIG, "x");
   const lines = bracketLines(short);
   assert.equal(
-    lines[1],
+    lines[2],
     "1) SELL SHORT 4 STOP LIMIT stop $100.00 limit $99.00 · take profit BUY LIMIT $90.00 · stop loss BUY STOP $105.00",
   );
   assert.equal(
-    lines[2],
+    lines[3],
     "2) SELL SHORT 5 STOP LIMIT stop $100.00 limit $99.00 · take profit BUY LIMIT $85.00 · stop loss BUY STOP $105.00",
   );
   // A one-share ticket is one bracket, at target 2, as the bridge sends it.
   const one = bracketLines(buildTicket(P, 1, CONFIG, "x"));
   assert.equal(one[0], "🕖 <b>Set before 7:30 AM MT</b> (1 bracket, Day):");
-  assert.match(one[1] ?? "", /^BUY 1 STOP LIMIT .* SELL LIMIT \$120\.00/);
+  assert.match(one[2] ?? "", /^BUY 1 STOP LIMIT .* SELL LIMIT \$120\.00/);
   // A plan a bracket can't play gets no bracket on the card.
   assert.match(
     bracketLines(buildTicket({ ...P, anchor: "open" }, 40, CONFIG, "x"))[0] ?? "",
@@ -98,6 +99,19 @@ test("the top pick's card writes out the ticket's own orders: a stop-limit and o
   assert.doesNotMatch(caption, /BUY 40 LIMIT/, "never a plain limit for the whole position");
   assert.ok(caption.length <= 1024);
   assert.doesNotMatch(alertCaption({ p: P, score: 8 }), /Set before/, "only the top pick");
+});
+
+test("the card says its shares are the paper ticket's, and gives the per-trade cap for your own account", () => {
+  // A $100 top pick sized on the $50,000 paper account: 125 shares, $12,500. The owner's own $1,500
+  // account may put $150 (10%) in one trade, as the IBKR bridge caps it.
+  const big = buildTicket({ ...P, entryLow: 99, entryHigh: 100, stop: 98 }, 125, CONFIG, "x");
+  const lines = bracketLines(big);
+  assert.match(lines[1] ?? "", /125 shares \(\$12,500\) is the paper ticket's size, not yours/);
+  assert.match(lines[1] ?? "", /at most 10% of your own account in one trade/);
+  assert.equal(OWN_ACCOUNT_PCT_PER_TRADE, 10);
+  const caption = alertCaption({ p: P, score: 8, top: true, ticket: big });
+  assert.match(caption, /paper ticket's size, not yours/);
+  assert.ok(caption.length <= 1024);
 });
 
 // --- 3. Realistic paper costs ---

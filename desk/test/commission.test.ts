@@ -6,7 +6,14 @@ import { test } from "node:test";
 import { ConfigError, loadConfig } from "../src/core/config.ts";
 import { Ledger } from "../src/core/db.ts";
 import type { DeskConfig } from "../src/core/types.ts";
-import { type Costs, commissionDollars, type GradePlan, gradeDay, gradeHold } from "../src/engine/grade.ts";
+import {
+  type Costs,
+  commissionDollars,
+  type GradePlan,
+  gradeDay,
+  gradeHold,
+  minimumTopUp,
+} from "../src/engine/grade.ts";
 import { gradeMinutes, type MinuteBar } from "../src/engine/gradeMinutes.ts";
 import { paperCosts } from "../src/exec/paperCosts.ts";
 import { gradingCosts } from "../src/flow/review.ts";
@@ -75,6 +82,25 @@ test("paper grading and the lab's harsh costs keep the stock minimum; crypto pay
   const config = { costs: MIN };
   assert.equal(gradingCosts("AAPL", config).commissionMinPerOrder, 0.35);
   assert.equal(gradingCosts("BTC/USD", config).commissionMinPerOrder, undefined);
+});
+
+test("a short's borrow never waives the per-order minimum: shorts pay the commission longs pay", () => {
+  // A large-cap short at $100 held a day: borrow is about $0.006 a share, so 125 shares an order would
+  // pass the $0.35 minimum if borrow counted as commission.
+  const p = { lastClose: 100, avgVolume: 1e7, why: "x" };
+  const long = harshCosts("large", MIN)({ ...p, side: "long" } as never, 1);
+  const short = harshCosts("large", MIN)({ ...p, side: "short" } as never, 1);
+  assert.ok(short.commissionPerShare > 0.0028, "the short pays borrow");
+  assert.equal(minimumTopUp(250, long), 1.4);
+  assert.equal(minimumTopUp(250, short), 1.4, "four orders at the $0.35 minimum, whatever the borrow");
+  assert.equal(commissionDollars(250, short), 1.4);
+  const paper = paperCosts(MIN, { ...p, side: "short" });
+  assert.equal(minimumTopUp(250, paper), 1.4, "paper grading charges it too");
+  // Graded: the short costs its borrow plus the same commission as the long, not borrow alone.
+  const plan: GradePlan = { ...PLAN, shares: 250 };
+  const flat = (costs: Costs) => gradeDay("p", plan, DAY, costs).pnl;
+  const borrow = 2 * (short.commissionPerShare - (short.brokerCommissionPerShare ?? 0)) * 250;
+  assert.equal(Math.round((flat(long) - flat(short)) * 100) / 100, Math.round(borrow * 100) / 100);
 });
 
 test("desk.json sets the per-order minimum, and a bad one is refused", () => {
