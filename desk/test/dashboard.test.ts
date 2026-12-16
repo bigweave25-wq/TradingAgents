@@ -285,4 +285,8 @@ test("the activity panel shows each part's last run, including a run that found 
   assert.match(html, /no setups on today&#39;s prices|no setups on today's prices/);
   assert.match(html, /Morning scan<\/td><td>Not run yet/);
   assert.match(html, /Enable workflow/);
+  // The "ago" is redone when the page opens, so an old page doesn't say "15 min ago" for good.
+  assert.match(html, /<span class="ago" data-at="2026-12-14T15:15:00Z">15 min ago<\/span>/);
+  assert.match(html, /<script>[\s\S]*\.ago\[data-at\][\s\S]*Date\.now\(\)/);
+  assert.doesNotMatch(html, /every 15 minutes from 2:30 AM MT/);
 });
