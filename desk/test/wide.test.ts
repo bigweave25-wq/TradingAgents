@@ -7,7 +7,7 @@ import { checkUniverseRequest, GuardError } from "../src/core/guard.ts";
 import type { Bar } from "../src/core/types.ts";
 import { alpacaDaily, type BatchDailyBars, withFallback } from "../src/data/alpacaDaily.ts";
 import { DataError } from "../src/data/provider.ts";
-import { parseDirectory, scanSymbols } from "../src/data/universe.ts";
+import { averageRangePct, parseDirectory, scanSymbols } from "../src/data/universe.ts";
 import {
   CRYPTO_POSITION_MULTIPLE,
   cryptoScan,
@@ -123,6 +123,41 @@ function fakeBatch(data: Map<string, Bar[]>): BatchDailyBars & { prefetched: str
     },
   };
 }
+
+test("cash-like funds that range a few cents a day stay out of the scan list", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const names = Array.from(
+      { length: 1200 },
+      (_, i) =>
+        `Z${String(i)
+          .padStart(4, "0")
+          .replace(/\d/g, (d) => String.fromCharCode(65 + Number(d)))}`,
+    );
+    const header = "Nasdaq Traded|Symbol|Security Name|Test Issue";
+    const directory = [header, ...names.map((s) => `Y|${s}|${s} Inc. - Common Stock|N`)].join("\n");
+    const prices = new Map<string, Bar[]>();
+    const recent = (close: number, volume: number, half: number) =>
+      series(25, () => close, "2026-11-02").map((b) => ({
+        ...b,
+        high: close + half,
+        low: close - half,
+        volume,
+      }));
+    prices.set(names[0] ?? "", recent(110.18, 4e6, 0.01)); // a T-bill fund: a 0.02% range
+    prices.set(names[1] ?? "", recent(100, 4e6, 1)); // a stock: a 2% range
+    const config = { ...CONFIG, watchlist: ["SPY"], universe: { allStocks: true, maxSymbols: 10 } };
+    const got = await scanSymbols(ledger, config, fakeBatch(prices), {
+      now: new Date("2026-12-07T13:00:00Z"),
+      directory: async () => directory,
+    });
+    assert.deepEqual(got.symbols, ["SPY", names[1]]);
+    assert.ok(averageRangePct(recent(110.18, 1, 0.01)) < 0.03);
+    assert.ok(averageRangePct(recent(100, 1, 1)) > 1.9);
+  } finally {
+    ledger.close();
+  }
+});
 
 test("all-stocks mode scans the liquid names, most traded first, and keeps the list for the day", async () => {
   const ledger = new Ledger(":memory:");

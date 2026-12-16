@@ -226,6 +226,8 @@ export interface RiskLimits {
   minRewardRisk: number;
   /** Target 1's reward must be at least this many times the round-trip cost. */
   minRewardToCost: number;
+  /** The stop must be at least this percent of the entry price away, or the cost eats the risk. Default 0.3. */
+  minStopPct?: number;
   maxLossesPerDay: number;
 }
 
@@ -326,6 +328,12 @@ export interface UniverseSettings {
   allStocks: boolean;
   /** At most this many, most traded (in dollars) first, so a run stays within free data limits. */
   maxSymbols: number;
+  /**
+   * A stock or fund whose average daily range over the last 20 sessions is under this percent of its
+   * price is left out: cash-like and T-bill funds move a cent or two a day, so any stop is a few cents
+   * and the cost of a round trip alone is several times the risk (SHV, BIL, MINT, USFR). Default 0.4.
+   */
+  minRangePct?: number;
 }
 
 export interface CryptoSettings {

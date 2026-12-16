@@ -221,7 +221,7 @@ import { scoreboardFailedLines, scoreboardFeed, scoreboardLines } from "./report
 import type { Review } from "./report/tradeScore.ts";
 import { backfillMoods, moodHistoryStart, moodLine, moodToday, moodWords } from "./risk/mood.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
-import { deskStop } from "./risk/riskDesk.ts";
+import { deskStop, stopTooTight } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
 
@@ -2387,6 +2387,8 @@ async function waitOpenTest(
   const minutes = alpacaMinutes(keys);
   for (const { proposal: p, worst } of graded) {
     if (!(spottedIntraday(p.id) || holdOf(p.recipeId) === 1)) continue;
+    // A stop only cents away (a cash-like fund) makes the cost alone several R: it says nothing about waiting.
+    if (stopTooTight(p.side === "long" ? p.entryHigh : p.entryLow, p.stop, config.risk.minStopPct)) continue;
     try {
       const session = worst.tradeDate;
       const from = spottedIntraday(p.id) ? new Date(p.createdAt).getTime() : 0;

@@ -16,6 +16,7 @@
     "minAvgVolume": 1000000,
     "minRewardRisk": 2,
     "minRewardToCost": 2,
+    "minStopPct": 0.3,
     "maxLossesPerDay": 2
   },
   "execution": { "sizing": "risk", "gateTrades": 50 },
@@ -42,7 +43,7 @@
   "moodGate": { "enabled": true },
   "scoreboard": { "enabled": true, "shadow": true },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"],
-  "universe": { "allStocks": true, "maxSymbols": 1500 },
+  "universe": { "allStocks": true, "maxSymbols": 1500, "minRangePct": 0.4 },
   "crypto": {
     "symbols": [
       "BTC/USD",
