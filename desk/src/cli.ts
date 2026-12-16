@@ -58,7 +58,13 @@ import { libraryRecipes } from "./engine/library.ts";
 import { likelyRange } from "./engine/range.ts";
 import { runSetup } from "./engine/setups.ts";
 import type { TicketResult } from "./exec/adapter.ts";
-import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
+import {
+  type GateScore,
+  gateScore,
+  type SettleResult,
+  saveGateVerdicts,
+  settleTickets,
+} from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
 import { paperCosts } from "./exec/paperCosts.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
@@ -1058,7 +1064,8 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
       ? [{ parentId: d.recipeId, genes: d.best.genes, change: d.best.change, diagnosedTo: d.to }]
       : [],
   );
-  const gate = gateScore(ledger.tickets(), config, await spyBars(config));
+  // The full money gate (trades, average R, its floor, costs doubled, drawdown, SPY), saved per bucket.
+  const gate = saveGateVerdicts(ledger, config, await spyBars(config));
   const { table: board, changes } = runLeague({
     base,
     ledger,
@@ -1068,7 +1075,7 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
     from,
     to: today,
     courses,
-    gatePassed: gate.trades >= gate.needed,
+    gatePassed: gate.core.passed,
   });
   table(
     ["Recipe", "Status", "Side", "Hold-out R", "Trades", "MC median", "MC positive", "Forward R", "Graded"],
@@ -1977,6 +1984,7 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
   const execution = await settleTickets(ledger, paperAdapter(config, ledger), data().provider);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
   if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
+  saveGateVerdicts(ledger, config, await spyBars(config));
   ledger.finishRun(
     runId,
     result.graded.length === 0 && execution.settled.length === 0
