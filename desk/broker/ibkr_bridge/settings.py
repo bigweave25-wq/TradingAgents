@@ -65,6 +65,12 @@ DEFAULTS: dict = {
         # Paper trading days (with orders sent, all finished cleanly) the bridge needs before live unlocks.
         # 10 is about two weeks.
         "min_paper_sessions": 10,
+        # Real fills and real exits on paper before live: trades that filled and got out, at least one closed
+        # at the out-by time and one that hit a stop or a target. And no mismatch between IBKR and the
+        # bridge's ledger in the last min_paper_sessions sessions.
+        "min_filled_trades": 10,
+        "min_out_by_closes": 1,
+        "min_stop_or_target_exits": 1,
         # Live caps on top of "limits"; the smaller wins.
         "max_new_tickets_per_day": 1,
         "max_notional_per_ticket": 2000,

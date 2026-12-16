@@ -109,9 +109,15 @@ blackout, and so on) has already sized and filtered every ticket before the brid
 
 1. **Weeks 1 to 2, paper.** Run `run --send` every trading day. This proves the plumbing: orders go in,
    fills come back, everything is flat by the out-by time. `python -m ibkr_bridge report` shows it.
-2. **Live unlocks after 10 clean paper sessions.** The bridge refuses `cycle` and `run` in live mode until its
-   own ledger shows at least 10 paper trading days with orders sent and no ticket left unfinished
-   (`live.min_paper_sessions`). Then live starts small: 1 ticket a day, at most $2,000 a ticket. Several
+2. **Live unlocks after 10 clean paper sessions with real trades.** The bridge refuses `cycle` and `run` in
+   live mode until its own ledger shows all of these on paper:
+   - at least 10 trading days with orders sent (`live.min_paper_sessions`), and no ticket left unfinished;
+   - at least 10 trades that filled and got out (`live.min_filled_trades`), with at least one closed at
+     the out-by time and one that hit a stop or a target (`live.min_out_by_closes`,
+     `live.min_stop_or_target_exits`). Days where nothing filled prove nothing;
+   - no mismatch between IBKR and the bridge's ledger in the last 10 paper sessions.
+
+   Then live starts small: 1 ticket a day, at most $2,000 a ticket. Several
    traders on r/algotrading give that advice: start with the smallest amount that shows the strategy
    working, then scale up (see [RESEARCH.md](RESEARCH.md)).
 3. **Scale up only after the desk's money gate passes** (`npm run desk -- status`): 50+ filled trades, a

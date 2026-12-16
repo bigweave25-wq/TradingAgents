@@ -253,17 +253,56 @@ def test_report_separates_plumbing_from_results(settings, tickets):
     state.close()
 
 
-def test_live_unlocks_only_after_clean_paper_sessions():
+def test_live_unlocks_only_after_clean_paper_sessions(settings):
     from ibkr_bridge.safety import paper_record_problems
 
-    def row(session, status="done", mode="paper"):
-        return {"session": session, "status": status, "mode": mode}
+    live = settings["live"]
+
+    def row(session, status="done", mode="paper", exits="target"):
+        return {"session": session, "status": status, "mode": mode, "exits": exits}
 
     nine = [row(f"2026-12-{d:02d}") for d in range(1, 10)]
-    assert any("9 paper session" in p for p in paper_record_problems(nine, 10))
-    ten = nine + [row("2026-12-10")]
-    assert paper_record_problems(ten, 10) == []
-    assert any("never finished" in p for p in paper_record_problems(ten + [row("2026-12-11", "flat")], 10))
+    assert any("9 paper session" in p for p in paper_record_problems(nine, live))
+    ten = nine + [row("2026-12-10", exits="close")]
+    assert paper_record_problems(ten, live) == []
+    assert any("never finished" in p for p in paper_record_problems(ten + [row("2026-12-11", "flat")], live))
+
+
+def test_live_needs_real_fills_and_exits_and_no_mismatches(settings):
+    from ibkr_bridge.safety import paper_record_problems
+
+    live = settings["live"]
+
+    def row(d, status="done", exits="target"):
+        return {"session": f"2026-12-{d:02d}", "status": status, "mode": "paper", "exits": exits}
+
+    unfilled = [row(d, "expired", None) for d in range(1, 11)]  # ten days, nothing ever filled
+    assert any("0 paper trade(s) filled" in p for p in paper_record_problems(unfilled, live))
+    no_close = [row(d) for d in range(1, 11)]
+    assert any("out-by close" in p for p in paper_record_problems(no_close, live))
+    no_stop = [row(d, exits="close") for d in range(1, 11)]
+    assert any("stop or target" in p for p in paper_record_problems(no_stop, live))
+    good = no_close[:9] + [row(10, exits="close")]
+    assert paper_record_problems(good, live) == []
+    found = paper_record_problems(good, live, ["2026-12-05T15:00:00+00:00"])
+    assert any("mismatch" in p for p in found)
+    later = good + [row(d) for d in range(11, 16)]  # five more clean days: the old mismatch is out of the window
+    assert paper_record_problems(later, live, ["2026-12-05T15:00:00+00:00"]) == []
+
+
+def test_a_finished_trade_records_how_it_got_out(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.opens["AAPL"] = 100.0
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.fill(aapl.id, "e2", "BUY", 13, 100.3)
+    b.fill(aapl.id, "t1", "SELL", 12, 101.0)
+    b.fill(aapl.id, "s2", "SELL", 13, 99.0)
+    b.orders.clear()  # each bracket's other leg was cancelled by IBKR
+    cycle(b, settings, tickets[:1], at(10, 0))
+    assert rows(settings)["AAPL"]["status"] == "done"
+    assert rows(settings)["AAPL"]["exits"] == "stop,target"
 
 
 def test_pull_decrypts_the_desks_backup_and_refuses_a_stale_one(tmp_path, monkeypatch):

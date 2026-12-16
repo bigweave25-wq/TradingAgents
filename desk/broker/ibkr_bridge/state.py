@@ -32,6 +32,8 @@ ADDED_COLUMNS = {
     "own_shares": "REAL",
     # How many times the out-by close was sent.
     "close_tries": "INTEGER NOT NULL DEFAULT 0",
+    # How a finished trade got out: "close", "stop", "target", comma-joined (see model.exit_kinds).
+    "exits": "TEXT",
 }
 
 OPEN = ("sent", "working")
@@ -116,6 +118,10 @@ class State:
         """Rows from earlier days that never finished (the bridge stopped, or held a trade overnight)."""
         q = f"SELECT * FROM sent WHERE session < ? AND status IN ({', '.join('?' * len(UNFINISHED))}) ORDER BY created_at"
         return self.db.execute(q, (session, *UNFINISHED)).fetchall()
+
+    def mismatch_times(self) -> list[str]:
+        """When each mismatch between IBKR and this ledger was found (UTC, ISO)."""
+        return [r[0] for r in self.db.execute("SELECT at FROM events WHERE kind = 'mismatch' ORDER BY at")]
 
     def log(self, kind: str, text: str, ticket_id: str | None = None) -> None:
         self.db.execute("INSERT INTO events VALUES (?, ?, ?, ?)", (now(), ticket_id, kind, text))

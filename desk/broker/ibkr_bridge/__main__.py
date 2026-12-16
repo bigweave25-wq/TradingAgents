@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     # Only the commands that open trades are locked: check and flatten always work, so a live position can
     # always be closed.
     if settings.live and args.command in ("cycle", "run"):
-        problems = paper_record_problems(state.rows(), settings["live"]["min_paper_sessions"])
+        problems = paper_record_problems(state.rows(), settings["live"], state.mismatch_times())
         if problems:
             print("REFUSED: live trading is locked: " + "; ".join(problems))
             state.close()

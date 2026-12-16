@@ -153,7 +153,7 @@ disagree, it sends no new tickets that day, keeps managing what it already sent,
 
 ## Going live later
 
-Do the [staged plan in README.md](README.md#going-live-a-cash-account-in-stages): ten clean paper sessions
+Do the [staged plan in README.md](README.md#going-live-a-cash-account-in-stages): ten clean paper sessions and ten real paper trades
 first. Then set `TRADING_MODE=live` and your live username in `cloud/.env`, put your live password in
 `tws_password.txt`, set `"port": 4001` and the live switches in `settings.json`, and add
 `IBKR_LIVE_CONFIRM=I accept real-money risk` to `~/TradingAgents/.env`.

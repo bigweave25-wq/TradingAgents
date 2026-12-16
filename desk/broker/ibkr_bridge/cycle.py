@@ -31,7 +31,7 @@ from .safety import ticket_problems
 from .settings import Settings
 from .state import SETTLED, State, record_in_desk
 from .close import close_ticket
-from .model import AtIbkr, Broker, FillRow, OpenOrder, Tally, UnknownStock, of_ticket, ref, shares_held, tally, unprotected_brackets  # noqa: F401
+from .model import AtIbkr, Broker, FillRow, OpenOrder, Tally, UnknownStock, exit_kinds, of_ticket, ref, shares_held, tally, unprotected_brackets  # noqa: F401
 from .tickets import Ticket
 
 NY = ZoneInfo("America/New_York")
@@ -341,7 +341,7 @@ def watch(p: Pass, row, t: Ticket | None) -> None:
         p.act(f"{symbol} entry cancelled: {reason}", tid)
         return
     if own == 0 and not orders:
-        finish(p, row, tl)
+        finish(p, row, tl, exit_kinds(fills, long))
 
 
 def protect(p: Pass, row, brackets: list[str]) -> None:
@@ -390,7 +390,7 @@ def open_problem(p: Pass, t: Ticket, long: bool) -> str | None:
     return None
 
 
-def finish(p: Pass, row, tl: Tally) -> None:
+def finish(p: Pass, row, tl: Tally, exits: str = "") -> None:
     """Nothing held and no order left at IBKR: the ticket is finished."""
     tid, symbol = row["ticket_id"], row["symbol"]
     if tl.entry_qty == 0:
@@ -399,7 +399,7 @@ def finish(p: Pass, row, tl: Tally) -> None:
         p.act(f"{symbol}: never filled, nothing left at IBKR", tid)
         return
     if p.send:
-        p.state.update(tid, status="done", entry_avg=tl.entry_avg, exit_avg=tl.exit_avg, pnl=tl.pnl)
+        p.state.update(tid, status="done", entry_avg=tl.entry_avg, exit_avg=tl.exit_avg, pnl=tl.pnl, exits=exits)
         if p.settings["record_fills_in_desk"] and p.settings.path("desk_db"):
             record_in_desk(p.settings.path("desk_db"), row["alert_id"], tl.entry_avg, tl.exit_avg)
     p.act(f"{symbol} closed: in {tl.entry_avg:.2f}, out {tl.exit_avg:.2f}, P&L ${tl.pnl:,.2f}", tid)
@@ -414,7 +414,8 @@ def out_by_close(p: Pass, row, tl: Tally, own: float) -> None:
         return
     closing = close_ticket(p.broker, tid, symbol, p.account)
     if closing.status == "flat":
-        finish(p, row, tally(p.broker.fills(tid), ticket_is_long(row, None)))
+        fills, long = p.broker.fills(tid), ticket_is_long(row, None)
+        finish(p, row, tally(fills, long), exit_kinds(fills, long))
         return
     if closing.status == "refused":
         p.say(closing.describe(symbol))

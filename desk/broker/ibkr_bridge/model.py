@@ -125,6 +125,13 @@ def tally(fills: list[FillRow], long: bool) -> Tally:
     return Tally(qi, qo, vi / qi if qi else None, vo / qo if qo else None, round(pnl, 2))
 
 
+def exit_kinds(fills: list[FillRow], long: bool) -> str:
+    """How a trade got out, for the live unlock: "close" (out-by or flatten), "stop", "target", comma-joined."""
+    names = {"f": "close", "s": "stop", "t": "target"}
+    exit_side = "SELL" if long else "BUY"
+    return ",".join(sorted({names[f.leg[0]] for f in fills if f.action == exit_side and f.leg[0] in names}))
+
+
 def shares_held(fills: list[FillRow]) -> float:
     """What these fills leave the account holding, signed: + long, - short."""
     return sum(f.shares if f.action == "BUY" else -f.shares for f in fills)
