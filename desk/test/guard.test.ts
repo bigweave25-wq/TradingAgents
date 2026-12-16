@@ -56,20 +56,43 @@ test("the desk's code has no order code and no network calls outside the guard",
     const text = readFileSync(file, "utf8");
     const name = relative(SRC, file);
     for (const [pattern, what] of forbidden) assert.doesNotMatch(text, pattern, `${name} mentions ${what}`);
-    if (name !== join("core", "guard.ts")) {
-      assert.doesNotMatch(
-        text,
-        /\bfetch\(/,
-        `${name} calls fetch directly; use dataFetch from core/guard.ts`,
-      );
-      // Other ways out to the network, past the guard's allowlist.
-      assert.doesNotMatch(
-        text,
-        /["'](node:)?(https?|http2|net|tls|dgram|child_process|worker_threads)["']|\bfetch\b\s*[,;)}]|globalThis\.fetch|XMLHttpRequest|WebSocket\(/,
-        `${name} reaches the network or a shell outside core/guard.ts`,
-      );
-    }
+    if (name !== join("core", "guard.ts")) assert.deepEqual(networkLeaks(text), [], name);
   }
+});
+
+/** Modules the desk may load with require() or import(): a picture library, no network. */
+const LOADABLE = new Set(["@resvg/resvg-js"]);
+
+/** Every way the text could reach the network or a shell past core/guard.ts, in plain words. */
+function networkLeaks(text: string): string[] {
+  const out: string[] = [];
+  if (/\bfetch\(/.test(text)) out.push("calls fetch directly; use dataFetch from core/guard.ts");
+  // Network and shell modules, in any quotes (backticks too).
+  if (/["'`](node:)?(https?|http2|net|tls|dgram|child_process|worker_threads|undici)["'`]/.test(text))
+    out.push("loads a network or shell module");
+  if (/\bfetch\b\s*[,;)}]|globalThis\.fetch|XMLHttpRequest|WebSocket\(/.test(text))
+    out.push("reaches the network outside core/guard.ts");
+  // require() and import(): only a plain string naming an allowed module.
+  for (const m of text.matchAll(/\b(require|import)\s*\(\s*([^)]*?)\s*\)/g)) {
+    const arg = /^(["'`])([^"'`$]+)\1$/.exec(m[2] ?? "");
+    if (!arg?.[2] || !LOADABLE.has(arg[2])) out.push(`${m[1]}(${m[2]}) loads a module off the list`);
+  }
+  return out;
+}
+
+test("the network check catches backtick imports, require() and loading by a variable", () => {
+  assert.deepEqual(
+    networkLeaks('const { Resvg } = require("@resvg/resvg-js") as typeof import("@resvg/resvg-js");'),
+    [],
+  );
+  for (const bad of [
+    "const https = await import(`node:https`);",
+    'const net = require("net");',
+    "const mod = require(name);",
+    'const { request } = await import("undici");',
+    "const x = await import(`./` + file);",
+  ])
+    assert.notDeepEqual(networkLeaks(bad), [], bad);
 });
 
 test("every execution adapter in the desk is a paper adapter", () => {
