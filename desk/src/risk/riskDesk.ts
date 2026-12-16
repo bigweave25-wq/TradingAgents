@@ -20,6 +20,10 @@ export interface DeskState {
   alertsToday: number;
   /** Moonshot alerts today, which have their own budget (counted apart from `alertsToday`). */
   moonshotsToday?: number;
+  /** Intraday alerts today (pre-market and in-session), which have their own budget (flow/state.ts). */
+  intradayAlertsToday?: number;
+  /** Names the budget `alertsToday` counts against in the watch-only reason, e.g. "intraday". */
+  budgetName?: string;
   /** Positions in the stock account carried over from earlier sessions (multi-day holds still on). */
   openTrades: number;
   /**
@@ -83,6 +87,17 @@ export function shortsOff(config: Pick<DeskConfig, "shorts">): string | null {
     : "shorts are off (desk.json shorts.enabled)";
 }
 
+/**
+ * The config with the live shorts switch taken out, for research and shadow grading. `shorts.enabled`
+ * false stops shorts from reaching the phone or a ticket; the lab, backtests, the league and the
+ * council's shadow record keep testing and grading shorts exactly as with shorts on.
+ */
+export function withoutShortsSwitch<T extends Pick<DeskConfig, "shorts">>(config: T): T {
+  if (config.shorts === undefined) return config;
+  const { shorts: _live, ...rest } = config;
+  return rest as T;
+}
+
 /** Why the whole desk is watch-only right now, or null. Checked before any single trade. */
 export function deskStop(state: DeskState, config: DeskConfig): string | null {
   const r = config.risk;
@@ -103,7 +118,7 @@ export function deskStop(state: DeskState, config: DeskConfig): string | null {
   if (state.lossesToday >= r.maxLossesPerDay) return `${state.lossesToday} losing trades today`;
   if (state.pause) return state.pause;
   if (state.alertsToday >= r.maxAlertsPerDay)
-    return `the daily budget of ${r.maxAlertsPerDay} alerts is spent`;
+    return `the daily budget of ${r.maxAlertsPerDay} ${state.budgetName ? `${state.budgetName} ` : ""}alerts is spent`;
   return null;
 }
 

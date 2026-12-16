@@ -72,7 +72,7 @@ Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `con
 | Most in one stock (no margin)                                | 25% of the account                                                                                                                                                                                                             |
 | Cash (no margin)                                             | a trade gets only the cash that open positions and today's alerts leave                                                                                                                                                        |
 | Positions held overnight in the stock account                | 2; a multi-day idea waits until one exits                                                                                                                                                                                      |
-| Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below)                                                                                                                                                               |
+| Alerts a day                                                 | 5 morning plans, strongest first; one more for a high-conviction setup (below). Intraday ideas (pre-market and in-session) have their own 2 a day (`intraday.maxAlertsPerDay`), so the pre-market run never spends the morning's |
 | Day trades open at once                                      | 2: a day trade alerted today counts until it hits its stop or both targets, or the day ends (moonshots have their own budget)                                                                                                  |
 | Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period                                                                                                                                                                     |
 | Losing trades a day                                          | 2, then watch-only                                                                                                                                                                                                             |
@@ -179,7 +179,12 @@ daily bars:
   `src/engine/gradeMinutes.ts` walks the session from the 9:30 ET open to the out-by time, so the
   order of stop and target is known except inside a single minute, where the stop still goes first.
 - R is measured against the planned risk, from the far end of the entry range to the stop.
-  Slippage is 0.05% a side.
+  Slippage is 0.05% a side. Commission is IBKR Pro's minimum, $0.35 an order (`costs.commissionMinPerOrder`):
+  a ticket is up to two brackets, one per half, each an order in and one out, so a filled trade pays up to
+  $1.40. Paper grading, the lab and backtests all charge it; `desk backtest` prints what costs take from a
+  filled trade in R. Crypto pays none.
+- Shorts switched off (`shorts.enabled` false) are kept off the phone and out of tickets only: the lab,
+  backtests, the league and the council's shadow record test and grade shorts as if they were on.
 
 ## Order tickets and the paper engine
 
@@ -705,9 +710,11 @@ half-size step and the 50% pause, the day-trade and intraday-margin checks),
 wash-sale tracking across brokers, and the Webull adapter with split routing.
 Nothing else is exempt, and the exemption never loosens a limit.
 
-- **Top-pick bracket.** The top pick's alert carries an entry limit, a
-  take-profit limit and a stop to type into your broker before 7:30 AM MT.
-  Text only.
+- **Top-pick bracket.** The top pick's alert writes out its ticket to type
+  into your broker before 7:30 AM MT: a stop-limit entry from the near end of
+  the range to the far end, and one bracket per half with its own target and
+  the shared stop. The same orders the paper engine grades and the IBKR bridge
+  sends. Text only.
 - **Harsher paper costs.** Paper trades pay the lab's harsh costs, plus more
   for gaps of 3% or more and floats of 50M shares or less.
 - **Your fills in the money gate.** `/scorecard` on Telegram counts your

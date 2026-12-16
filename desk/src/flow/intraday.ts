@@ -19,7 +19,7 @@ import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { budgetOnly, highConvictionExtra, issueAlert, memoProvider } from "./morning.ts";
 import { holdsOf } from "./review.ts";
 import { isBenched } from "./selfReview.ts";
-import { deskState } from "./state.ts";
+import { deskState, intradayBudget } from "./state.ts";
 import { type ClosedToday, closedToday, withClosedToday } from "./today.ts";
 
 /** A quote older than this is not used: the free feed can go quiet on a thin name. */
@@ -237,10 +237,19 @@ export async function intradayScan(opts: {
     result.regime ?? null,
   );
 
+  // Intraday ideas spend their own daily budget, never the morning plans' (flow/state.ts).
+  const budgetConfig = { ...config, risk: { ...config.risk, maxAlertsPerDay: intradayBudget(config) } };
+  const intradayState = () => ({
+    ...state,
+    alertsToday: state.intradayAlertsToday ?? 0,
+    budgetName: "intraday",
+  });
   for (const c of ordered) {
     const { proposal } = c;
     if (ledger.hasProposal(proposal.recipeId, proposal.symbol, session)) continue;
-    const ruling = c.moonshot ? ruleMoonshot(proposal, state, config) : rule(proposal, state, config);
+    const ruling = c.moonshot
+      ? ruleMoonshot(proposal, state, config)
+      : rule(proposal, intradayState(), budgetConfig);
     result.watchOnly ??= ruling.watchOnly;
     const mood = result.regime ? regimeVeto(proposal.side, result.regime, state.longsToday ?? 0) : null;
     const link = linked(proposal);
@@ -267,7 +276,7 @@ export async function intradayScan(opts: {
           extra: true,
           recipe: c.recipe,
         });
-        state.alertsToday++;
+        state.intradayAlertsToday = (state.intradayAlertsToday ?? 0) + 1;
         state.openDayTrades?.add(proposal.id);
         held.push(proposal);
         continue;
@@ -310,7 +319,7 @@ export async function intradayScan(opts: {
     );
     if (c.moonshot) state.moonshotsToday = (state.moonshotsToday ?? 0) + 1;
     else {
-      state.alertsToday++;
+      state.intradayAlertsToday = (state.intradayAlertsToday ?? 0) + 1;
       state.openDayTrades?.add(proposal.id);
     }
     held.push(proposal);

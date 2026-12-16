@@ -29,7 +29,12 @@
     "swarm": { "enabled": false, "monthlyBudgetUsd": 40, "rulesPerNight": 8 }
   },
   "filings": { "lookbackDays": 3 },
-  "costs": { "slippageBps": 5, "commissionPerShare": 0, "borrowPctPerYear": 3 },
+  "costs": {
+    "slippageBps": 5,
+    "commissionPerShare": 0,
+    "commissionMinPerOrder": 0.35,
+    "borrowPctPerYear": 3
+  },
   "freeze": { "since": "2026-12-17", "onTimeDays": 20 },
   "protections": { "cooldownDays": 3, "streakPause": 4 },
   "shorts": { "enabled": false, "minAccount": 5000 },

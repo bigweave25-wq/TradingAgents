@@ -10,6 +10,7 @@ import type { Bar, DeskConfig, Recipe } from "../core/types.ts";
 import { loadCatalysts } from "../data/catalysts.ts";
 import { daysToReport } from "../data/earnings.ts";
 import { checkText, type StockCheck, stockCheck } from "../report/stockCheck.ts";
+import { shortsOff } from "../risk/riskDesk.ts";
 import { deskState, phoneStop } from "./state.ts";
 import {
   askQueue,
@@ -62,10 +63,17 @@ export async function checkOne(opts: CheckOpts, symbol: string): Promise<StockCh
   }
   const champions = opts.recipes.filter((r) => r.status === "champion" && r.agent === "rico");
   const catalysts = loadCatalysts(today, opts.catalystsPath);
-  const check = stockCheck(symbol, bars, champions, {
-    earningsInDays: daysToReport(opts.ledger, symbol, today, now),
-    insiders: catalysts?.symbols[symbol]?.insiders ?? null,
-  });
+  // With shorts off, a short champion's setup is not shown as a plan to act on.
+  const check = stockCheck(
+    symbol,
+    bars,
+    champions,
+    {
+      earningsInDays: daysToReport(opts.ledger, symbol, today, now),
+      insiders: catalysts?.symbols[symbol]?.insiders ?? null,
+    },
+    shortsOff(opts.config),
+  );
   return check ?? `${symbol} has too little price history to check (it needs about three months)`;
 }
 

@@ -238,7 +238,16 @@ export interface DeskConfig {
   outBy: string;
   account: { size: number };
   risk: RiskLimits;
-  costs: { slippageBps: number; commissionPerShare: number; borrowPctPerYear?: number };
+  /**
+   * Trading costs for grading and backtests. `commissionMinPerOrder`: the broker's minimum per order in
+   * dollars (engine/grade.ts Costs); a ticket pays it on up to four orders. Crypto pays none.
+   */
+  costs: {
+    slippageBps: number;
+    commissionPerShare: number;
+    borrowPctPerYear?: number;
+    commissionMinPerOrder?: number;
+  };
   watchlist: string[];
   /** How paper tickets are sized and how many settled trades the money gate needs. Optional. */
   execution?: ExecutionSettings;
@@ -267,7 +276,8 @@ export interface DeskConfig {
   protections?: { cooldownDays: number; streakPause: number };
   /**
    * Short ideas. With `enabled` false the Risk Desk turns every short down (recorded and graded, never
-   * alerted, never a ticket), in the stock, crypto and futures scans. `minAccount` is the real-money balance
+   * alerted, never a ticket), in the stock, crypto and futures scans. Research and shadow grading (the
+   * lab, backtests, the league, the council) ignore it (risk/riskDesk.ts withoutShortsSwitch). `minAccount` is the real-money balance
    * to reach before switching them back on; it is shown in the reason. Optional; shorts are on when absent.
    */
   shorts?: { enabled: boolean; minAccount?: number };
@@ -301,6 +311,11 @@ export interface IntradaySettings {
   startAfterOpenMinutes: number;
   /** No new intraday idea this many minutes before the out-by time: too little day left. */
   stopBeforeOutByMinutes: number;
+  /**
+   * Intraday alerts a day, pre-market and in-session together: their own budget, so the pre-market run
+   * never uses up the morning plans' `risk.maxAlertsPerDay`. Default 2 (flow/state.ts).
+   */
+  maxAlertsPerDay?: number;
   /**
    * When pre-market scans start, "HH:MM" in the desk's time zone. Pre-market ideas are for the regular
    * session and are labeled as such: pre-market prices are thin. Absent: no pre-market scans.

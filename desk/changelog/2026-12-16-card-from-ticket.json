@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "changed",
+  "what": "The top pick's card now writes out its ticket: a stop-limit entry from the near end of the range to the far end, and one bracket per half with its own target and the shared stop.",
+  "why": "The card described one plain limit order with one target, a different trade from the one the paper engine grades and the IBKR bridge sends."
+}

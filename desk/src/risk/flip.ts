@@ -1,6 +1,6 @@
 import type { DeskConfig, Proposal } from "../core/types.ts";
 import { LONGS_BELOW_TREND, type Regime, TREND_BUFFER } from "./regime.ts";
-import { DEFAULT_MAX_OPEN_DAY_TRADES, type DeskState, deskStop } from "./riskDesk.ts";
+import { DEFAULT_MAX_OPEN_DAY_TRADES, type DeskState, deskStop, shortsOff } from "./riskDesk.ts";
 
 /**
  * "What would flip a no": for an idea that was turned down, the one change that would have made each
@@ -25,6 +25,8 @@ export function flips(
 
   const stop = deskStop(state, config);
   if (stop) desk(`the desk out of watch-only (${stop}); that is the desk's state, not this idea`);
+  const noShorts = p.side === "short" ? shortsOff(config) : null;
+  if (noShorts) desk(`shorts switched back on (desk.json shorts.enabled; ${noShorts})`);
   if (!(riskPerShare > 0))
     desk(`a stop on the other side of the entry (${p.side === "long" ? "below" : "above"} ${usd(far)})`);
   if (p.lastClose < r.minPrice)

@@ -213,6 +213,8 @@ export function harshCosts(market: Market, base: Costs): (p: Proposal, holdDays:
     return {
       slippageBps,
       commissionPerShare: base.commissionPerShare + (p.lastClose * borrowBps) / 2 / 10_000,
+      // A stock order still pays the broker's minimum per order.
+      ...(base.commissionMinPerOrder ? { commissionMinPerOrder: base.commissionMinPerOrder } : {}),
     };
   };
 }

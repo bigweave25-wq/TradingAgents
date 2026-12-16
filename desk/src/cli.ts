@@ -67,6 +67,7 @@ import {
 } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
 import { paperCosts } from "./exec/paperCosts.ts";
+import { buildTicket } from "./exec/ticket.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
 import { dayScorecard } from "./flow/dayScore.ts";
 import {
@@ -103,7 +104,7 @@ import { morningScan } from "./flow/morning.ts";
 import { openingCheck } from "./flow/openCheck.ts";
 import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
-import { holdsOf, review } from "./flow/review.ts";
+import { gradingCosts, holdsOf, review } from "./flow/review.ts";
 import {
   nextRuleNum,
   noteSwarmTried,
@@ -186,7 +187,7 @@ import {
   tapFailures,
 } from "./notify/buttons.ts";
 import { alertCard, type CardInput, cardPng, followPng } from "./notify/card.ts";
-import { alertCaption, followCaption, html, linkRow } from "./notify/fancy.ts";
+import { alertCaption, type CardTicket, followCaption, html, linkRow } from "./notify/fancy.ts";
 import { Outbox } from "./notify/outbox.ts";
 import { appUrl, cardLink, followUp, plainAlert, plainLine, scoreRank } from "./notify/plain.ts";
 import { answerTapsQuickly } from "./notify/quickTaps.ts";
@@ -871,7 +872,7 @@ function fancyOf(
   proposal: Proposal,
   hold?: string,
   warn?: string,
-  shares?: number,
+  ticket?: CardTicket,
 ): Fancy {
   const base = appUrl();
   return {
@@ -883,7 +884,7 @@ function fancyOf(
       range: input.range ?? null,
       hold: hold ?? input.hold,
       warn,
-      bracket: input.topPick === true && shares ? { shares } : undefined,
+      ticket: input.topPick === true ? ticket : undefined,
     }),
     link: base && proposal.id !== "test" ? cardLink(base, proposal.id) : null,
   };
@@ -946,7 +947,11 @@ async function sendToPhone(
     async (alert) => {
       const { proposal, input } = await inputFor(alert);
       const wash = proposal.side === "long" ? washSaleHit(proposal.symbol, fillFacts, new Date()) : null;
-      return fancyOf(ledger, input, proposal, undefined, wash ? washSaleLine(wash) : undefined, alert.shares);
+      // The card writes out the ticket itself (the one the paper engine grades and the bridge sends).
+      const ticket =
+        ledger.ticket(`ticket:${proposal.id}`)?.ticket ??
+        (alert.shares > 0 ? buildTicket(proposal, alert.shares, config, alert.createdAt) : undefined);
+      return fancyOf(ledger, input, proposal, undefined, wash ? washSaleLine(wash) : undefined, ticket);
     },
   );
   for (const e of errors) console.error(`  telegram: ${e}`);
@@ -1798,7 +1803,7 @@ function paperAdapter(config: DeskConfig, ledger: Ledger | null = null): PaperAd
     const p = ledger.proposal(t.proposalId);
     if (!p) return config.costs;
     const floatShares = cachedOverview(ledger, p.symbol, session.date)?.floatShares ?? null;
-    return paperCosts(config.costs, p, { session, prev, floatShares });
+    return paperCosts(gradingCosts(p.symbol, config), p, { session, prev, floatShares });
   });
 }
 

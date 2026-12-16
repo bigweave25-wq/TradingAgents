@@ -1,5 +1,5 @@
 import type { Outcome, OutcomeStatus } from "../core/types.ts";
-import type { Costs, GradePlan } from "./grade.ts";
+import { type Costs, type GradePlan, minimumTopUp } from "./grade.ts";
 
 /** One minute of trading. `t` is the minute's start, as an ISO instant. */
 export interface MinuteBar {
@@ -153,7 +153,9 @@ export function settleMinutes(
     half * (dir * (a - fill)) +
     (plan.shares - half) * (dir * (b - fill)) -
     2 * costs.commissionPerShare * plan.shares;
-  const perShare = dir * (exit - fill) - 2 * costs.commissionPerShare;
+  const topUp = minimumTopUp(plan.shares, costs);
+  const perShare =
+    dir * (exit - fill) - 2 * costs.commissionPerShare - (plan.shares > 0 ? topUp / plan.shares : 0);
   return {
     outcome: {
       proposalId,
@@ -163,7 +165,7 @@ export function settleMinutes(
       fill: round4(fill),
       exit: round4(exit),
       r: Math.round((perShare / risk) * 1000) / 1000,
-      pnl: Math.round(pnl * 100) / 100,
+      pnl: Math.round((pnl - topUp) * 100) / 100,
     },
     finished: outAll,
   };

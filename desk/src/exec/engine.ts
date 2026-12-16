@@ -3,6 +3,7 @@ import { completedBars, newYorkNow } from "../core/clock.ts";
 import type { Ledger, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { minimumTopUp } from "../engine/grade.ts";
 import { bootstrapLowerMean } from "../lab/stats.ts";
 import { type ExecutionAdapter, requirePaper, type TicketResult } from "./adapter.ts";
 import { executionSettings, type OrderTicket } from "./ticket.ts";
@@ -149,7 +150,9 @@ export function gateScore(
     const t = row.ticket;
     const far = t.side === "long" ? t.entry.high : t.entry.low;
     const risk = Math.abs(far - t.stop);
-    const cost = ((res.fill ?? 0) + (res.exit ?? res.fill ?? 0)) * slip + 2 * config.costs.commissionPerShare;
+    const minimum = t.quantity > 0 ? minimumTopUp(t.quantity, config.costs) / t.quantity : 0;
+    const cost =
+      ((res.fill ?? 0) + (res.exit ?? res.fill ?? 0)) * slip + 2 * config.costs.commissionPerShare + minimum;
     return risk > 0 ? res.r - cost / risk : res.r;
   });
   const avgRDoubleCost = trades ? doubled.reduce((a, b) => a + b, 0) / trades : null;

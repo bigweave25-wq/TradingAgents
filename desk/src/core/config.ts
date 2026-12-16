@@ -61,6 +61,9 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (!(Number.isInteger(ex.gateTrades) && ex.gateTrades > 0))
       fail('"execution.gateTrades" must be a whole number above 0');
   }
+  const minFee = config.costs?.commissionMinPerOrder;
+  if (minFee !== undefined && !(typeof minFee === "number" && Number.isFinite(minFee) && minFee >= 0))
+    fail('"costs.commissionMinPerOrder" must be zero or more (dollars per order)');
   if (config.shorts !== undefined) {
     if (typeof config.shorts.enabled !== "boolean") fail('"shorts.enabled" must be true or false');
     const min = config.shorts.minAccount;
@@ -102,6 +105,9 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
   };
   const { preMarketStart, digestAt, ...intradayNumbers } = config.intraday ?? {};
   positive(intradayNumbers, "intraday");
+  const intradayAlerts = config.intraday?.maxAlertsPerDay;
+  if (intradayAlerts !== undefined && !Number.isInteger(intradayAlerts))
+    fail('"intraday.maxAlertsPerDay" must be a whole number');
   for (const [name, value] of [
     ["preMarketStart", preMarketStart],
     ["digestAt", digestAt],

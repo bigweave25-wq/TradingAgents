@@ -4,13 +4,13 @@ import type { Ledger } from "../core/db.ts";
 import { fmtMoney, fmtPct, fmtR, printSummary, table } from "../core/report.ts";
 import type { Bar, DeskConfig, Outcome, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
-import { type Costs, gradeHold } from "../engine/grade.ts";
+import { type Costs, commissionDollars, gradeHold } from "../engine/grade.ts";
 import { needOf } from "../engine/library.ts";
 import { runSetup } from "../engine/setups.ts";
 import { LINKED, linkedTo, type Position } from "../risk/linked.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import { type Dial3, LONGS_BELOW_TREND, regimeOn, threeStepSeries, trendSeries } from "../risk/regime.ts";
-import { type DeskState, rule } from "../risk/riskDesk.ts";
+import { type DeskState, rule, withoutShortsSwitch } from "../risk/riskDesk.ts";
 import { type DeflatedSharpe, deflatedSharpe, groupBy, summarize } from "./stats.ts";
 
 /**
@@ -60,6 +60,8 @@ export function replay(
   regimeBars?: readonly Bar[] | null,
   opts: ReplayOptions = {},
 ): ReplayTrade[] {
+  // Research grades shorts whatever the live shorts switch says: it only keeps shorts off the phone.
+  const ruleConfig = withoutShortsSwitch(config);
   const mood = config.regime && regimeBars ? config.regime : null;
   // The trend dial, as live: in a downtrend shorts go first and longs are cut to LONGS_BELOW_TREND a day
   // at half size (the Risk Desk applies the size from state.trend).
@@ -142,7 +144,7 @@ export function replay(
     let longs = 0;
     for (const { proposal, held } of ideas) {
       if (trend === "down" && proposal.side === "long" && longs >= LONGS_BELOW_TREND) continue;
-      const ruling = rule(proposal, state, config, hold);
+      const ruling = rule(proposal, state, ruleConfig, hold);
       if (!ruling.approved) continue;
       if (
         openPos.some((o) => o.side === proposal.side) &&
@@ -177,6 +179,50 @@ export function replay(
     }
   }
   return trades;
+}
+
+/** What trading costs take from a filled trade on average, in R of its planned risk. */
+export interface CostPerTrade {
+  filled: number;
+  slippageR: number;
+  commissionR: number;
+  /** Average commission in dollars a filled trade. */
+  commission: number;
+}
+
+/**
+ * The average cost of a filled trade in R: slippage on the way in and out at the far end of the range,
+ * and the commission with its per-order minimum (engine/grade.ts commissionDollars). Null with no fills.
+ */
+export function costPerTrade(trades: readonly ReplayTrade[], costs: Costs): CostPerTrade | null {
+  const filled = trades.filter((t) => t.worst.fill !== null && t.shares > 0);
+  if (filled.length === 0) return null;
+  let slippageR = 0;
+  let commissionR = 0;
+  let commission = 0;
+  for (const t of filled) {
+    const p = t.proposal;
+    const far = p.side === "long" ? p.entryHigh : p.entryLow;
+    const risk = Math.abs(far - p.stop);
+    if (!(risk > 0)) continue;
+    const fee = commissionDollars(t.shares, costs);
+    commission += fee;
+    commissionR += fee / (t.shares * risk);
+    slippageR += (2 * far * (costs.slippageBps / 10_000)) / risk;
+  }
+  const n = filled.length;
+  return { filled: n, slippageR: slippageR / n, commissionR: commissionR / n, commission: commission / n };
+}
+
+export function costLine(c: CostPerTrade, costs: Costs): string {
+  const r = (x: number) => `${x.toFixed(3)}R`;
+  const min = costs.commissionMinPerOrder
+    ? `, at least ${fmtMoney(costs.commissionMinPerOrder)} an order, up to 4 orders a trade`
+    : ", no per-order minimum";
+  return (
+    `costs a filled trade: ${r(c.slippageR + c.commissionR)} on average ` +
+    `(slippage ${r(c.slippageR)}, commission ${r(c.commissionR)}: ${fmtMoney(c.commission)}${min})`
+  );
 }
 
 export interface ReplayOptions {
@@ -221,7 +267,8 @@ export async function backtest(opts: BacktestOptions): Promise<void> {
       .at(-1) ?? opts.from;
   console.log(
     `Risk Desk: ${config.risk.riskPerTradePct}% risk of ${fmtMoney(config.account.size)}, at most ` +
-      `${config.risk.maxAlertsPerDay} alerts a morning, slippage ${config.costs.slippageBps} bps a side\n`,
+      `${config.risk.maxAlertsPerDay} alerts a morning, slippage ${config.costs.slippageBps} bps a side, ` +
+      `commission ${fmtMoney(config.costs.commissionPerShare)} a share with a ${fmtMoney(config.costs.commissionMinPerOrder ?? 0)} minimum an order\n`,
   );
 
   const rows: string[][] = [];
@@ -252,6 +299,8 @@ export async function backtest(opts: BacktestOptions): Promise<void> {
       .map(([year, group]) => `${year} ${fmtR(summarize(group.map((t) => t.worst)).avgR)}`)
       .join(", ");
     if (years) console.log(`  by year: ${years}`);
+    const cost = costPerTrade(trades, config.costs);
+    if (cost) console.log(`  ${costLine(cost, config.costs)}`);
     const seasons = seasonSplit(trades.map((t) => t.worst));
     if (seasons) console.log(`  by time of year: ${seasons}`);
     const moods = moodSplit(trades, config, regimeBars);

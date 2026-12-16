@@ -32,7 +32,7 @@ import { formatAlert } from "./alert.ts";
 import { MIN_GRADED, recipeRecord } from "./record.ts";
 import { holdsOf, type ReviewResult, review } from "./review.ts";
 import { isBenched, type SelfReviewNote, selfReview } from "./selfReview.ts";
-import { deskState } from "./state.ts";
+import { deskState, morningState } from "./state.ts";
 
 export interface ScanResult {
   review: ReviewResult;
@@ -209,7 +209,8 @@ export async function morningScan(opts: {
 
   const runId = ledger.startRun("scan", `session after ${session}`);
   const holdOf = holdsOf([...recipes, ...councilRecipes(ledger)]);
-  const state = deskState(ledger, config, session, now, holdOf);
+  // The morning plans' own budget: intraday ideas already out (the pre-market run's) don't spend it.
+  const state = morningState(deskState(ledger, config, session, now, holdOf));
   if (regime) state.trend = regime.trend;
   const byId = new Map(recipes.map((r) => [r.id, r]));
   // Open positions, for the linked-trade check: carried multi-day trades, today's alerts already out
