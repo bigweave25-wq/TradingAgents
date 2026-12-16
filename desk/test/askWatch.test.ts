@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
-import { checkAlertRequest } from "../src/core/guard.ts";
+import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
 import type { Bar } from "../src/core/types.ts";
 import { deskState } from "../src/flow/state.ts";
 import { runStockChecks } from "../src/flow/stockChecks.ts";
@@ -20,7 +20,7 @@ import { type ButtonDesk, handleUpdates } from "../src/notify/buttons.ts";
 import { Telegram, type TgUpdate } from "../src/notify/telegram.ts";
 import { appFeed } from "../src/report/app.ts";
 import { checkText, stockCheck } from "../src/report/stockCheck.ts";
-import { CONFIG, series } from "./helpers.ts";
+import { botParams, CONFIG, series } from "./helpers.ts";
 
 const NOW = new Date("2024-07-15T20:00:00Z");
 const UP = series(250, (i) => 50 + i * 0.2);
@@ -186,12 +186,12 @@ function fakeDesk() {
   const texts: string[] = [];
   const queue: TgUpdate[] = [];
   let id = 1;
-  const fetcher = async (url: string): Promise<Response> => {
-    const parsed = checkAlertRequest(url);
+  const fetcher = async (url: string, init?: AlertInit): Promise<Response> => {
+    const parsed = checkAlertRequest(url, init?.method);
     const method = parsed.pathname.split("/").at(-1);
     let result: unknown = true;
     if (method === "sendMessage") {
-      texts.push(parsed.searchParams.get("text") ?? "");
+      texts.push(botParams(url, init).get("text") ?? "");
       result = { message_id: 500 + texts.length };
     }
     if (method === "getUpdates") {

@@ -1,12 +1,45 @@
 // Phone alerts through a Telegram bot (blueprint.md step 2). The bot token comes from
 // TELEGRAM_BOT_TOKEN and your chat from TELEGRAM_CHAT_ID, both read from .env by `npm run desk`.
-// Every call goes through alertFetch in core/guard.ts: GET only, and only the bot calls listed there.
-// Nothing here can trade.
-import { alertFetch } from "../core/guard.ts";
+// Every call goes through alertFetch in core/guard.ts: only the bot calls listed there, GET except a
+// text message or a chart card, which are POSTed. Nothing here can trade.
+import { type AlertInit, alertFetch } from "../core/guard.ts";
+import { chunk } from "./outbox.ts";
 
-export class TelegramError extends Error {}
+/** A failed bot call. `status` is Telegram's HTTP status, or null when Telegram could not be reached. */
+export class TelegramError extends Error {
+  readonly status: number | null;
+  constructor(message: string, status: number | null = null) {
+    super(message);
+    this.status = status;
+  }
+}
 
-type Fetcher = (url: string, init?: { method?: string; body?: FormData }) => Promise<Response>;
+type Fetcher = (url: string, init?: AlertInit) => Promise<Response>;
+
+/** Telegram's limit on one text message. */
+export const TEXT_MAX = 4096;
+
+/** Tries after the first, on a network error, a Telegram server error (5xx) or "too many requests" (429). */
+export const RETRIES = 3;
+
+/** The longest "retry after" the desk waits out; a longer one is reported as a failure. */
+const MAX_WAIT_MS = 60_000;
+
+/** The bot calls sent as POST with a form body: long texts don't fit in a URL. */
+const POST_FORM = new Set(["sendMessage"]);
+
+/** A bad token or a blocked bot: no retry helps, so a job that only polls should stop. */
+export const isFatal = (error: unknown): boolean =>
+  error instanceof TelegramError && error.status !== null && [401, 403, 404].includes(error.status);
+
+/** Telegram HTML as plain text: tags dropped, the few entities turned back into characters. */
+export function stripHtml(text: string): string {
+  return text
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(lt|gt|quot|#39|amp);/g, (_, e: string) =>
+      e === "lt" ? "<" : e === "gt" ? ">" : e === "quot" ? '"' : e === "#39" ? "'" : "&",
+    );
+}
 
 /** A tap button ([label, data sent back when tapped]) or a link button that opens a page. */
 export type Button = [label: string, data: string] | { text: string; url: string };
@@ -81,27 +114,56 @@ export class Telegram {
     this.sleep = sleep;
   }
 
+  /**
+   * One bot call. A network error, a 5xx or a 429 is tried again up to RETRIES times, after Telegram's
+   * retry_after when it gives one, else after 1, 2 and 4 seconds. Anything else (400, 401, 403...) fails
+   * at once: trying again would only repeat it.
+   */
   private async call<T>(method: string, params: Record<string, string> = {}, upload?: FormData): Promise<T> {
-    const query = new URLSearchParams(params).toString();
+    const form = !upload && POST_FORM.has(method);
+    // A photo upload keeps its other fields in the URL; a text message sends them all in the body.
+    const query = form ? "" : new URLSearchParams(params).toString();
     const url = `https://api.telegram.org/bot${this.token}/${method}${query ? `?${query}` : ""}`;
-    let res: Response;
-    try {
-      res = await this.fetcher(url, upload ? { method: "POST", body: upload } : undefined);
-    } catch (error) {
-      // Never echo the URL: it holds the token.
-      throw new TelegramError(`could not reach Telegram (${(error as Error).name})`);
-    }
-    const body = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      result?: T;
-      description?: string;
-    } | null;
-    if (!body?.ok) {
+    const init: AlertInit | undefined = upload
+      ? { method: "POST", body: upload }
+      : form
+        ? {
+            method: "POST",
+            body: new URLSearchParams(params).toString(),
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+          }
+        : undefined;
+    for (let attempt = 0; ; attempt++) {
+      const wait = (ms: number) => attempt < RETRIES && ms <= MAX_WAIT_MS;
+      let res: Response;
+      try {
+        res = await this.fetcher(url, init);
+      } catch (error) {
+        const backoff = 1000 * 2 ** attempt;
+        if (wait(backoff)) {
+          await this.sleep(backoff);
+          continue;
+        }
+        // Never echo the URL: it holds the token.
+        throw new TelegramError(`could not reach Telegram (${(error as Error).name})`);
+      }
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        result?: T;
+        description?: string;
+        parameters?: { retry_after?: number };
+      } | null;
+      if (body?.ok) return body.result as T;
+      const after = body?.parameters?.retry_after;
+      const pause = res.status === 429 && after && after > 0 ? after * 1000 : 1000 * 2 ** attempt;
+      if ((res.status === 429 || res.status >= 500) && wait(pause)) {
+        await this.sleep(pause);
+        continue;
+      }
       const why = body?.description ?? `HTTP ${res.status}`;
       const hint = res.status === 401 ? " Check TELEGRAM_BOT_TOKEN against @BotFather." : "";
-      throw new TelegramError(`Telegram ${method} failed: ${why}.${hint}`);
+      throw new TelegramError(`Telegram ${method} failed: ${why}.${hint}`, res.status);
     }
-    return body.result as T;
   }
 
   /** The bot's @username, which also proves the token works. */
@@ -133,29 +195,55 @@ export class Telegram {
     return [...chats.values()];
   }
 
-  /** Sends text, with tap buttons or a reply box if asked, and returns the new message's ID. */
+  /**
+   * Sends text, with tap buttons or a reply box if asked, and returns the new message's ID. A text over
+   * Telegram's 4096 characters goes as several messages, split at blank lines, then line breaks, never
+   * inside an HTML tag; the buttons ride on the last one, whose ID is returned. A part Telegram can't
+   * read as HTML goes again as plain text, so nothing is lost.
+   */
   async send(
     chatId: string,
     text: string,
     options: { buttons?: Buttons; askReply?: string; html?: boolean } = {},
   ): Promise<number> {
-    const params: Record<string, string> = {
-      chat_id: chatId,
-      // Telegram caps a message at 4096 characters.
-      text: text.length > 4096 ? `${text.slice(0, 4093)}...` : text,
-      disable_web_page_preview: "true",
-    };
-    if (options.html) params.parse_mode = "HTML";
-    if (options.buttons) params.reply_markup = keyboard(options.buttons);
-    else if (options.askReply !== undefined)
-      params.reply_markup = JSON.stringify({ force_reply: true, input_field_placeholder: options.askReply });
-    const sent = await this.call<{ message_id: number }>("sendMessage", params);
-    return sent.message_id;
+    const parts = text.length > TEXT_MAX ? chunk([text], TEXT_MAX) : [text];
+    let id = 0;
+    for (const [i, part] of parts.entries()) {
+      const params: Record<string, string> = {
+        chat_id: chatId,
+        text: part,
+        disable_web_page_preview: "true",
+      };
+      if (i === parts.length - 1) {
+        if (options.buttons) params.reply_markup = keyboard(options.buttons);
+        else if (options.askReply !== undefined)
+          params.reply_markup = JSON.stringify({
+            force_reply: true,
+            input_field_placeholder: options.askReply,
+          });
+      }
+      id = await this.sendOne(params, options.html === true);
+    }
+    return id;
+  }
+
+  /** One sendMessage; as HTML when asked, and again as plain text if Telegram can't parse the HTML. */
+  private async sendOne(params: Record<string, string>, asHtml: boolean): Promise<number> {
+    if (!asHtml) return (await this.call<{ message_id: number }>("sendMessage", params)).message_id;
+    try {
+      return (await this.call<{ message_id: number }>("sendMessage", { ...params, parse_mode: "HTML" }))
+        .message_id;
+    } catch (error) {
+      if (!(error instanceof TelegramError && error.status === 400 && /parse entities/i.test(error.message)))
+        throw error;
+      const plain = { ...params, text: stripHtml(params.text ?? "") };
+      return (await this.call<{ message_id: number }>("sendMessage", plain)).message_id;
+    }
   }
 
   /**
    * Sends a PNG as a photo with a caption (Telegram allows 1024 characters) and tap buttons, and
-   * returns the new message's ID. The image is uploaded; everything else rides in the URL as usual.
+   * returns the new message's ID. The image is uploaded; everything else rides in the URL.
    * With `html`, the caption is Telegram HTML (bold, italics) and must fit whole: it is never cut.
    */
   async sendPhoto(

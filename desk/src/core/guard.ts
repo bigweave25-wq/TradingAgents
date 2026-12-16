@@ -48,10 +48,13 @@ export const ALERT_METHODS: ReadonlySet<string> = new Set([
   "sendPhoto",
 ]);
 
-/** The one bot call that may POST: a chart card is a file upload, which GET can't carry. */
-export const ALERT_POST_METHODS: ReadonlySet<string> = new Set(["sendPhoto"]);
+/**
+ * The bot calls that may POST: a chart card is a file upload, which GET can't carry, and a long text
+ * message would make the URL too long.
+ */
+export const ALERT_POST_METHODS: ReadonlySet<string> = new Set(["sendPhoto", "sendMessage"]);
 
-/** Throws unless the request is one of the allowed Telegram bot calls: GET, or POST for sendPhoto. */
+/** Throws unless the request is one of the allowed Telegram bot calls: GET, or POST for those two. */
 export function checkAlertRequest(url: string, method = "GET"): URL {
   const parsed = new URL(url);
   const call = /^\/bot[^/]+\/([A-Za-z]+)$/.exec(parsed.pathname)?.[1];
@@ -65,12 +68,24 @@ export function checkAlertRequest(url: string, method = "GET"): URL {
   return parsed;
 }
 
-/** `fetch` for phone alerts: the Telegram bot calls above only, GET except a sendPhoto upload. */
-export function alertFetch(url: string, init: { method?: string; body?: FormData } = {}): Promise<Response> {
+/** What a bot call may carry: a photo upload, or a text message's fields as a form. */
+export interface AlertInit {
+  method?: string;
+  body?: FormData | string;
+  headers?: Record<string, string>;
+}
+
+/** `fetch` for phone alerts: the Telegram bot calls above only, GET except a text message or a photo. */
+export function alertFetch(url: string, init: AlertInit = {}): Promise<Response> {
   const method = init.method ?? "GET";
   checkAlertRequest(url, method);
   const signal = limit(ALERT_TIMEOUT_MS);
-  return fetch(url, init.body ? { method, body: init.body, signal } : { method, signal });
+  return fetch(
+    url,
+    init.body === undefined
+      ? { method, signal }
+      : { method, body: init.body, signal, ...(init.headers ? { headers: init.headers } : {}) },
+  );
 }
 
 /**

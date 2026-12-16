@@ -253,8 +253,8 @@ The desk cannot place an order:
 - Every network request goes through `src/core/guard.ts`: `dataFetch` allows only `GET` requests to
   market data hosts (`api.tauric.ai`, `data.alpaca.markets`); `alertFetch` allows only the bot calls
   phone alerts need on `api.telegram.org` (`getMe`, `getUpdates`, `sendMessage`, `sendPhoto`,
-  `answerCallbackQuery`, `editMessageReplyMarkup`; only `sendPhoto` may `POST`, to upload the chart
-  card); and `aiFetch`, handed to the Anthropic SDK, allows only a `POST` to
+  `answerCallbackQuery`, `editMessageReplyMarkup`; only `sendPhoto` and `sendMessage` may `POST`, to
+  upload the chart card and to keep long texts out of the URL); and `aiFetch`, handed to the Anthropic SDK, allows only a `POST` to
   `api.anthropic.com/v1/messages` for the case against. The research scout reads only GitHub's and
   arXiv's search endpoints (`scoutFetch`), and the moonshot scout only ApeWisdom's mention lists and
   FINRA's short-interest files (`moonshotFetch`), with `GET`. The all-stocks scan reads one file,

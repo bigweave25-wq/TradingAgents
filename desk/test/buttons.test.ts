@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
-import { checkAlertRequest } from "../src/core/guard.ts";
+import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
 import type { Alert } from "../src/core/types.ts";
 import {
   BRIDGE_KILL_LINE,
@@ -14,6 +14,7 @@ import {
 } from "../src/notify/buttons.ts";
 import { QUICK_REPLIES } from "../src/notify/quickTaps.ts";
 import { Telegram, type TgUpdate } from "../src/notify/telegram.ts";
+import { botParams } from "./helpers.ts";
 
 const ME = "42";
 const STRANGER = 999;
@@ -23,10 +24,10 @@ function fakeTelegram() {
   const calls: { method: string; params: URLSearchParams }[] = [];
   const queue: TgUpdate[] = [];
   let nextMessage = 100;
-  const fetcher = async (url: string): Promise<Response> => {
-    const parsed = checkAlertRequest(url);
+  const fetcher = async (url: string, init?: AlertInit): Promise<Response> => {
+    const parsed = checkAlertRequest(url, init?.method);
     const method = parsed.pathname.split("/").at(-1) as string;
-    calls.push({ method, params: parsed.searchParams });
+    calls.push({ method, params: botParams(url, init) });
     let result: unknown = true;
     if (method === "sendMessage") result = { message_id: nextMessage++ };
     if (method === "getMe") result = { username: "desk_bot" };
