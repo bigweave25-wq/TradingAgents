@@ -5,6 +5,7 @@
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { bucketOf } from "../core/buckets.ts";
 import { nextTradingDay, outByFor } from "../core/calendar.ts";
 import { DESK_ROOT } from "../core/config.ts";
 import type { GradedRow, ProposalRow, TicketRow } from "../core/db.ts";
@@ -66,6 +67,9 @@ export interface AppStrategy {
   name: string;
   graded: number;
   avgR: number | null;
+  winRate: number | null;
+  /** Running total in R, one point per graded trade, for the record card's trend line. */
+  trend: number[];
   /** Years with a positive total, of the years with trades. */
   yearsUp: number;
   years: number;
@@ -90,6 +94,8 @@ export interface AppFeed {
     avgR: number | null;
     deskPct: number | null;
     spyPct: number | null;
+    /** The paper account against SPY, one point per day a morning trade settled: [date, desk %, SPY %]. */
+    curve: [string, number, number | null][];
   };
   lesson: string | null;
   /** The journal, reviews, calibration, stats, run log and lessons learned. */
@@ -257,6 +263,8 @@ export function appFeed(input: AppInput): AppFeed {
         name,
         graded: s.graded,
         avgR: s.avgR,
+        winRate: s.winRate,
+        trend: s.trend,
         yearsUp: [...years.values()].filter((r) => r > 0).length,
         years: years.size,
       };
@@ -288,6 +296,7 @@ export function appFeed(input: AppInput): AppFeed {
       avgR: showStats ? all.avgR : null,
       deskPct: gate.returnPct,
       spyPct: gate.spyReturnPct,
+      curve: equityCurve(input.tickets, config, input.spy),
     },
     lesson: lessonOf(graded),
     journal: input.journal ?? null,
@@ -300,6 +309,39 @@ export function appFeed(input: AppInput): AppFeed {
       ? { nextUpdateBy: input.health.nextUpdateBy, problems: [...input.health.problems] }
       : null,
   };
+}
+
+/**
+ * The paper account's return against holding SPY, from the first morning trade on: one point per day a
+ * morning trade settled. Same trades and start as the money gate (exec/engine.ts gateScore).
+ */
+export function equityCurve(
+  tickets: readonly TicketRow[],
+  config: DeskConfig,
+  spy: readonly Bar[] | null,
+): [string, number, number | null][] {
+  const settled = tickets
+    .filter((r) => bucketOf(r.ticket.proposalId) === "core" && r.state === "settled" && r.result)
+    .sort((a, b) => (a.result?.tradeDate ?? "").localeCompare(b.result?.tradeDate ?? ""));
+  const firstAfter = settled[0]?.ticket.timeLimit.after;
+  const closeOn = (date: string) => (spy ? [...spy].reverse().find((b) => b.date <= date) : undefined);
+  const start = firstAfter ? closeOn(firstAfter) : undefined;
+  const byDay = new Map<string, number>();
+  for (const r of settled)
+    if (r.result?.fill != null)
+      byDay.set(r.result.tradeDate, (byDay.get(r.result.tradeDate) ?? 0) + r.result.pnl);
+  // The gate compares through the last settled ticket, filled or not, so the curve ends there too.
+  const lastDate = settled.at(-1)?.result?.tradeDate;
+  if (lastDate && byDay.size && !byDay.has(lastDate)) byDay.set(lastDate, 0);
+  const out: [string, number, number | null][] = [];
+  let pnl = 0;
+  for (const [date, dayPnl] of byDay) {
+    pnl += dayPnl;
+    const end = closeOn(date);
+    const spyPct = start && end && start.close > 0 ? round2((end.close / start.close - 1) * 100) : null;
+    out.push([date, round2((pnl / config.account.size) * 100), spyPct]);
+  }
+  return out;
 }
 
 /**
