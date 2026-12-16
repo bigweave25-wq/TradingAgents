@@ -45,6 +45,7 @@ import {
   alpacaSnapshots,
 } from "./data/alpaca.ts";
 import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./data/alpacaDaily.ts";
+import { avBudgetNote, budgeted } from "./data/avBudget.ts";
 import { insiderLine, loadCatalysts, refreshCatalysts } from "./data/catalysts.ts";
 import { refreshEarnings, reportsOn } from "./data/earnings.ts";
 import { econCoverageNote, econDay, econLine } from "./data/econ.ts";
@@ -59,9 +60,11 @@ import { runSetup } from "./engine/setups.ts";
 import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
+import { paperCosts } from "./exec/paperCosts.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
 import { dayScorecard } from "./flow/dayScore.ts";
 import {
+  allVotes,
   saveVotes,
   takeDebateSlot,
   voteRecord,
@@ -71,6 +74,7 @@ import {
 } from "./flow/debate.ts";
 import { digestText, type MorningContext, morningContextLines, morningDelivery } from "./flow/digest.ts";
 import {
+  cachedOverview,
   type Edges,
   edgesOf,
   freshNewsCount,
@@ -81,6 +85,7 @@ import {
   sectorLine,
 } from "./flow/edges.ts";
 import { sendCues, type Taken } from "./flow/exitCues.ts";
+import { freezeLine, freezeStatus } from "./flow/freeze.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
 import { openingCheck } from "./flow/openCheck.ts";
@@ -90,6 +95,7 @@ import { holdsOf, review } from "./flow/review.ts";
 import {
   nextRuleNum,
   noteSwarmTried,
+  noteTest,
   passedRuleRecipes,
   queuedRules,
   queueRule,
@@ -97,6 +103,7 @@ import {
   swarmTried,
   type TriedRule,
   takeQueuedRule,
+  testsLeft,
 } from "./flow/rules.ts";
 import {
   currentWeights,
@@ -166,6 +173,7 @@ import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. It never trades: you place every order yourself.
 import { lessonsHtml } from "./report/lessons.ts";
+import { lastMonth, type MonthCard, monthCard, monthCardText } from "./report/monthCard.ts";
 import type { Review } from "./report/tradeScore.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
 import { deskStop } from "./risk/riskDesk.ts";
@@ -462,6 +470,13 @@ async function main(): Promise<number> {
             })(),
             health,
             topPicks: topPicks(ledger),
+            monthCard: (() => {
+              try {
+                return JSON.parse(ledger.getState("monthcard:last") ?? "null") as MonthCard | null;
+              } catch {
+                return null;
+              }
+            })(),
           }),
         );
         console.log(`Dashboard written to ${join(dir, "index.html")}, phone app to ${join(dir, "app")}`);
@@ -776,7 +791,14 @@ function cardInput(
 }
 
 /** The dressed-up caption and app link for an idea's alert. */
-function fancyOf(ledger: Ledger, input: CardInput, proposal: Proposal, hold?: string, warn?: string): Fancy {
+function fancyOf(
+  ledger: Ledger,
+  input: CardInput,
+  proposal: Proposal,
+  hold?: string,
+  warn?: string,
+  shares?: number,
+): Fancy {
   const base = appUrl();
   return {
     html: alertCaption({
@@ -787,6 +809,7 @@ function fancyOf(ledger: Ledger, input: CardInput, proposal: Proposal, hold?: st
       range: input.range ?? null,
       hold: hold ?? input.hold,
       warn,
+      bracket: input.topPick === true && shares ? { shares } : undefined,
     }),
     link: base && proposal.id !== "test" ? cardLink(base, proposal.id) : null,
   };
@@ -846,7 +869,7 @@ async function sendToPhone(
     async (alert) => {
       const { proposal, input } = await inputFor(alert);
       const wash = proposal.side === "long" ? washSaleHit(proposal.symbol, fillFacts, new Date()) : null;
-      return fancyOf(ledger, input, proposal, undefined, wash ? washSaleLine(wash) : undefined);
+      return fancyOf(ledger, input, proposal, undefined, wash ? washSaleLine(wash) : undefined, alert.shares);
     },
   );
   for (const e of errors) console.error(`  telegram: ${e}`);
@@ -1275,7 +1298,7 @@ async function topPickEdges(
             p.symbol,
             today,
             process.env.ALPHAVANTAGE_API_KEY,
-            earningsFetch,
+            budgeted(ledger, "overview", earningsFetch),
           ),
           freshNews: keys ? await freshNewsCount(p.symbol, now, alpacaGet) : 0,
         },
@@ -1298,7 +1321,8 @@ async function testRules(
   now = new Date(),
 ): Promise<void> {
   const ai = aiDesk(ledger, config);
-  const swarmOn = ai.allowed("swarm") && !swarmRanToday(ledger, now);
+  const frozen = freezeStatus(config, ledger.recentRuns(5000))?.on === true;
+  const swarmOn = ai.allowed("swarm") && !swarmRanToday(ledger, now) && !frozen;
   if (queuedRules(ledger).length === 0 && !swarmOn) return;
   const day = now.getUTCDay();
   const hour = now.getUTCHours();
@@ -1315,6 +1339,10 @@ async function testRules(
     return groups;
   };
   for (let k = 0; k < 2; k++) {
+    if (queuedRules(ledger).length > 0 && testsLeft(ledger, "you", now) === 0) {
+      console.log("Rule tests: this month's allowance is used; your rules wait.");
+      break;
+    }
     const text = takeQueuedRule(ledger);
     if (!text) break;
     const written = await writeRule(text, {
@@ -1337,6 +1365,7 @@ async function testRules(
     const num = nextRuleNum(ledger);
     const recipe = customRecipe(written.draft, num);
     const result = testRule(recipe, await loadGroups(), ledger);
+    noteTest(ledger, "you", now);
     saveRule(ledger, {
       num,
       text,
@@ -1381,7 +1410,12 @@ async function runSwarm(
 ): Promise<void> {
   if (groups.length === 0) return;
   ledger.setState(SWARM_DAY, now.toISOString().slice(0, 10));
-  const drafts = await draftRules(swarmTried(ledger), ai.settings.swarm?.rulesPerNight ?? 8, {
+  const allowance = Math.min(ai.settings.swarm?.rulesPerNight ?? 8, testsLeft(ledger, "swarm", now));
+  if (allowance === 0) {
+    console.log("Strategy swarm: this month's test allowance is used.");
+    return;
+  }
+  const drafts = await draftRules(swarmTried(ledger), allowance, {
     create: ai.caller("swarm"),
     model: ai.settings.model,
     budget: ai.budget("swarm"),
@@ -1392,6 +1426,7 @@ async function runSwarm(
     const num = nextRuleNum(ledger);
     const recipe = customRecipe(draft, num, "swarm-rule");
     const result = testRule(recipe, groups, ledger);
+    noteTest(ledger, "swarm", now);
     tried.push({
       summary: draft.summary,
       verdict: result.passed ? "passed" : "failed",
@@ -1667,9 +1702,17 @@ async function withFilings(ledger: Ledger, config: DeskConfig, alerts: readonly 
 }
 
 /** The paper engine, on Alpaca minute bars when the free data keys are set, else on daily bars. */
-function paperAdapter(config: DeskConfig): PaperAdapter {
+function paperAdapter(config: DeskConfig, ledger: Ledger | null = null): PaperAdapter {
   const keys = alpacaKeys();
-  return PaperAdapter.fromConfig(config, keys ? alpacaMinutes(keys) : null);
+  const minutes = keys ? alpacaMinutes(keys) : null;
+  if (!ledger) return PaperAdapter.fromConfig(config, minutes);
+  // Settling pays the lab's harsh costs, plus gap and small-float charges (exec/paperCosts.ts).
+  return new PaperAdapter(config.costs, minutes, config.timezone, (t, session, prev) => {
+    const p = ledger.proposal(t.proposalId);
+    if (!p) return config.costs;
+    const floatShares = cachedOverview(ledger, p.symbol, session.date)?.floatShares ?? null;
+    return paperCosts(config.costs, p, { session, prev, floatShares });
+  });
 }
 
 /** The bot and your chat, or null when phone alerts aren't set up. */
@@ -1931,7 +1974,7 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
     holdsOf(recipes),
   );
   for (const e of result.skipped) console.error(`  data: ${e}`);
-  const execution = await settleTickets(ledger, paperAdapter(config), data().provider);
+  const execution = await settleTickets(ledger, paperAdapter(config, ledger), data().provider);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
   if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
   ledger.finishRun(
@@ -1963,6 +2006,15 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
       .map((g) => ({ p: g.proposal, worst: g.worst, taken: tookIt(ledger, g.proposal) })),
   );
   if (card) evening.add(card);
+  const report = monthReport(
+    ledger,
+    await data()
+      .provider.dailyBars("SPY")
+      .catch(() => null),
+  );
+  if (report) evening.add(report);
+  const freeze = freezeStatus(config, ledger.recentRuns(5000));
+  if (freeze) evening.add(freezeLine(freeze));
   const wait = await waitOpenTest(ledger, config, recipes, result.graded, keys);
   if (wait) evening.add(html(wait));
   for (const { g, text } of followUps) {
@@ -2031,6 +2083,26 @@ async function waitOpenTest(
   const line = waitLine(waitRecord(ledger));
   if (line) console.log(line);
   return line;
+}
+
+/**
+ * The monthly report card (report/monthCard.ts), once, on the first evening of a new month: last month's
+ * code-only ideas, AI-debated ideas and top picks against SPY. Saved for the app too.
+ */
+function monthReport(ledger: Ledger, spy: Bar[] | null): string | null {
+  const month = lastMonth(newYorkNow().date);
+  const key = `monthcard:${month}`;
+  if (ledger.getState(key)) return null;
+  const card = monthCard(
+    month,
+    ledger.graded({ alertedOnly: true }).map((g) => ({ p: g.proposal, worst: g.worst })),
+    new Set(Object.keys(allVotes(ledger))),
+    new Set(Object.values(topPicks(ledger))),
+    spy,
+  );
+  ledger.setState(key, "sent");
+  ledger.setState("monthcard:last", JSON.stringify(card));
+  return monthCardText(card);
 }
 
 /** Insider trades and estimated earnings dates for the watch list and recent ideas (data/catalysts.ts). */
@@ -2214,7 +2286,12 @@ function data(): { batch: BatchDailyBars | null; provider: DailyBarsProvider } {
 /** The config to scan with: its watch list widened to every liquid US stock when that's on. */
 async function widen(ledger: Ledger, config: DeskConfig): Promise<DeskConfig> {
   // The earnings calendar, once a day; the scan runs on without it.
-  const earnings = await refreshEarnings(ledger, { key: process.env.ALPHAVANTAGE_API_KEY || undefined });
+  const earnings = await refreshEarnings(ledger, {
+    key: process.env.ALPHAVANTAGE_API_KEY || undefined,
+    get: budgeted(ledger, "earnings", earningsFetch),
+  });
+  const avNote = avBudgetNote(ledger);
+  if (avNote) console.log(avNote);
   console.log(`Earnings blackout: ${earnings.note}.`);
   const { batch } = data();
   const { symbols, note } = await scanSymbols(ledger, config, batch);

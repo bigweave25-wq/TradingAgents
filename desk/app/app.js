@@ -558,7 +558,22 @@ function score() {
     ? `<div class="card"><h3>Record</h3><div>${s.graded} graded · wins ${Math.round(s.winRate * 100)}% · average ${s.avgR >= 0 ? "+" : ""}${s.avgR}${term("R", "R")}</div></div>`
     : `<p class="muted">Win rate and averages appear after 10 graded trades (${s.graded} so far), so a lucky start doesn't look like a record.</p>`;
   return `${party}<div class="card"><h3>Road to 50 graded trades</h3><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${s.gate.target}" aria-valuenow="${done}"><span style="width:${share}%"></span></div>
-<div class="muted">${done} of ${s.gate.target} · the ${term("gate", "money gate")} needs all ${s.gate.target} and a win over SPY</div></div>${vs}${statsCard}${callsCard()}`;
+<div class="muted">${done} of ${s.gate.target} · the ${term("gate", "money gate")} needs all ${s.gate.target} and a win over SPY</div></div>${vs}${statsCard}${monthCardView(feed.monthCard)}${callsCard()}`;
+}
+
+// Last month's report card: code-only ideas, AI-debated ideas and top picks, against SPY.
+function monthCardView(c) {
+  if (!c || !Array.isArray(c.rows)) return "";
+  const r = (x) => (x === null || x === undefined ? "–" : `${x >= 0 ? "+" : ""}${Number(x).toFixed(2)}R`);
+  const rows = c.rows
+    .map(
+      (x) =>
+        `<div class="row"><span>${esc(x.label)}</span><span>${x.trades ? `${x.trades} trades · ${x.winRate}% won · avg ${r(x.avgR)} · total ${r(x.totalR)}` : "no filled trades"}</span></div>`,
+    )
+    .join("");
+  const spy =
+    c.spyPct === null || c.spyPct === undefined ? "no prices" : `${c.spyPct >= 0 ? "+" : ""}${c.spyPct}%`;
+  return `<div class="card monthcard"><h3>Report card, ${esc(c.month)}</h3>${rows}<div class="row"><span>SPY</span><span>${spy} for the month</span></div></div>`;
 }
 
 // Took vs skipped: how many of each, and how the paper version of each group did once graded.

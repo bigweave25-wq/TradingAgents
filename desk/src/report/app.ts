@@ -1,3 +1,4 @@
+import type { MonthCard } from "./monthCard.ts";
 // The phone app's data: app.json, published beside the dashboard on GitHub Pages and read by the
 // installable web app in desk/app/. The repository is public, so this holds only what the desk computes
 // from market data: no taps, pass notes, chat IDs, real fills or keys. Paper only; nothing is ordered.
@@ -98,6 +99,8 @@ export interface AppFeed {
     curve: [string, number, number | null][];
   };
   lesson: string | null;
+  /** Last month's report card: code-only vs AI-debated vs top pick vs SPY (aggregates only). */
+  monthCard: MonthCard | null;
   /** The journal, reviews, calibration, stats, run log and lessons learned. */
   journal: JournalFeed | null;
   /** The watch list's ping rules. Which stocks are asked about or watched stays in Telegram: this file is public. */
@@ -182,6 +185,8 @@ export interface AppInput {
   health?: { nextUpdateBy: string; problems: readonly string[] } | null;
   /** Each session's top pick, by date (flow/topPick.ts). */
   topPicks?: Readonly<Record<string, string>>;
+  /** Last month's report card (report/monthCard.ts). */
+  monthCard?: MonthCard | null;
   now?: Date;
 }
 
@@ -299,6 +304,7 @@ export function appFeed(input: AppInput): AppFeed {
       curve: equityCurve(input.tickets, config, input.spy),
     },
     lesson: lessonOf(graded),
+    monthCard: input.monthCard ?? null,
     journal: input.journal ?? null,
     watch: {
       moveBy: WATCH.moveBy,

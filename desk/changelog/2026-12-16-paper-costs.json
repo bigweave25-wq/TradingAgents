@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "changed",
+  "what": "Paper trades now pay the lab's harsh costs (at least three times base slippage), plus 10 bps more on a gap of 3% or more and 20 bps more on a float of 50M shares or less.",
+  "why": "Paper results were cheaper than real fills, which flattered the money gate."
+}

@@ -4,6 +4,13 @@ This page covers how the desk improves itself and where that improvement comes f
 the code does the learning and the AI writes about it. A model that "reflects" on its own trades
 without fresh data to check against tends to tell a convincing story about noise.
 
+## Feature freeze
+
+From 2026-12-17 the desk is in a feature freeze: fixes only, until the
+morning scan has run on time on 20 trading days (`freeze` in
+`config/desk.json`). The overseer proposes fixes only while it is on, and the
+nightly swarm pauses. Rules you send are still tested, up to 8 per 30 days.
+
 ## The loop
 
 1. **Specialists.** Each recipe is one specialist: one setup, one side, one hold length (a day trade, or

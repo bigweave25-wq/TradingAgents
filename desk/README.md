@@ -634,6 +634,31 @@ last five days (at most 60) and keeps `data/catalysts.json`:
 - **Estimated earnings:** the next report date from the company's past 8-K item 2.02 filings. When the
   Alpha Vantage calendar has nothing for a stock, the desk keeps it out within two days of that date.
 
+## Feature freeze and the gap-review fixes
+
+**Feature freeze.** From 2026-12-17, only fixes merge until the morning scan
+has run on time (finished before 9:30 New York) on 20 trading days. The
+evening review shows the count; `freeze` in `config/desk.json` sets the start
+and the number of days. While it is on, the nightly swarm pauses and the
+weekly overseer sends fixes only.
+
+- **Top-pick bracket.** The top pick's alert carries an entry limit, a
+  take-profit limit and a stop to type into your broker before 7:30 AM MT.
+  Text only.
+- **Harsher paper costs.** Paper trades pay the lab's harsh costs, plus more
+  for gaps of 3% or more and floats of 50M shares or less.
+- **Your fills in the money gate.** `/scorecard` on Telegram counts your
+  logged real trades beside the paper ones. Private.
+- **Fewer tests.** At most 8 of your rules and 40 swarm rules are tested per
+  30 days; every try counts in the luck filter.
+- **Slower score.** The trade score refits after 60 trades, on the last 250,
+  moving a quarter of the way each time.
+- **Alpha Vantage budget.** Calls are counted against 25 a day; float lookups
+  stop with 5 left for the earnings calendar. Out of calls, the desk keeps
+  the last calendar and SEC estimated dates and skips float edges.
+- **Monthly report card.** Code-only vs AI-debated vs top pick vs SPY, on
+  Telegram once a month and on the app's score page.
+
 ## The weekly overseer
 
 `.github/workflows/overseer.yml` runs Claude ([claude-code-action](https://github.com/anthropics/claude-code-action))

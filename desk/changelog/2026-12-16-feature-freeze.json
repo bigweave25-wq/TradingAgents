@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Feature freeze: after the gap-review fixes, only fixes merge until the morning scan has run on time (finished before 9:30 New York) on 20 trading days, counted from 2026-12-17. The evening review shows the count. The nightly swarm pauses during the freeze, and the overseer is told to send fixes only.",
+  "why": "A gap review found the desk was adding features faster than it was proving it runs reliably."
+}

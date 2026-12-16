@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Alpha Vantage calls are counted against the free 25-a-day key. Float lookups stop with 5 calls left, kept for the earnings calendar. When calls run out, the desk keeps yesterday's calendar and SEC estimated dates and skips float edges, and says so in the log.",
+  "why": "The earnings blackout and float filter were going over the free key's limit."
+}
