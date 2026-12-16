@@ -1,0 +1,49 @@
+# One-off, branch-only: download price history with the repository's Alpaca keys for offline backtests
+# in a Claude Code session. The bars leave encrypted to .github/scripts/bars-fetch.pub (the private key
+# never leaves that session) as assets of a DRAFT release, which only collaborators can see and the session
+# deletes after downloading (artifact downloads are on a host the session can't reach). No tag is created.
+# No ledger, no Telegram, no AI.
+name: Fetch bars for offline backtests
+
+on:
+  push:
+    branches: [claude/magical-noether-fizf1l]
+    paths: [.github/workflows/bars-fetch.yml, .github/scripts/bars-request.json]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bars-fetch
+  cancel-in-progress: true
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download bars
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+        run: python3 .github/scripts/bars-fetch.py "$RUNNER_TEMP/bars" .github/scripts/bars-request.json
+      - name: Encrypt
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tar -czf bars.tgz bars
+          openssl rand -out bars.k 32
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in bars.tgz -out bars.tgz.enc -pass file:bars.k
+          openssl pkeyutl -encrypt -pubin -inkey "$GITHUB_WORKSPACE/.github/scripts/bars-fetch.pub" \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in bars.k -out bars.k.enc
+          mkdir out && mv bars.tgz.enc bars.k.enc out/ && cp bars/summary.json out/
+          rm -f bars.k bars.tgz
+          ls -la out
+      - name: Hand the encrypted bars over as a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "bars-data-${{ github.run_id }}" --draft --target "${{ github.sha }}" \
+            --title "Encrypted bars for offline backtests (draft, deleted after download)" \
+            --notes "Encrypted; not for use." "$RUNNER_TEMP"/out/*

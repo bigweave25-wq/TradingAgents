@@ -2,8 +2,11 @@
 
   python3 .github/scripts/bars-fetch.py <out_dir> <request.json>
 
-request.json: {"daily": {"symbols": [...], "from": "YYYY-MM-DD"},
+request.json: {"daily": {"symbols": [...], "from": "YYYY-MM-DD", "indexes": ["sp500", "sp400", "sp600"]},
                "minute": {"symbols": [...], "from": "YYYY-MM-DD"}}
+"indexes" adds today's members of those S&P indexes (read from Wikipedia) to the daily symbols and writes
+<out>/universe.json: {SYM: "large" | "mid" | "small"}. Today's members only, so a backtest on them has
+survivorship bias (stocks that fell out of the index or died are missing).
 
 Writes <out>/daily/<SYM>.json as [{date, open, high, low, close, volume}] (split and dividend adjusted,
 date = New York session date) and <out>/minute/<SYM>/<YYYY-MM-DD>.json as [{t, open, high, low, close,
@@ -73,6 +76,61 @@ def fetch(symbols, timeframe, start, adjustment):
             return out
 
 
+INDEX_PAGES = {
+    "sp500": ("large", "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"),
+    "sp400": ("mid", "https://en.wikipedia.org/wiki/List_of_S%26P_400_companies"),
+    "sp600": ("small", "https://en.wikipedia.org/wiki/List_of_S%26P_600_companies"),
+}
+
+
+def index_members(name):
+    """Tickers in the first column of the page's constituents table."""
+    from html.parser import HTMLParser
+
+    url = INDEX_PAGES[name][1]
+    req = urllib.request.Request(url, headers={"User-Agent": "desk-lab-bars-fetch/1.0"})
+    html = urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "replace")
+
+    class P(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.depth = 0  # >0 while inside the constituents table
+            self.cell = 0
+            self.in_td = False
+            self.text = ""
+            self.out = []
+
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            if tag == "table" and (a.get("id") == "constituents" or (self.depth == 0 and not self.out and "wikitable" in (a.get("class") or ""))):
+                self.depth = 1
+            elif tag == "table" and self.depth:
+                self.depth += 1
+            elif self.depth == 1 and tag == "tr":
+                self.cell = 0
+            elif self.depth == 1 and tag == "td":
+                self.cell += 1
+                self.in_td = self.cell == 1
+                self.text = ""
+
+        def handle_endtag(self, tag):
+            if tag == "table" and self.depth:
+                self.depth -= 1
+            elif tag == "td" and self.in_td:
+                self.in_td = False
+                t = self.text.strip()
+                if t and len(t) <= 6:
+                    self.out.append(t)
+
+        def handle_data(self, data):
+            if self.in_td:
+                self.text += data
+
+    p = P()
+    p.feed(html)
+    return p.out
+
+
 def ny(t):
     return datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(NY)
 
@@ -88,7 +146,18 @@ def main(out, request_path):
     summary = {"daily": {}, "minute": {}}
     daily = req.get("daily")
     if daily:
-        syms = daily["symbols"]
+        syms = list(daily["symbols"])
+        tiers = {}
+        for name in daily.get("indexes", []):
+            members = index_members(name)
+            print(f"{name}: {len(members)} members", flush=True)
+            if len(members) < 100:
+                raise SystemExit(f"{name}: only {len(members)} members read; the page layout may have changed")
+            for m in members:
+                tiers.setdefault(m, INDEX_PAGES[name][0])
+        syms += [m for m in tiers if m not in syms]
+        if tiers:
+            write(os.path.join(out, "universe.json"), tiers)
         for i in range(0, len(syms), 20):
             for sym, raw in fetch(syms[i : i + 20], "1Day", daily["from"], "all").items():
                 by = {}

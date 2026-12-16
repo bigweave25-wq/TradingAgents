@@ -70,10 +70,7 @@
       "UNG",
       "HYG",
       "EEM"
-    ]
-  },
-  "minute": {
-    "from": "2024-12-01",
-    "symbols": ["SPY", "QQQ", "IWM", "AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL"]
+    ],
+    "indexes": ["sp500", "sp400", "sp600"]
   }
 }
