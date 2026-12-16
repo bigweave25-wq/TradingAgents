@@ -4,7 +4,8 @@
   tickets   today's desk tickets and what the bridge would send (no connection needed)
   cycle     one pass: send new tickets, watch sent ones, flatten at the out-by time
   run       cycle every --every seconds until the last ticket's out-by time has passed
-  flatten   now: cancel every order the bridge sent today and close the shares it holds
+  flatten   now: cancel every order the bridge sent today and close the shares it holds;
+            --all-sessions also closes tickets from earlier days that never finished
   status    what the bridge has sent, from its own ledger
   report    the go-live scorecard: trades, R, P&L, entry slippage, and whether every day ended flat
   pull      on a server: fetch today's desk ledger from GitHub (see pull.py); --wait-until HH:MM keeps
@@ -46,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--send", action="store_true", help="actually send orders to IBKR (default: dry run)")
     ap.add_argument("--settings", default=None, help="settings file (default: desk/broker/settings.json)")
     ap.add_argument("--every", type=int, default=60, help="seconds between cycles for `run` (default 60)")
+    ap.add_argument("--all-sessions", action="store_true", help="`flatten`: also tickets from earlier days")
     ap.add_argument("--wait-until", default=None, help="`pull`: keep retrying until this New York time, e.g. 09:25")
     args = ap.parse_args(argv)
 
@@ -139,7 +141,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "flatten":
-            n = flatten_session(broker, state, settings, account, session, send=args.send, notify=notify, why="by hand")
+            n = flatten_session(broker, state, settings, account, session, send=args.send, notify=notify,
+                                why="by hand", all_sessions=args.all_sessions)
             print(f"{n} ticket(s) {'flattened' if args.send else 'would be flattened (dry run)'}.")
             return 0
 

@@ -1,32 +1,33 @@
 """Flatten by hand (`python -m ibkr_bridge flatten --send`, or /flatten in Telegram): cancel every order the
-bridge sent today and close the shares it holds for each ticket. Never touches other positions."""
+bridge sent and close the shares each ticket holds, and only those. Never touches other positions.
+
+By default today's tickets; with --all-sessions also tickets from earlier days that never finished.
+"""
 
 from __future__ import annotations
 
-import json
-
-from .model import tally
-
-FINAL = ("done", "expired", "cancelled", "skipped")
+from .close import close_ticket
+from .state import UNFINISHED
 
 
-def flatten_session(broker, state, settings, account, session, *, send, notify, why) -> int:
-    n = 0
-    for row in state.rows(session):
-        if row["status"] in FINAL:
-            continue
-        n += 1
-        print(f"flatten {row['symbol']} ({row['ticket_id']})")
+def flatten_session(broker, state, settings, account, session, *, send, notify, why, all_sessions=False) -> int:
+    mode = settings["mode"].upper()
+    rows = [r for r in state.rows(None if all_sessions else session) if r["status"] in UNFINISHED]
+    for row in rows:
+        tid, symbol = row["ticket_id"], row["symbol"]
+        print(f"flatten {symbol} ({tid}, {row['session']})")
         if not send:
             continue
-        broker.cancel(row["ticket_id"], entries_only=False)
-        held = broker.position(row["symbol"], account)
-        long = json.loads(row["body"]).get("action") == "buy"
-        net = tally(broker.fills(row["ticket_id"]), long).net
-        # Only this ticket's shares, and never more than the account holds on that side.
-        qty = int(min(abs(net), abs(held))) if held and (held > 0) == long else 0
-        if qty:
-            broker.close(row["ticket_id"], row["symbol"], "SELL" if long else "BUY", qty, account)
-        state.update(row["ticket_id"], status="flat", note=f"flattened {why}")
-        notify(f"[{settings['mode'].upper()} IBKR] flattened {row['symbol']} {why}")
-    return n
+        base = (row["own_shares"] or 0.0) if row["session"] < session else 0.0
+        if row["session"] < session and row["own_shares"] is None:
+            print(f"  {symbol}: the bridge cannot tell how many shares are this ticket's; close it in IBKR")
+            continue
+        closing = close_ticket(broker, tid, symbol, account, base=base)
+        print(f"  {closing.describe(symbol)}")
+        if closing.status == "refused":
+            state.log("mismatch", closing.describe(symbol), tid)
+            notify(f"[{mode} IBKR] flatten {why}: {closing.describe(symbol)}")
+            continue
+        state.update(tid, status="flat", note=f"flattened {why}")
+        notify(f"[{mode} IBKR] flattened {symbol} {why}: {closing.describe(symbol)}")
+    return len(rows)

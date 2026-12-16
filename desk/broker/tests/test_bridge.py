@@ -480,3 +480,154 @@ def test_only_one_bridge_at_a_time(tmp_path):
         single_bridge(tmp_path / "broker.lock")
     first.close()
     single_bridge(tmp_path / "broker.lock").close()
+
+
+# --- the cutoff, the out-by close, and earlier days (B3, B6, B13) --------------------------------------
+
+
+def rows(settings):
+    state = State(settings.path("state_db"))
+    try:
+        return {r["symbol"]: dict(r) for r in state.rows()}
+    finally:
+        state.close()
+
+
+def test_bracket_two_entry_is_cancelled_at_the_cutoff_after_bracket_one_finished(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.fill(aapl.id, "t1", "SELL", 12, 104.9)  # bracket 1 in and out; bracket 2's entry still waits
+    b.orders = [o for o in b.orders if o.ref not in (aapl.id + "|s1",)]  # the target filled, OCA cancels the stop
+    cycle(b, settings, tickets[:1], at(11, 0))
+    assert rows(settings)["AAPL"]["status"] == "working"  # not done while an entry is live at IBKR
+    cycle(b, settings, tickets[:1], at(15, 31))  # 13:31 MT, past the 13:30 cutoff
+    assert (aapl.id, True) in b.cancelled
+    assert not [o for o in b.orders if o.leg == "e2"]
+    cycle(b, settings, tickets[:1], at(15, 32))
+    assert rows(settings)["AAPL"]["status"] == "done"
+
+
+def test_a_late_fill_on_a_done_ticket_is_still_closed_at_out_by(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.fill(aapl.id, "t1", "SELL", 12, 104.9)
+    b.orders = []  # bracket 2's entry was cancelled at the cutoff
+    cycle(b, settings, tickets[:1], at(15, 32))
+    assert rows(settings)["AAPL"]["status"] == "done"
+    b.fill(aapl.id, "e2", "BUY", 13, 100.4)  # the cancel lost the race: bracket 2 filled after all
+    b.positions["AAPL"] = 13
+    lines = cycle(b, settings, tickets[:1], at(15, 40))
+    assert rows(settings)["AAPL"]["status"] == "working" and any("after the ticket was finished" in x for x in lines)
+    cycle(b, settings, tickets[:1], at(15, 46))
+    assert b.closed == [("AAPL", "SELL", 13)]
+
+
+def test_out_by_waits_for_ibkr_to_confirm_the_cancels(settings, tickets):
+    from ibkr_bridge.model import CancelNotConfirmed
+
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.positions["AAPL"] = 12
+    b.fail["cancel"] = CancelNotConfirmed("IBKR has not confirmed the cancel of s1")
+    lines = cycle(b, settings, tickets[:1], at(15, 46))
+    assert b.closed == [] and any("not confirmed" in x for x in lines)
+    b.fail.clear()
+    cycle(b, settings, tickets[:1], at(15, 47))
+    assert b.closed == [("AAPL", "SELL", 12)]
+
+
+def test_out_by_closes_what_is_left_after_a_fill_during_the_cancel(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.fill(aapl.id, "e2", "BUY", 13, 100.3)
+    b.positions["AAPL"] = 25
+
+    def target_fills_while_cancelling(_tid):
+        if not b.fill_rows[aapl.id][2:]:
+            b.fill(aapl.id, "t1", "SELL", 12, 104.9)
+            b.positions["AAPL"] = 13
+
+    b.on_cancel = target_fills_while_cancelling
+    cycle(b, settings, tickets[:1], at(15, 46))
+    assert b.closed == [("AAPL", "SELL", 13)]  # not 25: that would have left the account short 12
+
+
+def test_a_close_that_did_not_fill_is_sent_again(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.positions["AAPL"] = 12
+    cycle(b, settings, tickets[:1], at(15, 46))
+    assert rows(settings)["AAPL"]["status"] == "flat"
+    lines = cycle(b, settings, tickets[:1], at(15, 47))  # the close did not fill
+    assert b.closed == [("AAPL", "SELL", 12)] * 2 and any("try 2" in x for x in lines)
+    b.fill(aapl.id, "flat", "SELL", 12, 101.0)
+    b.positions["AAPL"] = 0
+    cycle(b, settings, tickets[:1], at(15, 48))
+    assert rows(settings)["AAPL"]["status"] == "done"
+
+
+def earlier_row(settings, ticket, own, status="working"):
+    state = State(settings.path("state_db"))
+    state.record_sent(ticket, "DU1", "paper", json.dumps(ticket.raw))
+    state.db.execute("UPDATE sent SET session = '2026-12-15', status = ?, own_shares = ? WHERE ticket_id = ?",
+                     (status, own, ticket.id))
+    state.db.commit()
+    state.close()
+
+
+def test_a_trade_held_from_an_earlier_day_is_closed_and_then_finished(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    earlier_row(settings, aapl, 25)
+    b.positions["AAPL"] = 25
+    b.orders.append(OpenOrder(aapl.id + "|s1", "AAPL", "SELL", 12, "PreSubmitted", "STP"))  # a GTC stop
+    lines = cycle(b, settings, [], at(9, 35))
+    assert b.closed == [("AAPL", "SELL", 25)] and any("held from 2026-12-15" in x for x in lines)
+    assert (aapl.id, False) in b.cancelled
+    b.fill(aapl.id, "flat", "SELL", 25, 99.0)
+    b.positions["AAPL"] = 0
+    cycle(b, settings, [], at(9, 36))
+    assert rows(settings)["AAPL"]["status"] == "done"
+
+
+def test_an_earlier_ticket_found_flat_is_finished_and_a_disagreement_is_a_mismatch(settings, tickets):
+    from ibkr_bridge.reconcile import reconcile
+
+    aapl, tsla = tickets
+    b = FakeBroker()
+    earlier_row(settings, aapl, 25)  # the stop filled after the bridge stopped watching
+    earlier_row(settings, tsla, -10)
+    b.positions["TSLA"] = -4  # the account holds less than the ticket should
+    state = State(settings.path("state_db"))
+    found = reconcile(b, state, settings, "DU1", SESSION, [], send=True)
+    assert [m for m in found.mismatches if "TSLA" in m] and not [m for m in found.mismatches if "AAPL" in m]
+    state.close()
+    cycle(b, settings, [], at(9, 35))
+    r = rows(settings)
+    assert r["AAPL"]["status"] == "done" and "not watching" in r["AAPL"]["note"]
+    assert r["TSLA"]["status"] == "working" and b.closed == []
+
+
+def test_flatten_all_sessions_closes_earlier_tickets_too(settings, tickets):
+    from ibkr_bridge.flatten import flatten_session
+
+    aapl = tickets[0]
+    b = FakeBroker()
+    earlier_row(settings, aapl, 25)
+    b.positions["AAPL"] = 25
+    state = State(settings.path("state_db"))
+    assert flatten_session(b, state, settings, "DU1", SESSION, send=True, notify=print, why="by hand") == 0
+    assert flatten_session(b, state, settings, "DU1", SESSION, send=True, notify=print, why="by hand",
+                           all_sessions=True) == 1
+    assert b.closed == [("AAPL", "SELL", 25)]
+    state.close()

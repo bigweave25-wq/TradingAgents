@@ -15,6 +15,7 @@ class FakeBroker:
         self.unknown: set[str] = set()
         self.fail: dict[str, Exception] = {}  # method name -> error to raise
         self.connected = True
+        self.on_cancel = None  # called inside cancel(), e.g. to make a fill arrive while cancelling
 
     def _maybe_fail(self, name):
         if name in self.fail:
@@ -38,7 +39,10 @@ class FakeBroker:
         return list(range(len(brackets) * 3))
 
     def cancel(self, ticket_id, entries_only):
+        self._maybe_fail("cancel")
         self.cancelled.append((ticket_id, entries_only))
+        if self.on_cancel:
+            self.on_cancel(ticket_id)
         mine = of_ticket(self.orders, ticket_id)
         if entries_only:
             # Cancelling an unfilled entry cancels its target and stop with it.

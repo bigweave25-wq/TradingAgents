@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from ib_async import IB, ExecutionFilter, LimitOrder, MarketOrder, Order, Stock, StopLimitOrder, StopOrder
 
-from .model import FillRow, OpenOrder, UnknownStock, of_ticket, parse_ref, ref
+from .model import CancelNotConfirmed, FillRow, OpenOrder, UnknownStock, of_ticket, parse_ref, ref
 from .orders import Bracket
 from .tickets import Ticket
 
@@ -118,7 +118,8 @@ class IbBroker:
         return out
 
     def fills(self, ticket_id: str) -> list[FillRow]:
-        return of_ticket(self._bridge_fills(), ticket_id)
+        """The ticket's fills since midnight New York time (TWS can be set to report older days too)."""
+        return of_ticket(self.executions(), ticket_id)
 
     def executions(self) -> list[FillRow]:
         """Every fill of a bridge order since midnight New York time."""
@@ -182,19 +183,29 @@ class IbBroker:
         order.tif = "DAY"
         order.outsideRth = False
 
-    def cancel(self, ticket_id: str, entries_only: bool) -> int:
-        n = 0
+    def cancel(self, ticket_id: str, entries_only: bool, timeout: float = 10.0) -> int:
+        """Cancels the ticket's open orders (only the entries, or all) and waits until IBKR confirms each.
+        Cancelling a bracket's entry cancels its target and stop with it. Raises CancelNotConfirmed when an
+        order is still live after `timeout` seconds. IBKR lets only the client id that placed an order cancel
+        it, so this must run on the bridge's own client id."""
+        trades = []
         for trade in self.ib.reqAllOpenOrders():
-            r = trade.order.orderRef or ""
-            if not r.startswith(ticket_id + "|"):
+            parsed = parse_ref(trade.order.orderRef or "")
+            if not parsed or parsed[0] != ticket_id or trade.isDone():
                 continue
-            if entries_only and not r.split("|")[-1].startswith("e"):
+            if entries_only and not parsed[1].startswith("e"):
                 continue
-            # Cancelling a bracket's entry cancels its target and stop with it.
             self.ib.cancelOrder(trade.order)
-            n += 1
-        self.ib.sleep(1)
-        return n
+            trades.append(trade)
+        waited = 0.0
+        while waited < timeout and any(not t.isDone() for t in trades):
+            self.ib.sleep(0.5)
+            waited += 0.5
+        left = [o.ref for o in of_ticket(self.open_orders(), ticket_id)
+                if o.live and (not entries_only or o.leg.startswith("e"))]
+        if left:
+            raise CancelNotConfirmed(f"IBKR has not confirmed the cancel of {', '.join(left)}")
+        return len(trades)
 
     def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str) -> None:
         order = MarketOrder(action, quantity)

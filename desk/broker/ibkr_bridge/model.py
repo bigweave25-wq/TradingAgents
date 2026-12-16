@@ -13,8 +13,8 @@ from typing import Protocol
 
 LEG = re.compile(r"^(?:[ets]\d+|flat)$")
 
-# Order states in which an order can no longer fill (or is being cancelled at our request).
-DEAD = frozenset({"PendingCancel", "Cancelled", "ApiCancelled", "Inactive", "Filled"})
+# Order states in which an order can no longer fill. (PendingCancel is not one: a fill may still arrive.)
+DONE = frozenset({"Cancelled", "ApiCancelled", "Inactive", "Filled"})
 
 
 class UnknownStock(RuntimeError):
@@ -69,8 +69,13 @@ class OpenOrder:
 
     @property
     def live(self) -> bool:
-        """Still able to fill."""
-        return self.status not in DEAD
+        """Still able to fill, even if a cancel is on its way."""
+        return self.status not in DONE
+
+    @property
+    def working(self) -> bool:
+        """Live, and nobody asked to cancel it."""
+        return self.live and self.status != "PendingCancel"
 
 
 @dataclass
@@ -99,6 +104,25 @@ def tally(fills: list[FillRow], long: bool) -> Tally:
         pnl = (vo / qo - vi / qi) * matched * (1 if long else -1)
     pnl -= sum(f.commission for f in fills)
     return Tally(qi, qo, vi / qi if qi else None, vo / qo if qo else None, round(pnl, 2))
+
+
+def shares_held(fills: list[FillRow]) -> float:
+    """What these fills leave the account holding, signed: + long, - short."""
+    return sum(f.shares if f.action == "BUY" else -f.shares for f in fills)
+
+
+def holds_enough(own: float, held: float) -> bool:
+    """The account holds at least the ticket's own shares, on the same side (it may hold more)."""
+    if own > 0:
+        return held >= own
+    if own < 0:
+        return held <= own
+    return True
+
+
+class CancelNotConfirmed(RuntimeError):
+    """IBKR did not confirm a cancel in time. Nothing is closed until it does, so a late fill cannot be
+    sold twice."""
 
 
 def of_ticket(items, ticket_id: str) -> list:

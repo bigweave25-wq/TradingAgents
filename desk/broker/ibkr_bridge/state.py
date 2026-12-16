@@ -26,9 +26,19 @@ CREATE TABLE IF NOT EXISTS events (
 );
 """
 
+# Columns added after the first version; an older broker.db gets them on open.
+ADDED_COLUMNS = {
+    # The ticket's own shares from its own fills, signed (+ long, - short), as of its last pass.
+    "own_shares": "REAL",
+    # How many times the out-by close was sent.
+    "close_tries": "INTEGER NOT NULL DEFAULT 0",
+}
+
 OPEN = ("sent", "working")
 # Rows the bridge still has to finish: orders may be live or shares held.
 UNFINISHED = ("sending", "sent", "working", "flat")
+# Finished rows that can still be woken by a late fill on the same day.
+SETTLED = ("done", "expired", "cancelled", "rejected")
 
 
 def now() -> str:
@@ -41,6 +51,11 @@ class State:
         self.db = sqlite3.connect(str(path))
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(sent)")}
+        for name, kind in ADDED_COLUMNS.items():
+            if name not in have:
+                self.db.execute(f"ALTER TABLE sent ADD COLUMN {name} {kind}")
+        self.db.commit()
 
     def close(self) -> None:
         self.db.close()
@@ -77,9 +92,12 @@ class State:
         )
         self.db.commit()
 
-    def rows(self, session: str | None = None, open_only: bool = False, unfinished: bool = False) -> list[sqlite3.Row]:
+    def rows(
+        self, session: str | None = None, open_only: bool = False, unfinished: bool = False, watched: bool = False
+    ) -> list[sqlite3.Row]:
+        """The ledger's rows, oldest first. `watched`: every row a pass looks at (all but skipped)."""
         q = "SELECT * FROM sent WHERE (? IS NULL OR session = ?)"
-        statuses = OPEN if open_only else UNFINISHED if unfinished else None
+        statuses = OPEN if open_only else UNFINISHED if unfinished else UNFINISHED + SETTLED if watched else None
         if statuses:
             q += f" AND status IN ({', '.join('?' * len(statuses))})"
         return self.db.execute(q + " ORDER BY created_at", (session, session, *(statuses or ()))).fetchall()
@@ -90,6 +108,14 @@ class State:
             (session,),
         ).fetchone()
         return int(row[0]), float(row[1])
+
+    def row(self, ticket_id: str) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM sent WHERE ticket_id = ?", (ticket_id,)).fetchone()
+
+    def earlier_unfinished(self, session: str) -> list[sqlite3.Row]:
+        """Rows from earlier days that never finished (the bridge stopped, or held a trade overnight)."""
+        q = f"SELECT * FROM sent WHERE session < ? AND status IN ({', '.join('?' * len(UNFINISHED))}) ORDER BY created_at"
+        return self.db.execute(q, (session, *UNFINISHED)).fetchall()
 
     def log(self, kind: str, text: str, ticket_id: str | None = None) -> None:
         self.db.execute("INSERT INTO events VALUES (?, ?, ?, ?)", (now(), ticket_id, kind, text))
