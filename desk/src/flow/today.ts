@@ -1,0 +1,88 @@
+import { spottedIntraday } from "../core/buckets.ts";
+import { outByFor, zonedInstant } from "../core/calendar.ts";
+import type { Ledger, ProposalRow } from "../core/db.ts";
+import type { DeskConfig, Outcome } from "../core/types.ts";
+import type { MinuteBarsProvider } from "../data/alpaca.ts";
+import { gradeMinutes } from "../engine/gradeMinutes.ts";
+import type { DeskState } from "../risk/riskDesk.ts";
+
+/** One of today's alerts that is already finished: stopped out, or out at both targets. */
+export interface ClosedToday {
+  proposalId: string;
+  symbol: string;
+  status: Outcome["status"];
+  pnl: number;
+}
+
+/**
+ * Today's alerts that already closed, read from minute bars up to `now`. The evening review grades the
+ * day once it is over; until then the daily stop, the 2-losses rule and no-re-entry-after-a-stop only
+ * saw earlier days. This settles today's alerts as far as the minutes go, so those rules work during
+ * the session. Nothing here is saved: the evening review still grades each trade once, in full.
+ *
+ * Only finished trades count: a stop (the whole position is out) or both targets. A trade still on is
+ * left out, gains and losses alike. A trade whose minutes can't be read is listed in `skipped`.
+ */
+export async function closedToday(
+  ledger: Ledger,
+  config: DeskConfig,
+  session: string,
+  tradeDay: string,
+  now: Date,
+  minutes: MinuteBarsProvider,
+): Promise<{ closed: ClosedToday[]; skipped: string[] }> {
+  const closed: ClosedToday[] = [];
+  const skipped: string[] = [];
+  const mine = ledger.ungraded().filter((p) => p.status === "alerted" && p.basedOn === session);
+  if (mine.length === 0) return { closed, skipped };
+  const outBy = zonedInstant(tradeDay, outByFor(tradeDay, config.outBy, config.timezone), config.timezone);
+  const until = now.getTime() < outBy.getTime() ? now : outBy;
+  for (const p of mine) {
+    try {
+      const o = await gradeSoFar(p, tradeDay, until, config, minutes);
+      if (o && (o.status === "stop" || o.status === "target2"))
+        closed.push({ proposalId: p.id, symbol: p.symbol, status: o.status, pnl: o.pnl });
+    } catch (error) {
+      skipped.push(`${p.symbol}: ${(error as Error).message}`);
+    }
+  }
+  return { closed, skipped };
+}
+
+async function gradeSoFar(
+  p: ProposalRow,
+  tradeDay: string,
+  until: Date,
+  config: DeskConfig,
+  minutes: MinuteBarsProvider,
+): Promise<Outcome | null> {
+  const all = await minutes.minuteBars(p.symbol, tradeDay);
+  // An idea spotted during the session counts only the minutes after its alert.
+  const from = spottedIntraday(p.id) ? new Date(p.createdAt).getTime() : 0;
+  const after = all.filter((m) => new Date(m.t).getTime() >= from);
+  return gradeMinutes(p.id, p, after, until, config.costs);
+}
+
+/** Adds today's finished trades to the desk's state, as the evening grades will. */
+export function withClosedToday(state: DeskState, closed: readonly ClosedToday[]): DeskState {
+  if (closed.length === 0) return state;
+  const stopped = new Set(state.stoppedToday);
+  let { equity, peakEquity, pnlToday, pnlThisWeek, lossesToday } = state;
+  for (const c of closed) {
+    equity += c.pnl;
+    peakEquity = Math.max(peakEquity, equity);
+    pnlToday += c.pnl;
+    pnlThisWeek += c.pnl;
+    if (c.pnl < 0) lossesToday++;
+    if (c.status === "stop") stopped.add(c.symbol);
+  }
+  return {
+    ...state,
+    equity: Math.round(equity * 100) / 100,
+    peakEquity: Math.round(peakEquity * 100) / 100,
+    pnlToday,
+    pnlThisWeek,
+    lossesToday,
+    stoppedToday: stopped,
+  };
+}

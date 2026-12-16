@@ -1002,6 +1002,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
         : alpacaSnapshots(keys, symbols),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, budget: ai.budget("ivan") },
     adapter: paperAdapter(config),
+    minutes: alpacaMinutes(keys),
     ...(config.moonshot && moonList
       ? {
           moonshot: {

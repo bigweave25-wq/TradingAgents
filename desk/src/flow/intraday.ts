@@ -5,7 +5,7 @@ import { isTradingDay, outByFor, wallClock, zonedInstant } from "../core/calenda
 import { completedBars, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
-import type { LiveQuote } from "../data/alpaca.ts";
+import type { LiveQuote, MinuteBarsProvider } from "../data/alpaca.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { inPlay, inPlayTag } from "../engine/inPlay.ts";
 import { runSetup } from "../engine/setups.ts";
@@ -17,6 +17,7 @@ import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { budgetOnly, highConvictionExtra, issueAlert, memoProvider } from "./morning.ts";
 import { isBenched } from "./selfReview.ts";
 import { deskState } from "./state.ts";
+import { type ClosedToday, closedToday, withClosedToday } from "./today.ts";
 
 /** A quote older than this is not used: the free feed can go quiet on a thin name. */
 const STALE_MINUTES = 30;
@@ -61,6 +62,8 @@ export async function intradayScan(opts: {
   ai?: Pick<IvanOptions, "apiKey" | "create" | "budget">;
   /** The moonshot recipe and Mo's latest short list. */
   moonshot?: { recipe: Recipe; symbols: readonly string[] };
+  /** Minute bars, to settle today's alerts so far before the Risk Desk rules (flow/today.ts). */
+  minutes?: MinuteBarsProvider;
 }): Promise<IntradayResult> {
   const { ledger, config } = opts;
   const now = opts.now ?? new Date();
@@ -137,7 +140,15 @@ export async function intradayScan(opts: {
     const spy = daily.get(config.regime.symbol);
     result.regime = spy ? regimeOn(config.regime.symbol, spy, config.regime.days, session) : null;
   }
-  const state = deskState(ledger, config, session, now);
+  // Today's alerts that already hit a stop or both targets count now, not only after the evening review:
+  // the daily stop, the 2-losses rule and no re-entry after a stop have to work during the session.
+  let closed: ClosedToday[] = [];
+  if (!preMarket && opts.minutes) {
+    const settled = await closedToday(ledger, config, session, today, now, opts.minutes);
+    closed = settled.closed;
+    for (const e of settled.skipped) result.dataErrors.push(`today's result unknown: ${e}`);
+  }
+  const state = withClosedToday(deskState(ledger, config, session, now), closed);
   if (result.regime) state.trend = result.regime.trend;
   const runId = ledger.startRun("intraday", `${phase} after ${session}`);
   const spottedAt = wallClock(now, tz);

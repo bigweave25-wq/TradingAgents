@@ -15,6 +15,8 @@ import { PaperAdapter } from "../src/exec/paper.ts";
 import { buildTicket } from "../src/exec/ticket.ts";
 import { morningDelivery } from "../src/flow/digest.ts";
 import { intradayScan } from "../src/flow/intraday.ts";
+import { withClosedToday } from "../src/flow/today.ts";
+import { deskStop } from "../src/risk/riskDesk.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
 const LONG = recipe("long");
@@ -398,4 +400,110 @@ test("an alert a failed send left behind goes out with the morning list", async 
   } finally {
     ledger.close();
   }
+});
+
+/** Two morning alerts on other stocks, both filled at the open and stopped out by 10:00 New York. */
+function morningLosers(ledger: Ledger): MinuteBarsProvider {
+  for (const symbol of ["AAA", "BBB"]) {
+    const p: Proposal = {
+      id: `${SESSION}:${symbol}:${LONG.id}`,
+      runId: "morning",
+      recipeId: LONG.id,
+      agent: "rico",
+      symbol,
+      side: "long",
+      basedOn: SESSION,
+      entryLow: 50,
+      entryHigh: 50.5,
+      stop: 49,
+      target1: 53,
+      target2: 54,
+      atr: 1,
+      lastClose: 49.8,
+      avgVolume: 2e6,
+      score: 1,
+      why: "morning plan",
+    };
+    ledger.addProposal(p, 30, "alerted");
+    ledger.addAlert({
+      id: `alert:${p.id}`,
+      proposalId: p.id,
+      shares: 30,
+      riskDollars: 45,
+      outBy: "13:45",
+      text: "",
+      createdAt: new Date().toISOString(),
+    });
+  }
+  const minute = (hhmm: string, open: number, high: number, low: number, close: number) => ({
+    t: at(hhmm).toISOString(),
+    open,
+    high,
+    low,
+    close,
+  });
+  return {
+    name: "fake",
+    minuteBars: async () => [
+      minute("09:30", 50.2, 50.4, 50.0, 50.1),
+      minute("09:45", 50.1, 50.2, 49.5, 49.6),
+      minute("10:00", 49.6, 49.7, 48.6, 48.8),
+    ],
+  };
+}
+
+test("morning alerts that hit their stops make the next intraday scan watch-only", async () => {
+  // Before: the intraday run never counted today's losses, so a third trade went out.
+  const blind = new Ledger(":memory:");
+  try {
+    morningLosers(blind);
+    const r = await run(blind, at("11:00"));
+    assert.equal(r.alerts.length, 1, "without today's results the scan cannot know");
+  } finally {
+    blind.close();
+  }
+  const ledger = new Ledger(":memory:");
+  try {
+    const minutes = morningLosers(ledger);
+    const now = at("11:00");
+    const r = await intradayScan({
+      ledger,
+      config: DESK,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async () => quote(now),
+      now,
+      minutes,
+    });
+    assert.equal(r.alerts.length, 0);
+    assert.match(r.watchOnly ?? "", /2 losing trades today/);
+    assert.equal(r.vetoed.length, 1);
+    assert.match(r.vetoed[0]?.reasons.join() ?? "", /watch-only/);
+    // Nothing is graded early: the evening review still grades each trade once.
+    assert.equal(ledger.graded().length, 0);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("today's finished trades feed the daily stop and no re-entry after a stop", () => {
+  const base = {
+    equity: 10_000,
+    peakEquity: 10_000,
+    pnlToday: 0,
+    pnlThisWeek: 0,
+    lossesToday: 0,
+    alertsToday: 1,
+    openTrades: 0,
+    symbolsToday: new Set<string>(),
+    stoppedToday: new Set<string>(),
+    killSwitch: false,
+    halted: false,
+  };
+  const s = withClosedToday(base, [{ proposalId: "x", symbol: "AAA", status: "stop", pnl: -160 }]);
+  assert.equal(s.pnlToday, -160);
+  assert.equal(s.lossesToday, 1);
+  assert.ok(s.stoppedToday.has("AAA"));
+  assert.match(deskStop(s, DESK) ?? "", /daily stop/);
+  assert.equal(base.stoppedToday.size, 0, "the input state is left alone");
 });
