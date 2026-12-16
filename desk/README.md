@@ -299,9 +299,9 @@ repository). Its log shows only how many taps it answered.
 ### Running it on GitHub Actions
 
 `.github/workflows/desk.yml` runs the desk without a server. Weekdays at 12:08 and 13:08 UTC (6:08 AM
-MT is one or the other, by season) it runs `scan`. Every 30 minutes from 08:00 to 11:30 UTC (the thin
-early pre-market), then every 15 minutes to 20:45 UTC (except 12:00, 12:15, 13:00 and 13:15, around the
-morning scan) it runs `intraday`, which logs your taps and,
+MT is one or the other, by season) it runs `scan`. At 3 and 33 minutes past each hour from 08:03 to 11:33
+UTC (the thin early pre-market), at 12:30, 12:45, 13:30 and 13:45, then at 3, 18, 33 and 48 minutes past
+each hour from 14:03 to 20:48 UTC it runs `intraday`, which logs your taps and,
 from 2:30 AM MT and while the market is open, scans again (below); at 21:17 and 22:17 UTC, after the
 close, it runs `review`, which grades the day's ideas, settles their paper tickets and logs your taps. A merge to main that changes the desk runs `status` once, which rebuilds the
 dashboard at once. GitHub starts a fork with scheduled runs switched off; every run on main (a merge,
@@ -658,6 +658,13 @@ its grace to 2 hours.
   message naming every idea that passed all checks, then each idea's own alert with its order ticket
   and buttons, the morning scan's ideas included. Each idea keeps its own message so a tap stays tied
   to it. If nothing passed, the list says so. After that, new ideas are sent as they come.
+  **Top pick** (`src/flow/topPick.ts`): of the ideas on the list, the one with the highest trade score
+  leads it as TOP PICK TODAY, with its entry, target and stop, for a same-day hold (in near the open,
+  out by the usual 1:45 PM MT). Its alert goes out first, with a gold TOP PICK badge on the card, and the
+  app's Today screen shows it first with the same badge. Only morning plans and intraday ideas on stocks
+  can be the top pick, never a moonshot, crypto or futures idea. It adds no trade and no risk: it only
+  ranks ideas that already passed every check. It keeps its own record and says "unproven" until 20
+  top picks have been graded.
   The list also carries the market, from data the desk already has: SPY and QQQ pre-market against
   the prior close, the market mood, the watch list's biggest pre-market moves (1% or more), today's
   earnings on the watch list and in the ideas, and the swing trades still open.

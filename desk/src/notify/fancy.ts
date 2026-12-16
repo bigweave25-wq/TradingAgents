@@ -22,6 +22,8 @@ export interface CaptionInput {
   range?: LikelyRange | null;
   /** e.g. "Out by 1:45 PM MT". */
   hold?: string;
+  /** The day's top pick: a gold line leads the caption. */
+  top?: boolean;
 }
 
 /** Score as text: whole numbers plain, anything else to two places. */
@@ -35,10 +37,11 @@ export const scoreText = (score: number) => (Number.isInteger(score) ? String(sc
  *   🛑 Out at $187.00
  * then the range, why, and hold. The why is shortened so the whole caption fits Telegram's limit.
  */
-export function alertCaption({ p, score, range, hold, rough }: CaptionInput): string {
+export function alertCaption({ p, score, range, hold, rough, top }: CaptionInput): string {
   const long = p.side === "long";
   const head = `${long ? "🟢" : "🟣"} <b>${html(p.symbol)} · ${long ? "BUY" : "SHORT"}</b> · score <b>${scoreText(score)}/10</b>${rough ? " (rough)" : ""}`;
   const lines = [
+    ...(top ? ["⭐ <b>TOP PICK OF THE DAY</b> · same-day hold · unproven until graded"] : []),
     head,
     long ? `💵 Buy near <b>${usd(p.entryHigh)}</b>` : `💵 Sell short near <b>${usd(p.entryLow)}</b>`,
     long ? `🎯 Sell at <b>${usd(p.target1)}</b>` : `🎯 Buy back at <b>${usd(p.target1)}</b>`,
