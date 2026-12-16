@@ -652,6 +652,13 @@ evening review shows the count; `freeze` in `config/desk.json` sets the start
 and the number of days. While it is on, the nightly swarm pauses and the
 weekly overseer sends fixes only.
 
+**Exempt from the freeze** (the owner's decision, 2026-12-16, to get to real
+money sooner): the broker bridge under `desk/broker` and the work that takes
+it to real money: the account rules (10% of the account per trade, the 20%
+half-size step and the 50% pause, the day-trade and intraday-margin checks),
+wash-sale tracking across brokers, and the Webull adapter with split routing.
+Nothing else is exempt, and the exemption never loosens a limit.
+
 - **Top-pick bracket.** The top pick's alert carries an entry limit, a
   take-profit limit and a stop to type into your broker before 7:30 AM MT.
   Text only.

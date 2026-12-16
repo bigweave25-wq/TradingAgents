@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "changed",
+  "what": "The broker bridge (desk/broker) and the work that takes it to real money (account rules, wash-sale tracking across brokers, the Webull adapter and split routing) are exempt from the feature freeze. Nothing else is exempt, and the exemption never loosens a limit.",
+  "why": "The owner wants the desk ready for real-money trades as soon as possible."
+}
