@@ -9,7 +9,7 @@ import type { Telegram, TgUpdate } from "./telegram.ts";
 export const QUICK_REPLIES: Record<string, string> = {
   take: "Got it. The desk logs your paper trade at its next run (every 15 minutes in market hours). Nothing is ordered.",
   pass: "Got it. The desk logs your pass at its next run, then asks why.",
-  kill: "Kill switch received. It takes effect at the desk's next run, before that run sends any alert.",
+  kill: "Kill switch received. It takes effect at the desk's next run, before that run sends any alert. IBKR orders: send /stop to the bridge bot.",
   details:
     "The full details come in a message at the desk's next run (within 15 minutes in market hours). Open card shows them now.",
 };

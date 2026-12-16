@@ -4,6 +4,7 @@ import { Ledger } from "../src/core/db.ts";
 import { checkAlertRequest } from "../src/core/guard.ts";
 import type { Alert } from "../src/core/types.ts";
 import {
+  BRIDGE_KILL_LINE,
   type ButtonDesk,
   handleUpdates,
   parseFill,
@@ -11,6 +12,7 @@ import {
   sendAlerts,
   TEST_ALERT_ID,
 } from "../src/notify/buttons.ts";
+import { QUICK_REPLIES } from "../src/notify/quickTaps.ts";
 import { Telegram, type TgUpdate } from "../src/notify/telegram.ts";
 
 const ME = "42";
@@ -123,24 +125,40 @@ test("Pass logs the tap, asks why, and saves the reply as the note", async () =>
 });
 
 test("Kill switch turns the kill switch on", async () => {
-  const { desk, ledger, queue } = setup();
+  const { desk, ledger, queue, calls } = setup();
   await sendAlerts(desk, [ALERT]);
   queue.push(tap(100, "kill"));
   const log = await handleUpdates(desk);
   assert.match(log[0] ?? "", /KILL SWITCH ON/);
+  // The desk's switch does not reach the IBKR bridge: the reply says how to stop it.
+  const sent =
+    calls
+      .filter((c) => c.method === "sendMessage")
+      .at(-1)
+      ?.params.get("text") ?? "";
+  assert.ok(sent.endsWith(`\n${BRIDGE_KILL_LINE}`), sent);
+  assert.equal(BRIDGE_KILL_LINE, "IBKR orders: send /stop to the bridge bot.");
   assert.equal(ledger.getState("kill_switch"), "on");
   // A kill is not an answer to the alert itself.
   assert.equal(ledger.userAction(ALERT.id), null);
 });
 
 test("/kill typed in your chat also turns it on", async () => {
-  const { desk, ledger, queue } = setup();
+  const { desk, ledger, queue, calls } = setup();
   queue.push({
     update_id: updateId++,
     message: { message_id: 5, chat: { id: Number(ME), type: "private" }, text: "/kill" },
   });
   await handleUpdates(desk);
   assert.equal(ledger.getState("kill_switch"), "on");
+  const sent =
+    calls
+      .filter((c) => c.method === "sendMessage")
+      .at(-1)
+      ?.params.get("text") ?? "";
+  assert.match(sent, /IBKR orders: send \/stop to the bridge bot\./);
+  assert.match(QUICK_REPLIES.kill ?? "", /IBKR orders: send \/stop to the bridge bot\./);
+  assert.ok((QUICK_REPLIES.kill ?? "").length <= 200, "a tap answer holds 200 characters");
 });
 
 test("taps and replies from any other chat change nothing", async () => {

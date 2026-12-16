@@ -493,6 +493,7 @@ async function main(): Promise<number> {
       case "kill":
         ledger.setState("kill_switch", "on");
         console.log('Kill switch on: no alerts until you run "resume".');
+        console.log("IBKR orders: send /stop to the bridge bot.");
         return 0;
       case "resume":
         ledger.setState("kill_switch", "off");
