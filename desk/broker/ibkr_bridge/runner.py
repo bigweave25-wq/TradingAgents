@@ -58,6 +58,8 @@ class Day:
     every: int = 60
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     warned_still_open: bool = field(default=False)
+    # Why no new tickets are sent today (a mismatch found at startup), or None.
+    hold: str | None = None
 
     @property
     def mode(self) -> str:
@@ -74,7 +76,8 @@ class Day:
             return
         stamp = self.clock()
         for line in run_cycle(self.broker, self.state, self.settings, self.tickets, self.account, stamp,
-                              send=self.send, kill=self.kill(), notify=self.notify, alert=self.alert):
+                              send=self.send, kill=self.kill(), notify=self.notify, alert=self.alert,
+                              hold=self.hold):
             self.say(line, stamp)
 
     def reload_tickets(self) -> None:

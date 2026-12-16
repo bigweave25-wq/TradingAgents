@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from .cycle import tally
+from .model import tally
 
 FINAL = ("done", "expired", "cancelled", "skipped")
 

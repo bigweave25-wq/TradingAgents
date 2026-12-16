@@ -7,11 +7,16 @@ File > Global Configuration > API > Settings: tick "Enable ActiveX and Socket Cl
 
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from ib_async import IB, ExecutionFilter, LimitOrder, MarketOrder, Order, Stock, StopLimitOrder, StopOrder
 
-from .cycle import FillRow, UnknownStock, ref
+from .model import FillRow, OpenOrder, UnknownStock, of_ticket, parse_ref, ref
 from .orders import Bracket
 from .tickets import Ticket
+
+NY = ZoneInfo("America/New_York")
 
 
 def num(value, default: float | None = 0.0) -> float | None:
@@ -101,13 +106,34 @@ class IbBroker:
     def qualify(self, symbol: str) -> None:
         self.contract(symbol)
 
-    def fills(self, ticket_id: str) -> list[FillRow]:
+    def _bridge_fills(self, since: datetime | None = None) -> list[FillRow]:
         out = []
         for f in self.ib.reqExecutions(ExecutionFilter()):
             r = f.execution.orderRef or ""
-            if r.startswith(ticket_id + "|"):
-                side = "BUY" if f.execution.side == "BOT" else "SELL"
-                out.append(FillRow(r, side, num(f.execution.shares), num(f.execution.price), commission_of(f)))
+            if parse_ref(r) is None or (since is not None and f.time is not None and f.time < since):
+                continue
+            side = "BUY" if f.execution.side == "BOT" else "SELL"
+            symbol = f.contract.symbol if f.contract is not None else ""
+            out.append(FillRow(r, side, num(f.execution.shares), num(f.execution.price), commission_of(f), symbol))
+        return out
+
+    def fills(self, ticket_id: str) -> list[FillRow]:
+        return of_ticket(self._bridge_fills(), ticket_id)
+
+    def executions(self) -> list[FillRow]:
+        """Every fill of a bridge order since midnight New York time."""
+        midnight = datetime.now(NY).replace(hour=0, minute=0, second=0, microsecond=0)
+        return self._bridge_fills(since=midnight)
+
+    def open_orders(self) -> list[OpenOrder]:
+        """Every bridge order IBKR still holds, from any client id."""
+        out = []
+        for t in self.ib.reqAllOpenOrders():
+            r = t.order.orderRef or ""
+            if parse_ref(r) is None:
+                continue
+            out.append(OpenOrder(r, t.contract.symbol, t.order.action, num(t.order.totalQuantity),
+                                 t.orderStatus.status, t.order.orderType, num(t.order.lmtPrice, None)))
         return out
 
     def position(self, symbol: str, account: str) -> float:

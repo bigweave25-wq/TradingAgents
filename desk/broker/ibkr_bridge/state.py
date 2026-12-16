@@ -1,7 +1,8 @@
 """The bridge's own ledger (desk/data/broker.db): which tickets it sent, and what became of each.
 
-Every order the bridge sends carries the ticket id as its IBKR order reference, so a rerun never sends a
-ticket twice, and the fills can always be traced back to the desk's idea.
+A ticket is written here ("sending") before its first order goes out, and every order carries the ticket id
+as its IBKR order reference. Before sending, the bridge also asks IBKR for orders and fills under that
+reference, so neither a crash mid-send nor a lost broker.db leads to a second send.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS sent (
   ticket_id TEXT PRIMARY KEY, alert_id TEXT NOT NULL, symbol TEXT NOT NULL, session TEXT NOT NULL,
   account TEXT NOT NULL, mode TEXT NOT NULL, quantity INTEGER NOT NULL, notional REAL NOT NULL,
-  -- sent | working | expired | flat | done | cancelled | skipped (never reached IBKR)
+  -- sending (written before the first order goes out) | sent | working | expired | flat | done
+  -- | cancelled | rejected | skipped (never reached IBKR)
   status TEXT NOT NULL, entry_avg REAL, exit_avg REAL, pnl REAL, note TEXT,
   body TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
@@ -26,7 +28,7 @@ CREATE TABLE IF NOT EXISTS events (
 
 OPEN = ("sent", "working")
 # Rows the bridge still has to finish: orders may be live or shares held.
-UNFINISHED = ("sent", "working", "flat")
+UNFINISHED = ("sending", "sent", "working", "flat")
 
 
 def now() -> str:
@@ -46,8 +48,12 @@ class State:
     def was_sent(self, ticket_id: str) -> bool:
         return self.db.execute("SELECT 1 FROM sent WHERE ticket_id = ?", (ticket_id,)).fetchone() is not None
 
-    def record_sent(self, t, account: str, mode: str, body: str) -> None:
-        self._insert(t, account, mode, body, "sent", None)
+    def record_sent(self, t, account: str, mode: str, body: str, note: str | None = None) -> None:
+        self._insert(t, account, mode, body, "sent", note)
+
+    def record_sending(self, t, account: str, mode: str, body: str) -> None:
+        """Written before the first order goes out, so a crash mid-send can never lead to a second send."""
+        self._insert(t, account, mode, body, "sending", None)
 
     def record_skipped(self, t, account: str, mode: str, note: str) -> None:
         """A ticket that never reached IBKR (an unknown stock): kept so it is not tried again every pass."""

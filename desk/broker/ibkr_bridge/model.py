@@ -1,0 +1,149 @@
+"""What the bridge knows about IBKR, in plain Python: fills, open orders, and the broker it talks to.
+
+Every order the bridge sends carries an IBKR order reference `<ticket id>|<leg>`: e1, t1, s1 for the first
+bracket's entry, target and stop, e2, t2, s2 for the second, and flat for a close. That reference is how the
+bridge finds its own orders and fills again after a restart, even without its ledger.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Protocol
+
+LEG = re.compile(r"^(?:[ets]\d+|flat)$")
+
+# Order states in which an order can no longer fill (or is being cancelled at our request).
+DEAD = frozenset({"PendingCancel", "Cancelled", "ApiCancelled", "Inactive", "Filled"})
+
+
+class UnknownStock(RuntimeError):
+    """IBKR does not know the symbol. The ticket is skipped; nothing was sent."""
+
+
+def ref(ticket_id: str, leg: str) -> str:
+    """The IBKR order reference: the ticket id, a bar, and the leg (e1, t1, s1, e2, ..., flat)."""
+    return f"{ticket_id}|{leg}"
+
+
+def parse_ref(order_ref: str) -> tuple[str, str] | None:
+    """(ticket id, leg) for one of the bridge's order references, None for any other order."""
+    ticket_id, bar, leg = (order_ref or "").rpartition("|")
+    return (ticket_id, leg) if bar and ticket_id and LEG.match(leg) else None
+
+
+@dataclass(frozen=True)
+class FillRow:
+    ref: str
+    action: str  # "BUY" | "SELL"
+    shares: float
+    price: float
+    commission: float = 0.0
+    symbol: str = ""
+
+    @property
+    def leg(self) -> str:
+        parsed = parse_ref(self.ref)
+        return parsed[1] if parsed else ""
+
+
+@dataclass(frozen=True)
+class OpenOrder:
+    ref: str
+    symbol: str
+    action: str
+    quantity: float
+    status: str
+    order_type: str = ""
+    limit: float | None = None
+
+    @property
+    def ticket_id(self) -> str:
+        parsed = parse_ref(self.ref)
+        return parsed[0] if parsed else ""
+
+    @property
+    def leg(self) -> str:
+        parsed = parse_ref(self.ref)
+        return parsed[1] if parsed else ""
+
+    @property
+    def live(self) -> bool:
+        """Still able to fill."""
+        return self.status not in DEAD
+
+
+@dataclass
+class Tally:
+    entry_qty: float
+    exit_qty: float
+    entry_avg: float | None
+    exit_avg: float | None
+    pnl: float
+
+    @property
+    def net(self) -> float:
+        return self.entry_qty - self.exit_qty
+
+
+def tally(fills: list[FillRow], long: bool) -> Tally:
+    open_side = "BUY" if long else "SELL"
+    ins = [f for f in fills if f.action == open_side]
+    outs = [f for f in fills if f.action != open_side]
+    qi, qo = sum(f.shares for f in ins), sum(f.shares for f in outs)
+    vi, vo = sum(f.shares * f.price for f in ins), sum(f.shares * f.price for f in outs)
+    # P&L only means something on the shares that have both an entry and an exit.
+    matched = min(qi, qo)
+    pnl = 0.0
+    if matched and qi and qo:
+        pnl = (vo / qo - vi / qi) * matched * (1 if long else -1)
+    pnl -= sum(f.commission for f in fills)
+    return Tally(qi, qo, vi / qi if qi else None, vo / qo if qo else None, round(pnl, 2))
+
+
+def of_ticket(items, ticket_id: str) -> list:
+    """The fills or open orders that belong to one ticket."""
+    return [x for x in items if (parse_ref(x.ref) or ("",))[0] == ticket_id]
+
+
+@dataclass
+class AtIbkr:
+    """One look at IBKR: the bridge's open orders, and its fills since midnight New York time."""
+
+    orders: list[OpenOrder]
+    fills: list[FillRow]
+
+    @classmethod
+    def read(cls, broker: "Broker") -> "AtIbkr":
+        return cls(broker.open_orders(), broker.executions())
+
+    def ticket_ids(self) -> set[str]:
+        return {p[0] for x in [*self.orders, *self.fills] if (p := parse_ref(x.ref))}
+
+    def knows(self, ticket_id: str) -> bool:
+        """IBKR has orders or fills for this ticket: it was sent already, whatever the bridge's ledger says."""
+        return bool(of_ticket(self.fills, ticket_id) or [o for o in of_ticket(self.orders, ticket_id) if o.live])
+
+    def day_totals(self) -> tuple[int, float]:
+        """Tickets sent today and their entry dollars, as IBKR sees them: entry fills plus live entry orders."""
+        entries = {}
+        for f in self.fills:
+            if f.leg.startswith("e"):
+                tid = parse_ref(f.ref)[0]
+                entries[tid] = entries.get(tid, 0.0) + f.shares * f.price
+        for o in self.orders:
+            if o.leg.startswith("e") and o.live:
+                entries[o.ticket_id] = entries.get(o.ticket_id, 0.0) + o.quantity * (o.limit or 0.0)
+        return len(entries), sum(entries.values())
+
+
+class Broker(Protocol):
+    def qualify(self, symbol: str) -> None: ...  # raises UnknownStock
+    def place(self, t, brackets: list, account: str) -> list[int]: ...
+    def cancel(self, ticket_id: str, entries_only: bool) -> int: ...
+    def fills(self, ticket_id: str) -> list[FillRow]: ...
+    def executions(self) -> list[FillRow]: ...  # every bridge fill IBKR reports for today
+    def open_orders(self) -> list[OpenOrder]: ...  # every open bridge order
+    def position(self, symbol: str, account: str) -> float: ...
+    def session_open(self, symbol: str, session: str) -> float | None: ...
+    def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str) -> None: ...

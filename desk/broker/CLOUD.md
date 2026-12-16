@@ -119,6 +119,11 @@ the next morning's ledger. A tap during the day reaches the server only through 
 
 If the morning scan fails or is late past 9:25, the bridge trades nothing that day and tells you why.
 
+If the bridge crashes, systemd starts it again after a minute (at most 5 times in 30 minutes). A restart never
+sends a ticket twice: each ticket is written down before it is sent, and IBKR is asked for the ticket's
+orders and fills before any send. At startup the bridge compares IBKR with its own records. If they
+disagree, it sends no new tickets that day, keeps managing what it already sent, and tells you in Telegram.
+
 ## Updating, and the weekly login
 
 - New code: `cd ~/TradingAgents && git pull` (the bridge picks it up the next morning). To update IB Gateway:
@@ -140,5 +145,6 @@ first. Then set `TRADING_MODE=live` and your live username in `cloud/.env`, put 
 ## When the MacBook arrives
 
 Either keep the server (simplest: nothing to keep awake), or run the same `docker compose up -d` on the Mac
-with Docker Desktop, or just use TWS there as in [README.md](README.md). Run the bridge in one place only:
-two bridges on one account would each send the day's tickets.
+with Docker Desktop, or just use TWS there as in [README.md](README.md). Run the bridge in one place only.
+A lock file stops a second bridge on the same computer, and each ticket is checked against IBKR before it is
+sent, but two computers each running the bridge on one account is still a bad idea.

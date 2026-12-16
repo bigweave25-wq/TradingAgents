@@ -1,14 +1,15 @@
-"""A fake IBKR for the tests: records what the bridge asks for and answers from plain dicts."""
+"""A fake IBKR for the tests: records what the bridge asks for and answers from plain lists and dicts."""
 
 from __future__ import annotations
 
-from ibkr_bridge.cycle import FillRow, UnknownStock
+from ibkr_bridge.model import FillRow, OpenOrder, UnknownStock, of_ticket, parse_ref
 
 
 class FakeBroker:
     def __init__(self):
         self.placed, self.cancelled, self.closed = [], [], []
         self.fill_rows: dict[str, list[FillRow]] = {}
+        self.orders: list[OpenOrder] = []
         self.positions: dict[str, float] = {}
         self.opens: dict[str, float] = {}
         self.unknown: set[str] = set()
@@ -30,15 +31,40 @@ class FakeBroker:
     def place(self, t, brackets, account):
         self._maybe_fail("place")
         self.placed.append((t.id, brackets, account))
+        for i, b in enumerate(brackets, 1):
+            for leg in b.legs:
+                self.orders.append(OpenOrder(f"{t.id}|{leg.role[0]}{i}", t.symbol, leg.action, leg.quantity,
+                                             "PreSubmitted", leg.order_type, leg.limit))
         return list(range(len(brackets) * 3))
 
     def cancel(self, ticket_id, entries_only):
         self.cancelled.append((ticket_id, entries_only))
-        return 1
+        mine = of_ticket(self.orders, ticket_id)
+        if entries_only:
+            # Cancelling an unfilled entry cancels its target and stop with it.
+            brackets = {o.leg[1:] for o in mine if o.leg.startswith("e")}
+            gone = [o for o in mine if o.leg[1:] in brackets]
+        else:
+            gone = mine
+        self.orders = [o for o in self.orders if o not in gone]
+        return len(gone)
 
     def fills(self, ticket_id):
         self._maybe_fail("fills:" + ticket_id)
         return self.fill_rows.get(ticket_id, [])
+
+    def executions(self):
+        return [f for rows in self.fill_rows.values() for f in rows]
+
+    def open_orders(self):
+        return list(self.orders)
+
+    def fill(self, ticket_id, leg, action, shares, price, commission=0.0):
+        """A fill at IBKR: the fill row, and the filled order leaves the open orders."""
+        parsed = parse_ref(f"{ticket_id}|{leg}")
+        assert parsed
+        self.fill_rows.setdefault(ticket_id, []).append(FillRow(f"{ticket_id}|{leg}", action, shares, price, commission))
+        self.orders = [o for o in self.orders if o.ref != f"{ticket_id}|{leg}"]
 
     def position(self, symbol, account):
         return self.positions.get(symbol, 0.0)

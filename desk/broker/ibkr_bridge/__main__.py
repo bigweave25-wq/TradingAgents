@@ -25,7 +25,9 @@ from .orders import brackets_for, describe
 from .safety import Refusal, choose_account, paper_record_problems, ticket_problems
 from .settings import load_settings
 from .state import State
-from .runner import EXIT_NO_CONNECTION, EXIT_NO_LEDGER, EXIT_REFUSED, Day
+from .lock import AlreadyRunning, single_bridge
+from .reconcile import reconcile
+from .runner import EXIT_ALREADY_RUNNING, EXIT_NO_CONNECTION, EXIT_NO_LEDGER, EXIT_REFUSED, Day
 from .tickets import desk_kill_switch, load_from_desk, load_from_json
 
 
@@ -92,6 +94,13 @@ def main(argv: list[str] | None = None) -> int:
             print("  -> " + ("already sent" if state.was_sent(t.id) else ("SKIP: " + "; ".join(why) if why else "would send")))
         return 0
 
+    if args.send and args.command in ("cycle", "run"):
+        try:
+            lock = single_bridge(settings.path("state_db").with_suffix(".lock"))  # noqa: F841  (held until exit)
+        except AlreadyRunning as e:
+            print(f"REFUSED: {e}")
+            return EXIT_ALREADY_RUNNING
+
     from .ib import IbBroker  # imported here so `tickets` and `status` work without ib_async installed
 
     try:
@@ -139,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
 
         day = Day(broker, state, settings, account, session, tickets, args.send, notify, alert,
                   kill=lambda: _kill(settings), load_tickets=load, every=args.every)
+        day.hold = startup_check(broker, state, settings, account, session, tickets, send=args.send, notify=notify)
         if args.command == "cycle":
             day.one_pass()
             return 0
@@ -155,6 +165,24 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         state.close()
         broker.close_connection()
+
+
+def startup_check(broker, state, settings, account, session, tickets, *, send, notify) -> str | None:
+    """Compares IBKR with the bridge's ledger. Returns why new tickets are on hold today, or None."""
+    found = reconcile(broker, state, settings, account, session, tickets, send=send)
+    mode = settings["mode"].upper()
+    for note in found.notes:
+        print(note)
+        notify(f"[{mode} IBKR] {note}")
+    if not found.mismatches:
+        return None
+    for m in found.mismatches:
+        print(f"MISMATCH: {m}")
+        if send:
+            state.log("mismatch", m)
+    notify(f"[{mode} IBKR] MISMATCH between IBKR and the bridge's ledger. No new tickets today; what was sent is"
+           " still managed. Check IBKR Mobile:\n- " + "\n- ".join(found.mismatches))
+    return "IBKR and the bridge's ledger disagree (see the MISMATCH lines above)"
 
 
 def _pull(settings, env, session, wait_until) -> int:

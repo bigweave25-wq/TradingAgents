@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from fakes import FakeBroker  # noqa: E402
 from ibkr_bridge.cycle import FillRow, run_cycle, tally  # noqa: E402
+from ibkr_bridge.model import OpenOrder  # noqa: E402
 from ibkr_bridge.orders import brackets_for  # noqa: E402
 from ibkr_bridge.safety import Refusal, choose_account, ticket_problems  # noqa: E402
 from ibkr_bridge.settings import LIVE_PHRASE, load_settings  # noqa: E402
@@ -362,3 +363,120 @@ def test_the_day_loop_outlives_a_failing_pass(settings, tickets):
     assert len(naps) >= 2  # it went round again after the failed pass
     assert sum("gateway restarting" in m for m in sent) == 1
     state.close()
+
+
+# --- never send twice (B4) -----------------------------------------------------------------------------
+
+
+def test_a_row_is_written_before_the_first_order_goes_out(settings, tickets):
+    b = FakeBroker()
+    seen = []
+    real_place = b.place
+
+    def place(t, brackets, account):
+        state = State(settings.path("state_db"))
+        seen.append(state.rows(SESSION)[-1]["status"])
+        state.close()
+        return real_place(t, brackets, account)
+
+    b.place = place
+    cycle(b, settings, tickets[:1], at(9, 0))
+    assert seen == ["sending"]
+
+
+def test_a_crash_mid_send_is_never_sent_again(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    b.fail["place"] = ConnectionError("socket dropped mid-send")
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fail.clear()
+    # The first bracket did reach IBKR before the drop.
+    b.orders.append(OpenOrder(aapl.id + "|e1", "AAPL", "BUY", 12, "PreSubmitted", "STP LMT", 100.5))
+    lines = cycle(b, settings, tickets[:1], at(9, 1))
+    assert b.placed == []
+    assert any("reached IBKR" in line for line in lines)
+    state = State(settings.path("state_db"))
+    assert state.rows(SESSION)[0]["status"] == "sent"
+    state.close()
+
+
+def test_a_crash_mid_send_with_nothing_at_ibkr_is_closed_out(settings, tickets):
+    b = FakeBroker()
+    b.fail["place"] = ConnectionError("socket dropped before the first order")
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fail.clear()
+    cycle(b, settings, tickets[:1], at(9, 1))
+    assert b.placed == []
+    state = State(settings.path("state_db"))
+    assert state.rows(SESSION)[0]["status"] == "rejected"
+    state.close()
+
+
+def test_a_lost_ledger_does_not_resend_what_ibkr_already_has(settings, tickets):
+    b = FakeBroker()
+    cycle(b, settings, tickets, at(9, 0))
+    assert len(b.placed) == 2
+    settings.path("state_db").unlink()  # broker.db lost
+    lines = cycle(b, settings, tickets, at(9, 5))
+    assert len(b.placed) == 2
+    assert sum("already at IBKR" in line for line in lines) == 2
+
+
+def test_day_caps_count_what_ibkr_shows(settings, tickets):
+    b = FakeBroker()
+    for i in range(3):  # three other tickets were sent and filled today, but the ledger does not have them
+        b.fill(f"ticket:x{i}", "e1", "BUY", 10, 50.0)
+    lines = cycle(b, settings, tickets[:1], at(9, 0))
+    assert b.placed == []
+    assert any("tickets are already sent" in line for line in lines)
+
+
+def test_startup_mismatch_holds_new_tickets(settings, tickets):
+    from ibkr_bridge.reconcile import reconcile
+
+    b = FakeBroker()
+    b.orders.append(OpenOrder("ticket:old-unknown|s1", "MSFT", "SELL", 10, "Submitted", "STP"))
+    state = State(settings.path("state_db"))
+    found = reconcile(b, state, settings, "DU1", SESSION, tickets, send=True)
+    assert len(found.mismatches) == 1 and "does not know" in found.mismatches[0]
+    lines = run_cycle(b, state, settings, tickets, "DU1", at(9, 0), send=True, kill=False, hold="mismatch")
+    assert b.placed == [] and any("on hold" in line for line in lines)
+    state.close()
+
+
+def test_startup_flags_a_position_smaller_than_the_tickets_fills(settings, tickets):
+    from ibkr_bridge.reconcile import reconcile
+
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.positions["AAPL"] = 0  # someone sold them outside the bridge
+    state = State(settings.path("state_db"))
+    found = reconcile(b, state, settings, "DU1", SESSION, tickets[:1], send=True)
+    assert any("AAPL" in m for m in found.mismatches)
+    b.positions["AAPL"] = 112  # the ticket's 12 plus 100 of your own: fine
+    assert reconcile(b, state, settings, "DU1", SESSION, tickets[:1], send=True).mismatches == []
+    state.close()
+
+
+def test_startup_adopts_todays_ticket_found_at_ibkr(settings, tickets):
+    from ibkr_bridge.reconcile import reconcile
+
+    b = FakeBroker()
+    aapl = tickets[0]
+    b.orders.append(OpenOrder(aapl.id + "|e1", "AAPL", "BUY", 12, "PreSubmitted", "STP LMT", 100.5))
+    state = State(settings.path("state_db"))
+    found = reconcile(b, state, settings, "DU1", SESSION, tickets, send=True)
+    assert found.mismatches == [] and state.was_sent(aapl.id)
+    state.close()
+
+
+def test_only_one_bridge_at_a_time(tmp_path):
+    from ibkr_bridge.lock import AlreadyRunning, single_bridge
+
+    first = single_bridge(tmp_path / "broker.lock")
+    with pytest.raises(AlreadyRunning):
+        single_bridge(tmp_path / "broker.lock")
+    first.close()
+    single_bridge(tmp_path / "broker.lock").close()

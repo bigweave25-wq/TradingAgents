@@ -99,7 +99,8 @@ is the one step that needs the bridge running: keep the PC awake until then, or 
 | Per day                  | $25,000 of new entries                                                                                          |
 | Shorts                   | off (`allow_short`): a cash account cannot short                                                                |
 | Plans a bracket can't do | skipped: open-anchored entries, trailing or time exits, half size on gaps                                       |
-| Repeats                  | each ticket is sent once; every order carries the ticket id as its IBKR order reference                         |
+| Repeats                  | each ticket is sent once: written to the ledger before sending, and checked against IBKR's orders and fills     |
+| One bridge               | a lock file stops a second bridge on the same computer; at startup IBKR is compared with the ledger             |
 
 The desk's own Risk Desk (0.5% risk a trade, daily and weekly stops, losing-streak pause, earnings
 blackout, and so on) has already sized and filtered every ticket before the bridge sees it.

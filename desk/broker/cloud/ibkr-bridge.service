@@ -2,10 +2,18 @@
 Description=IBKR bridge: one trading day
 After=network-online.target docker.service
 Wants=network-online.target
+# At most 5 restarts in 30 minutes; after that it stays down and the heartbeat warns you.
+StartLimitIntervalSec=1800
+StartLimitBurst=5
 
 [Service]
 Type=simple
 User=trader
 ExecStart=/home/trader/TradingAgents/desk/broker/cloud/bridge-day.sh
-# Never restart on its own mid-day: a crash is reported by the heartbeat timer instead.
-Restart=no
+# Restart after a crash. A restart never sends a ticket twice: the bridge writes each ticket to its ledger
+# before sending, checks IBKR for the ticket's orders and fills before any send, and holds new tickets when
+# IBKR and its ledger disagree. Deliberate stops are not restarted: 3 refused, 4 no ledger, 5 another
+# bridge is running, 6 stopped 30 minutes past the out-by time.
+Restart=on-failure
+RestartSec=60
+RestartPreventExitStatus=3 4 5 6
