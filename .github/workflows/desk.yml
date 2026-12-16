@@ -25,6 +25,8 @@ name: Desk alerts
 #   HEALTHCHECK_URL_SCAN, HEALTHCHECK_URL_REVIEW   two more checks, pinged only by the morning scan and
 #                        only by the after-close review (at /fail when the run failed or came too late).
 #                        Their weekday schedules in Healthchecks: see desk/README.md.
+# The morning scan and the weekly report read Quinn's picks and report from the quant desk's encrypted
+# store (quant.yml, with the same LEDGER_BACKUP_PASSPHRASE); without them they carry on as before.
 #
 # Pages: Settings > Pages > Source: GitHub Actions. The dashboard shows only what the desk computes from
 # market data (ideas, levels, results); never taps, notes or secrets.
@@ -244,6 +246,30 @@ jobs:
           steps.ledger.outputs.cache-matched-key == '' && steps.oldcache.outputs.cache-matched-key == '' &&
           steps.backup.outputs.restored != 'yes'
         run: echo "::warning::No saved ledger or backup found, so this run starts a new one."
+
+      # Quinn's picks for the morning scan, and the top of its weekly report for the league report: read
+      # from the quant desk's own encrypted store (quant.yml), never saved by the desk. Missing picks are a
+      # line in the run log, and the desk carries on without them.
+      - name: Restore the quant picks
+        id: quant
+        if: >-
+          github.event_name != 'push' && (needs.gate.outputs.command == 'scan' ||
+          needs.gate.outputs.command == 'weekly' || inputs.command == 'scan' || inputs.command == 'weekly')
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/quant-vault
+          key: quant-vault-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: quant-vault-
+      - name: Open the quant picks
+        if: steps.quant.outputs.cache-matched-key != ''
+        continue-on-error: true
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: .github/scripts/ledger-vault.sh unpack desk/quant-state desk/quant-vault
+      - name: Note missing quant picks
+        if: steps.quant.outcome == 'success' && steps.quant.outputs.cache-matched-key == ''
+        run: echo "No quant picks saved yet (quant.yml), so the desk carries on without them."
 
       - name: Run the desk
         id: run

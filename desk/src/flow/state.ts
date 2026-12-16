@@ -1,3 +1,4 @@
+import { QUANT_HOLD_DAYS, QUANT_RECIPE } from "../agents/quinn.ts";
 import { bucketOf } from "../core/buckets.ts";
 import { nextTradingDay } from "../core/calendar.ts";
 import { newYorkNow, weekStart } from "../core/clock.ts";
@@ -16,8 +17,12 @@ import { watchPingsOn } from "./watchList.ts";
  * account: vetoed and shadow ideas are graded too, but nobody would have traded them. Every bucket's
  * alerts count toward the account and its daily and weekly stops; moonshots have their own alert budget.
  */
-/** A council pick carries its hold in its id ("council-h3"); everything else is a day trade. */
-const councilHold = (recipeId: string) => Number(/^council-h(\d+)$/.exec(recipeId)?.[1] ?? 1);
+/**
+ * A council pick carries its hold in its id ("council-h3"), a quant pick ("quant@v1") holds
+ * QUANT_HOLD_DAYS sessions; everything else is a day trade.
+ */
+const councilHold = (recipeId: string) =>
+  QUANT_RECIPE.test(recipeId) ? QUANT_HOLD_DAYS : Number(/^council-h(\d+)$/.exec(recipeId)?.[1] ?? 1);
 
 /** The hold sessions after `basedOn`: the last one a position from that plan is still on. */
 function lastSession(basedOn: string, holdDays: number): string {

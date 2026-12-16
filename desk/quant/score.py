@@ -68,6 +68,26 @@ def picks_for(lab: Lab, formula: dict, d: int, top: int, atr: np.ndarray) -> lis
     return out
 
 
+def _num(x, nd=4):
+    return round(float(x), nd) if isinstance(x, (int, float)) and np.isfinite(x) else None
+
+
+def honest_stats(formula: dict) -> dict:
+    """The formula's honest numbers for the desk's app feed: aggregates only, never a ticker."""
+    s = formula.get("stats") or {}
+    wf, ho, bs, rnd, live = (s.get(k) or {} for k in ("walk_forward", "holdout", "bootstrap", "random", "live"))
+    return dict(
+        walkForward=dict(trades=int(wf.get("n") or 0), avgR=_num(wf.get("avg")), winRate=_num(wf.get("win")),
+                         vsRandomR=_num(wf.get("vs_random"))) if wf else None,
+        holdout=dict(trades=int(ho.get("n") or 0), avgR=_num(ho.get("avg")), **{"from": ho.get("first")}, to=ho.get("last"))
+        if ho else None,
+        badYearR=_num(bs.get("p05_R"), 2),
+        yearsUp=_num(bs.get("share_years_up")),
+        randomAsGood=_num(rnd.get("share_random_as_good")),
+        live=dict(trades=int(live.get("n") or 0), avgR=_num(live.get("avg"))) if live else None,
+    )
+
+
 def run(bars, state_dir, out=None, date=None, top=None, log=print) -> dict:
     st = State(state_dir)
     champ, shadow = st.get("champion"), st.get("shadow")
@@ -86,7 +106,7 @@ def run(bars, state_dir, out=None, date=None, top=None, log=print) -> dict:
                universe="liquid stocks (price >= $5, 50-day dollar volume >= $5M) with at least one entry signal",
                candidates=int(lab.day_start[d + 1] - lab.day_start[d]),
                picks=picks_for(lab, champ, d, k, atr),
-               shadow=None, shadow_picks=[])
+               shadow=None, shadow_picks=[], stats=honest_stats(champ))
     if champ["status"] == "benched":
         res["warning"] = "the champion is benched: its live results fell below its floor; do not act on these picks"
     if shadow:

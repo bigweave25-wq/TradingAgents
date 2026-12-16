@@ -6,6 +6,12 @@ coverage/
 dist-bin/
 desk/data/
 desk/vault/
+# The quant desk's state and price history (licensed data): kept only encrypted, in caches (quant.yml)
+desk/quant-state/
+desk/quant-vault/
+desk/quant-bars/
+desk/quant-bars.new/
+desk/quant-bars-vault/
 
 # Local secrets: never commit
 .env.*

@@ -1,8 +1,9 @@
 # Copyright 2026 Tauric Research
 # SPDX-License-Identifier: Apache-2.0
 #
-# The desk's own tests and the IBKR bridge's tests, on every pull request and every push to main, so
-# "the tests pass" is checked by CI and not only claimed. The paper-only guard test runs first.
+# The desk's own tests, the IBKR bridge's tests and the quant desk's tests, on every pull request and
+# every push to main, so "the tests pass" is checked by CI and not only claimed. The paper-only guard
+# test runs first.
 name: Tests
 
 on:
@@ -53,3 +54,20 @@ jobs:
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
       - run: python3 -m pip install -r desk/broker/requirements.txt pytest
       - run: python3 -m pytest -q desk/broker/tests
+
+  quant:
+    name: Quant desk tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m pip install -q -r desk/quant/requirements.txt
+      # Synthetic bars only (desk/quant/tests): no market data, no keys.
+      - run: python3 -m pytest -q quant/tests
+        working-directory: desk

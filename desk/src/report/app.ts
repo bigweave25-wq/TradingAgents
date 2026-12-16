@@ -6,6 +6,7 @@ import type { MonthCard } from "./monthCard.ts";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { QUANT_RECIPE, type QuantStats, type QuantSummary } from "../agents/quinn.ts";
 import { bucketOf } from "../core/buckets.ts";
 import { nextTradingDay, outByFor } from "../core/calendar.ts";
 import { DESK_ROOT } from "../core/config.ts";
@@ -105,6 +106,21 @@ export interface AppFeed {
   journal: JournalFeed | null;
   /** The watch list's ping rules. Which stocks are asked about or watched stays in Telegram: this file is public. */
   watch: AppWatch;
+  /**
+   * Quinn, the quant desk: its formula's status and honest numbers (walk-forward, holdout, Monte Carlo,
+   * random picks, as desk/quant measured them) and the desk's own grades of its picks. Aggregates only,
+   * never a ticker. Null until the morning scan has read a picks file.
+   */
+  quant: AppQuant | null;
+}
+
+export interface AppQuant {
+  version: number;
+  status: string;
+  trainedThrough: string;
+  stats: QuantStats | null;
+  /** The desk's own grades of the quant picks (shadow and alerted), worst case. */
+  desk: { graded: number; avgR: number | null; winRate: number | null };
 }
 
 export interface AppWatch {
@@ -116,6 +132,8 @@ export interface AppWatch {
 /** One line on each desk member, for the How it's doing screen. */
 export const AGENT_ABOUT: Record<string, string> = {
   rico: "Rico hunts breakouts and pullbacks on liquid stocks: patient, rule-bound, cuts losers fast.",
+  quinn:
+    "Quinn, the quant desk, ranks the whole market with a formula that must prove every change on data it never saw.",
   mo: "Mo scouts moonshots from Reddit buzz and short interest: high risk, small size on purpose.",
   hank: "Hank reads the market's mood from SPY and tilts the desk with the trend.",
   ivan: "Ivan argues the case against every alert, so nothing goes out unchallenged.",
@@ -187,6 +205,8 @@ export interface AppInput {
   topPicks?: Readonly<Record<string, string>>;
   /** Last month's report card (report/monthCard.ts). */
   monthCard?: MonthCard | null;
+  /** The quant desk's latest numbers, as the morning scan saved them (agents/quinn.ts). */
+  quant?: QuantSummary | null;
   now?: Date;
 }
 
@@ -313,6 +333,18 @@ export function appFeed(input: AppInput): AppFeed {
     },
     health: input.health
       ? { nextUpdateBy: input.health.nextUpdateBy, problems: [...input.health.problems] }
+      : null,
+    quant: input.quant
+      ? (() => {
+          const s = stats(input.graded.filter((g) => QUANT_RECIPE.test(g.proposal.recipeId)));
+          return {
+            version: input.quant.version,
+            status: input.quant.status,
+            trainedThrough: input.quant.trainedThrough,
+            stats: input.quant.stats,
+            desk: { graded: s.graded, avgR: s.avgR, winRate: s.winRate },
+          };
+        })()
       : null,
   };
 }

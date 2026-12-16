@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chiefHealth, healthLine, noteDataOutage, sendWarnings } from "./agents/chief.ts";
 import { lastMoonshots, moonshotRecipe, scoutMoonshots } from "./agents/moonshot.ts";
+import { QUANT_SUMMARY_KEY, type QuantSummary, quantWeekly } from "./agents/quinn.ts";
 import { writeRule } from "./agents/ruleWriter.ts";
 import { lastScout, type ScoutLead, scout, scoutText } from "./agents/scout.ts";
 import {
@@ -536,6 +537,13 @@ async function main(): Promise<number> {
                 return null;
               }
             })(),
+            quant: (() => {
+              try {
+                return JSON.parse(ledger.getState(QUANT_SUMMARY_KEY) ?? "null") as QuantSummary | null;
+              } catch {
+                return null;
+              }
+            })(),
           }),
         );
         console.log(`Dashboard written to ${join(dir, "index.html")}, phone app to ${join(dir, "app")}`);
@@ -629,6 +637,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
       for (const f of v.flips ?? []) console.log(`    would flip it: ${f}`);
     }
   }
+  if (result.quant) console.log(`\nQuinn: ${result.quant.note}.`);
   const notes = [
     result.moonshotIdeas ? `${result.moonshotIdeas} moonshot setups found` : "",
     result.shadow ? `${result.shadow} challenger ideas logged in shadow` : "",
@@ -1175,6 +1184,12 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   const yard = await yardsticks(ledger, config);
   console.log(`\n${yard}`);
   weekly.add(yard);
+  // Quinn, the quant desk: the top of its own weekly report (desk/quant writes it each Saturday).
+  const quant = quantWeekly(config);
+  if (quant) {
+    console.log(`\n${quant}`);
+    weekly.add(quant);
+  }
   if (desk)
     await phone.send("weekly league report", () =>
       weekly.flush("WEEKLY LEAGUE REPORT", (t) => desk.bot.send(desk.chatId, t)),

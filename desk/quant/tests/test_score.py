@@ -24,6 +24,11 @@ def test_score_output_shape(state, bars, tmp_path):
         assert p["band"] and p["band_avg_r"] is not None and 0 <= p["band_win"] <= 1
         assert 1 <= len(p["top_reasons"]) <= 3 and {"feature", "contribution"} <= set(p["top_reasons"][0])
     assert os.path.exists(os.path.join(state, "scores", res["session"] + ".json"))
+    # The honest numbers the desk's app feed shows: aggregates only, no tickers.
+    st = res["stats"]
+    assert st["walkForward"]["trades"] > 0 and st["walkForward"]["avgR"] is not None
+    assert st["holdout"]["trades"] >= 0 and {"badYearR", "yearsUp", "randomAsGood", "live"} <= set(st)
+    assert not any(p["symbol"] in json.dumps(st) for p in res["picks"])
 
 
 def test_score_on_a_past_date(state, bars):

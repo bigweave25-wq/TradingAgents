@@ -36,6 +36,17 @@ python -m pytest quant/tests                # the test suite (synthetic data, ~1
 `desk/data/` is git-ignored, so `data/quant` keeps the state out of the repository. Bars are licensed
 data: never commit them, or anything in `cache/`.
 
+**On GitHub Actions** (`.github/workflows/quant.yml`) the state is `desk/quant-state` and the bars
+`desk/quant-bars` (both git-ignored), and `score --out quant-state/picks.json` writes the file the desk's
+morning scan reads (`quant.picksPath` in `desk/config/desk.json`; the desk reads `report.md` beside it for
+the weekly report). Saturday 06:41 UTC runs `improve` then `score` on freshly fetched bars; Tuesday to
+Saturday 01:19 UTC runs `score` after a short bar update (`.github/scripts/quant-bars.py`). Between runs
+the state (without `cache/`) and the bars are cached only encrypted with `LEDGER_BACKUP_PASSPHRASE`, and
+the state is backed up weekly as an encrypted artifact, so `tries.jsonl` is never quietly reset. Each
+`score` output also carries `stats`: the champion's walk-forward, holdout, Monte Carlo, random-pick and
+live numbers (aggregates only) for the desk's app feed. How the desk records and grades the picks (in
+shadow by default): desk/README.md, "Quinn, the quant desk".
+
 - `improve --max-tries N` (default 12) caps the challengers per run. `--only add:clv10,exit:chand` tries
   exactly those (for diagnosis; they still count as tries).
 - On the full market (1,524 symbols, 2016 to 2026, 1.77 million candidate ideas) a first run takes about

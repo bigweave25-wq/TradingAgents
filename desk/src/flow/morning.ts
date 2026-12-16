@@ -1,6 +1,15 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CaseAgainst, caseAgainst, caseLine, type IvanOptions } from "../agents/ivan.ts";
+import {
+  QUANT_ALERT_STATUSES,
+  QUANT_SUMMARY_KEY,
+  quantPaths,
+  quantProposal,
+  quantRecipeId,
+  quantSummary,
+  readQuantPicks,
+} from "../agents/quinn.ts";
 import { ricoPropose } from "../agents/rico.ts";
 import { type Bucket, INTRADAY_SUFFIX } from "../core/buckets.ts";
 import {
@@ -26,7 +35,7 @@ import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts"
 import { flips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
-import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
+import { type DeskState, type RiskRuling, rule, ruleMoonshot, shortsOff } from "../risk/riskDesk.ts";
 import { settledCashLine } from "../risk/settled.ts";
 import { formatAlert } from "./alert.ts";
 import { MIN_GRADED, recipeRecord } from "./record.ts";
@@ -64,6 +73,8 @@ export interface ScanResult {
   moonshotIdeas: number;
   /** The council's shadow run (lab/council.ts), when it has members. */
   council?: CouncilRun | null;
+  /** Quinn's picks this run (agents/quinn.ts), when the quant block is on in desk.json. */
+  quant?: QuantRun | null;
   /**
    * Set when the scan ran too late to plan today's session (past the last entry time, before today's
    * bar is final): grading and settling still ran, but no idea was made. GitHub can deliver a timed
@@ -324,6 +335,27 @@ export async function morningScan(opts: {
     open.push(proposal);
   }
 
+  // Quinn, the quant desk: its picks for this session, after Rico's ideas have had the day's budget.
+  if (config.quant?.enabled)
+    result.quant = await quinnScan({
+      ledger,
+      config,
+      adapter,
+      now,
+      state,
+      regime,
+      result,
+      ...(opts.ai ? { ai: opts.ai } : {}),
+      provider,
+      bars,
+      linkBars,
+      open,
+      runId,
+      session,
+      holdOf,
+      scan: result,
+    });
+
   // The council: the strategy lab's survivors vote in shadow on the same bars.
   result.council = councilScan({ ledger, config, bars, runId, session });
 
@@ -398,15 +430,156 @@ export async function morningScan(opts: {
       open.push(proposal);
     }
   }
+  const quantShadow = result.quant?.shadow ?? 0;
   ledger.finishRun(
     runId,
-    result.alerts.length + result.vetoed.length + result.shadow === 0
+    result.alerts.length + result.vetoed.length + result.shadow + quantShadow === 0
       ? "ran: no ideas today"
-      : `${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.shadow} shadow`,
+      : `${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.shadow} shadow${quantShadow ? `, ${quantShadow} quant in shadow` : ""}`,
   );
 
   result.alertFile = writeAlertFile(opts.alertsDir, session, ledger.alertsFor(session), result);
   return result;
+}
+
+/** What the morning scan did with Quinn's picks file. */
+export interface QuantRun {
+  /** One line for the run log: what was read, or why the picks were skipped. */
+  note: string;
+  version: number | null;
+  status: string | null;
+  /** Picks recorded and graded in shadow, never alerted. */
+  shadow: number;
+  alerts: number;
+  vetoed: number;
+  /** Picks already logged by an earlier scan of the same session. */
+  repeats: number;
+}
+
+/**
+ * Quinn's picks for the session after `session` (agents/quinn.ts). A missing, unreadable or stale picks
+ * file is a line in the run log, never a failed scan. With `quant.alerts` false (the default), or while
+ * the formula is not proven, every pick is recorded and graded in shadow, as challengers' ideas are:
+ * never alerted, never ticketed. Otherwise a pick goes through the Risk Desk (the shorts switch, the
+ * quant hold against the overnight limit, every other rule), Hank's market mood and the linked-trade
+ * check, and an approved one takes the same alert path as Rico's ideas.
+ */
+async function quinnScan(
+  ctx: AlertContext & {
+    provider: DailyBarsProvider;
+    bars: ReadonlyMap<string, readonly Bar[]>;
+    linkBars: ReadonlyMap<string, readonly Bar[]>;
+    open: Position[];
+    runId: string;
+    session: string;
+    holdOf: (recipeId: string) => number;
+    scan: ScanResult;
+  },
+): Promise<QuantRun> {
+  const { ledger, config, now, state, regime, provider, bars, linkBars, open, runId, session, holdOf } = ctx;
+  const q = config.quant;
+  const paths = quantPaths(config);
+  const run: QuantRun = {
+    note: "",
+    version: null,
+    status: null,
+    shadow: 0,
+    alerts: 0,
+    vetoed: 0,
+    repeats: 0,
+  };
+  if (!q || !paths) return { ...run, note: "the quant desk is off" };
+  const read = readQuantPicks(paths.picks);
+  if (!read.file) return { ...run, note: `${read.note}; carrying on without them` };
+  const file = read.file;
+  run.version = file.version;
+  run.status = file.status;
+  // The champion's honest numbers for the app feed, whatever session the picks are for.
+  ledger.setState(QUANT_SUMMARY_KEY, JSON.stringify(quantSummary(file)));
+  if (file.session !== session)
+    return {
+      ...run,
+      note: `the quant picks are for the session after ${file.session}, but this scan plans the session after ${session}: stale, skipped`,
+    };
+  const alerting = q.alerts && QUANT_ALERT_STATUSES.has(file.status);
+  const shadowWhy = !q.alerts
+    ? "quant.alerts is off"
+    : `the formula's status is ${file.status}: only a proven one may alert`;
+  const recipeId = quantRecipeId(file.version);
+  const errors = ctx.scan.dataErrors;
+  for (const pick of file.picks.slice(0, q.maxPerDay)) {
+    if (alreadyPlanned(ledger, { recipeId, symbol: pick.symbol, basedOn: session })) {
+      run.repeats++;
+      continue;
+    }
+    let series: readonly Bar[] | null = bars.get(pick.symbol) ?? null;
+    if (!series) {
+      try {
+        const loaded = completedBars(await provider.dailyBars(pick.symbol), now);
+        if (loaded.at(-1)?.date === session) series = loaded;
+        else errors.push(`${pick.symbol} (quant): no bar for ${session}`);
+      } catch (error) {
+        if (!(error instanceof DataError)) throw error;
+        errors.push(`${pick.symbol} (quant): ${error.message}`);
+      }
+    }
+    const proposal = quantProposal(file, pick, runId, series);
+    const ruling = rule(proposal, state, config, holdOf(proposal.recipeId));
+    if (!alerting) {
+      const noShorts = proposal.side === "short" ? shortsOff(config) : null;
+      ledger.addProposal(proposal, ruling.shares, "shadow");
+      ledger.addVerdict({
+        proposalId: proposal.id,
+        by: "desk",
+        kind: "comment",
+        reason: `quant pick (${shadowWhy}${noShorts ? `; ${noShorts}` : ""}): graded in shadow, never alerted`,
+      });
+      run.shadow++;
+      continue;
+    }
+    const mood = regime ? regimeVeto(proposal.side, regime, state.longsToday ?? 0) : null;
+    const link = linkedTo(
+      proposal,
+      open,
+      series ? new Map([...linkBars, [proposal.symbol, series]]) : linkBars,
+      (s) => savedSector(ledger, s),
+      config.risk.maxCorrelation,
+    );
+    if (!ruling.approved || mood || link) {
+      ledger.addProposal(proposal, ruling.shares, "vetoed");
+      if (ruling.vetoes.length)
+        ledger.addVerdict({
+          proposalId: proposal.id,
+          by: "risk-desk",
+          kind: "veto",
+          reason: ruling.vetoes.join("; "),
+        });
+      if (mood) ledger.addVerdict({ proposalId: proposal.id, by: "hank", kind: "veto", reason: mood });
+      if (link) ledger.addVerdict({ proposalId: proposal.id, by: "risk-desk", kind: "veto", reason: link });
+      ctx.scan.vetoed.push({
+        proposal,
+        reasons: [...ruling.vetoes, ...(mood ? [mood] : []), ...(link ? [link] : [])],
+        flips: flips(proposal, state, config, holdOf(proposal.recipeId), regime),
+      });
+      run.vetoed++;
+      continue;
+    }
+    await issueAlert(ctx, proposal, ruling, series ?? [], {
+      recipeName: `quant v${file.version}`,
+      agents: "Quinn",
+    });
+    state.alertsToday++;
+    open.push(proposal);
+    run.alerts++;
+  }
+  const parts = [
+    run.shadow ? `${run.shadow} logged in shadow (${shadowWhy})` : "",
+    run.alerts ? `${run.alerts} alerted` : "",
+    run.vetoed ? `${run.vetoed} turned down` : "",
+    run.repeats ? `${run.repeats} already logged` : "",
+  ].filter(Boolean);
+  run.note = `quant v${file.version} (${file.status}): ${file.picks.length} picks for the session after ${session}${parts.length ? `; ${parts.join(", ")}` : ""}`;
+  return run;
 }
 
 export interface AlertContext {

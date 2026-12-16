@@ -67,6 +67,15 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (min !== undefined && !(typeof min === "number" && Number.isFinite(min) && min >= 0))
       fail('"shorts.minAccount" must be zero or more');
   }
+  if (config.quant !== undefined) {
+    const q = config.quant;
+    if (typeof q.enabled !== "boolean") fail('"quant.enabled" must be true or false');
+    if (typeof q.alerts !== "boolean") fail('"quant.alerts" must be true or false');
+    if (typeof q.picksPath !== "string" || !q.picksPath.trim().endsWith(".json"))
+      fail('"quant.picksPath" must be the path of the picks file, ending in .json');
+    if (!(Number.isInteger(q.maxPerDay) && q.maxPerDay >= 0 && q.maxPerDay <= 10))
+      fail('"quant.maxPerDay" must be a whole number from 0 to 10');
+  }
   if (config.regime !== undefined) {
     if (!/^[A-Za-z.]+$/.test(config.regime.symbol ?? "")) fail('"regime.symbol" must be a ticker');
     if (!(Number.isInteger(config.regime.days) && config.regime.days >= 20))

@@ -1,3 +1,4 @@
+import { QUANT_HOLD_DAYS, QUANT_RECIPE } from "../agents/quinn.ts";
 import { spottedIntraday } from "../core/buckets.ts";
 import { outByFor, zonedInstant } from "../core/calendar.ts";
 import { completedBars } from "../core/clock.ts";
@@ -14,8 +15,10 @@ export function holdsOf(
   recipes: readonly { id: string; genes: { holdDays?: number } }[],
 ): (id: string) => number {
   const map = new Map(recipes.map((r) => [r.id, r.genes.holdDays ?? 1]));
-  // A council pick carries its hold in its id: "council-h3" holds three sessions (lab/council.ts).
-  return (id) => map.get(id) ?? Number(/^council-h(\d+)$/.exec(id)?.[1] ?? 1);
+  // A council pick carries its hold in its id: "council-h3" holds three sessions (lab/council.ts). A quant
+  // pick ("quant@v1") is graded over QUANT_HOLD_DAYS sessions (agents/quinn.ts).
+  return (id) =>
+    map.get(id) ?? (QUANT_RECIPE.test(id) ? QUANT_HOLD_DAYS : Number(/^council-h(\d+)$/.exec(id)?.[1] ?? 1));
 }
 
 export interface ReviewResult {

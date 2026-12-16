@@ -94,6 +94,11 @@ test("CI runs the desk tests and the bridge tests on every pull request and push
   assert.ok(runs.some((r) => r.includes("npm run -s test:desk")));
   assert.ok(runs.some((r) => r.includes("pip install -r desk/broker/requirements.txt pytest")));
   assert.ok(runs.some((r) => r.includes("pytest -q desk/broker/tests")));
+  assert.ok(runs.some((r) => r.includes("pip install -q -r desk/quant/requirements.txt")));
+  assert.ok(
+    runs.some((r) => r.includes("pytest -q quant/tests")),
+    "the quant desk's tests",
+  );
 });
 
 test("Claude sessions in this repo are denied every broker order, cancel and write tool", () => {
@@ -257,4 +262,180 @@ test("the clock can start every timed command, and the lab gets its long timeout
 test("dashboard deployments never overlap: a merge's and a timed run's take turns", () => {
   const { jobs } = deskJob();
   assert.deepEqual(jobs.pages?.concurrency, { group: "desk-pages", "cancel-in-progress": false });
+});
+
+interface QuantYml {
+  on: { schedule: { cron: string }[]; workflow_dispatch: { inputs: { command: { options: string[] } } } };
+  permissions: Record<string, string>;
+  concurrency: { group: string; "cancel-in-progress": boolean };
+  jobs: Record<
+    "quant" | "tidy",
+    Job & {
+      permissions: Record<string, string>;
+      "timeout-minutes": string | number;
+      steps: (Job["steps"][number] & { "working-directory"?: string })[];
+    }
+  >;
+}
+const quantYml = () => workflow("quant.yml") as unknown as QuantYml;
+
+test("quant.yml: each schedule picks its command once, weekly improve on Saturday, score on weekday evenings", () => {
+  const q = quantYml();
+  const crons = q.on.schedule.map((s) => s.cron);
+  assert.equal(new Set(crons).size, crons.length);
+  const command = stepNamed(q.jobs.quant.steps, "pick").env?.COMMAND ?? "";
+  const named = [...command.matchAll(/github\.event\.schedule == '([^']+)'/g)].map((m) => m[1] ?? "");
+  for (const cron of crons) assert.equal(named.filter((n) => n === cron).length, 1, cron);
+  for (const n of named) assert.ok(crons.includes(n), `COMMAND names "${n}", which is not a schedule`);
+  const expr = command
+    .trim()
+    .replace(/^\$\{\{/, "")
+    .replace(/\}\}$/, "");
+  const pick = new Function("github", "inputs", `return ${expr};`) as (g: unknown, i: unknown) => string;
+  const want: Record<string, string> = { "41 6 * * 6": "improve", "19 1 * * 2-6": "score" };
+  assert.deepEqual(Object.keys(want).sort(), [...crons].sort());
+  for (const cron of crons)
+    assert.equal(pick({ event_name: "schedule", event: { schedule: cron } }, {}), want[cron], cron);
+  for (const c of ["improve", "score"]) {
+    assert.ok(q.on.workflow_dispatch.inputs.command.options.includes(c));
+    assert.equal(pick({ event_name: "workflow_dispatch", event: {} }, { command: c }), c);
+  }
+  for (const cron of crons) {
+    const [minute, hour, , , dow] = cron.split(" ");
+    assert.ok(!["0", "30"].includes(minute ?? ""), `${cron}: a jittered minute, not :00 or :30`);
+    if (want[cron] === "score") {
+      // Tue-Sat 01:xx UTC is Mon-Fri 8 or 9 PM in New York: after the close and the after-hours
+      // session, and long before the desk's morning scan (12:08 / 13:08 UTC, desk.yml).
+      assert.equal(dow, "2-6");
+      assert.ok(Number(hour) >= 1 && Number(hour) < 8, cron);
+    } else {
+      // Saturday, done before the desk's weekly league report (09:23 UTC) reads report.md.
+      assert.equal(dow, "6");
+      assert.ok(Number(hour) < 8, cron);
+    }
+  }
+  const desk = workflow("desk.yml") as unknown as DeskYml;
+  assert.ok(
+    desk.on.schedule.some((s) => s.cron === "8 12 * * 1-5") &&
+      desk.on.schedule.some((s) => s.cron === "23 9 * * 6"),
+  );
+  assert.match(String(q.jobs.quant["timeout-minutes"]), /'41 6 \* \* 6' \|\| inputs\.command == 'improve'/);
+});
+
+test("every workflow pins each action to a full commit SHA", () => {
+  for (const name of ["desk.yml", "taps.yml", "bars-fetch.yml", "tests.yml", "quant.yml"]) {
+    const jobs = (workflow(name) as { jobs: Record<string, Job> }).jobs;
+    for (const [id, job] of Object.entries(jobs))
+      for (const s of job.steps ?? [])
+        if (s.uses) assert.match(s.uses, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name} ${id}: ${s.uses}`);
+  }
+});
+
+test("quant.yml: minimal permissions, one run at a time, the desk's Alpaca secret names, no phone", () => {
+  const q = quantYml();
+  assert.deepEqual(q.permissions, { contents: "read" });
+  assert.deepEqual(q.concurrency, { group: "quant", "cancel-in-progress": false });
+  assert.deepEqual(q.jobs.quant.permissions, { contents: "read", actions: "read" });
+  assert.deepEqual(q.jobs.tidy.permissions, { actions: "write" });
+  for (const job of Object.values(q.jobs))
+    assert.ok(Number(job["timeout-minutes"]) > 0 || /\d/.test(String(job["timeout-minutes"])));
+  const text = readFileSync(new URL(".github/workflows/quant.yml", root), "utf8");
+  const update = stepNamed(q.jobs.quant.steps, "update");
+  assert.equal(update.env?.ALPACA_API_KEY_ID, gh("secrets.ALPACA_API_KEY_ID"));
+  assert.equal(update.env?.ALPACA_API_SECRET_KEY, gh("secrets.ALPACA_API_SECRET_KEY"));
+  const deskText = readFileSync(new URL(".github/workflows/desk.yml", root), "utf8");
+  assert.match(
+    deskText,
+    /ALPACA_API_KEY_ID: \$\{\{ secrets\.ALPACA_API_KEY_ID \}\}/,
+    "the same names as the desk",
+  );
+  assert.doesNotMatch(text, /TELEGRAM_|ANTHROPIC_API_KEY/, "no phone and no AI");
+  assert.match(
+    update.run ?? "",
+    /quant-bars\.py desk\/quant-bars \.github\/scripts\/quant-bars-request\.json/,
+  );
+  assert.match(update.run ?? "", /::error::/, "missing keys fail loudly");
+  const run = stepNamed(q.jobs.quant.steps, "run") as Step & { "working-directory"?: string };
+  assert.equal(run["working-directory"], "desk");
+  assert.match(run.run ?? "", /python3 -m quant improve --bars quant-bars --state quant-state/);
+  assert.match(
+    run.run ?? "",
+    /python3 -m quant score --bars quant-bars --state quant-state --out quant-state\/picks\.json/,
+  );
+  assert.match(run.run ?? "", /sed -E/, "only a masked tail of the private log is printed");
+  assert.match(run.run ?? "", /exit "\$status"/, "a failed run fails red");
+});
+
+test("quant.yml keeps its state and the bars private: encrypted caches, an encrypted backup, never the bars", () => {
+  const q = quantYml();
+  const steps = q.jobs.quant.steps;
+  const vault = (id: string) => stepNamed(steps, id).run ?? "";
+  assert.equal(
+    vault("Open the cached state"),
+    ".github/scripts/ledger-vault.sh unpack desk/quant-state desk/quant-vault",
+  );
+  assert.equal(vault("lock"), ".github/scripts/ledger-vault.sh pack desk/quant-state desk/quant-vault");
+  assert.equal(
+    stepNamed(steps, "lock").env?.EXCLUDE,
+    "desk/quant-state/cache",
+    "the rebuildable cache stays out",
+  );
+  assert.match(
+    stepNamed(steps, "lock").if ?? "",
+    /^always\(\)/,
+    "saved even after a failed run: every try stays counted",
+  );
+  assert.equal(
+    vault("lockbars"),
+    ".github/scripts/ledger-vault.sh pack desk/quant-bars desk/quant-bars-vault",
+  );
+  for (const s of steps.filter((x) => x.uses?.startsWith("actions/cache/")))
+    assert.ok(
+      ["desk/quant-vault", "desk/quant-bars-vault"].includes(s.with?.path ?? ""),
+      `only vaults are cached: ${s.with?.path}`,
+    );
+  const uploads = steps.filter((s) => s.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0]?.with?.name, "quant-state-backup");
+  assert.match(
+    vault("pack"),
+    /--exclude=desk\/quant-state\/cache desk\/quant-state \|\s*openssl enc -aes-256-cbc/,
+  );
+  assert.doesNotMatch(vault("pack"), /quant-bars/, "the backup never holds the bars");
+  assert.match(stepNamed(steps, "pack").if ?? "", /github\.ref == 'refs\/heads\/main'/);
+  const text = readFileSync(new URL(".github/workflows/quant.yml", root), "utf8");
+  assert.doesNotMatch(
+    text,
+    /git (add|commit|push)|contents: write|gh release/,
+    "nothing is committed or published",
+  );
+  const ignore = readFileSync(new URL(".gitignore", root), "utf8");
+  for (const dir of ["desk/quant-state/", "desk/quant-vault/", "desk/quant-bars/", "desk/quant-bars-vault/"])
+    assert.ok(ignore.split("\n").includes(dir), `.gitignore lists ${dir}`);
+});
+
+test("desk.yml restores Quinn's picks for the morning scan and the weekly report, read-only and never fatal", () => {
+  const { steps } = deskJob().jobs.desk;
+  const restore = steps.find((s) => s.id === "quant") as Job["steps"][number];
+  assert.ok(restore?.uses?.startsWith("actions/cache/restore@"));
+  assert.equal(restore.with?.path, "desk/quant-vault");
+  assert.equal(restore.with?.["restore-keys"], "quant-vault-");
+  assert.equal(restore["continue-on-error"], true);
+  for (const c of ["scan", "weekly"]) {
+    assert.match(restore.if ?? "", new RegExp(`needs\\.gate\\.outputs\\.command == '${c}'`));
+    assert.match(restore.if ?? "", new RegExp(`inputs\\.command == '${c}'`));
+  }
+  assert.match(restore.if ?? "", /github\.event_name != 'push'/);
+  const open = stepNamed(steps, "Open the quant picks") as Job["steps"][number];
+  assert.equal(open["continue-on-error"], true);
+  assert.equal(open.run, ".github/scripts/ledger-vault.sh unpack desk/quant-state desk/quant-vault");
+  assert.ok(
+    !steps.some((s) => s.uses?.startsWith("actions/cache/save@") && s.with?.path === "desk/quant-vault"),
+    "the desk never saves the quant state",
+  );
+  // It must come before the run, and the desk's picksPath is where it unpacks.
+  const at = (id: string) => steps.findIndex((s) => s.id === id || s.name === id);
+  assert.ok(at("quant") < at("run"));
+  const config = JSON.parse(readFileSync(new URL("desk/config/desk.json", root), "utf8"));
+  assert.equal(config.quant.picksPath, "quant-state/picks.json");
 });

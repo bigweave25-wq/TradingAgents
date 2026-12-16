@@ -577,6 +577,47 @@ past: the rules, the grading and every entry, stop and target are code.
 The lab takes up to two hours, so `lab --force` refuses to run on weekdays between 11:00 and 22:00 UTC,
 when it would hold up the market-hours scans.
 
+## Quinn, the quant desk (in shadow)
+
+A formula that improves itself only when the change proves itself on data it never saw: plain Python in
+[desk/quant](quant/README.md), no AI. Each Saturday (`.github/workflows/quant.yml`, 06:41 UTC) it fetches
+ten years of daily bars again, tries up to 12 changes, each judged on unseen years through six gates with
+every try counted for good, and writes `report.md`. Each weekday evening (01:19 UTC, Tuesday to Saturday,
+after the close and some eleven hours before the morning scan) it scores the next session's picks.
+
+The desk reads them in the morning scan, from `quant` in `config/desk.json`:
+
+```json
+"quant": { "enabled": true, "picksPath": "quant-state/picks.json", "alerts": false, "maxPerDay": 3 }
+```
+
+- **In shadow by default** (`alerts: false`): each pick (at most `maxPerDay`, strongest first) is recorded
+  as an idea from Quinn with recipe `quant@v<version>` and graded beside everything else, never alerted and
+  never ticketed, as challengers' ideas are. The picks must be for the session the scan plans; a missing,
+  unreadable or stale file is one line in the run log, and the scan carries on.
+- **Alerts** (`alerts: true`) only while the formula's status is _proven_ (it passed every gate and its
+  shadow trial; never _unproven_, as the research formula is today, or _benched_). Then a pick goes
+  through the Risk Desk with every rule (the shorts switch, the overnight limit, the daily budget after
+  Rico's ideas, cooldowns, earnings), Hank's mood and the linked-trade check, and takes the same alert path
+  as Rico's ideas. Mind the mismatch below before switching it on: the alert and its ticket are the
+  desk's one-session day trade, not the quant's multi-day exit.
+- **How a pick is graded.** Entered at the next open (levels drawn from the close move with the open),
+  stop k ATR20 below as the quant sets it, held up to 10 sessions (the longest the desk's grader holds a
+  recipe). The quant's exits run longer, so the desk uses the closest rule it has: `fixed10` exactly (all
+  out at +3R, else at the close of session 10); `chand` and `donch` as a trailing stop 2 ATR (the planned
+  risk) under the best close, where the quant trails 3 ATR (chand) or waits for a close under the prior
+  20-day low for up to 120 sessions (donch); `half_be` the same with the stop to breakeven after a +1R
+  session, but no half sold at +1R. Each pick's WHY line says which rule and what differs. The quant
+  desk's own record (its live replay, in `report.md`) uses its own exits and is the one to judge it by.
+- **The weekly league report** ends with the first 12 lines of `report.md` (the walk-forward, holdout and
+  Monte Carlo lines), split by the same long-message splitter. The app feed (`app.json`, `quant`) carries
+  the formula's status and honest numbers (aggregates, no tickers) and the desk's own grades of its picks.
+- **Private.** The state (formulas, `tries.jsonl`, `report.md`, picks) and the bars are kept only
+  encrypted with `LEDGER_BACKUP_PASSPHRASE`, in caches (`quant-vault-`, `quant-bars-`) and a weekly
+  encrypted backup of the state; the desk job only reads the state, for the morning scan and the weekly
+  report. Bars are licensed data: never committed or published. Weekdays fetch only the days since the last
+  run (a stock a split or dividend re-adjusted is fetched whole again); Saturdays fetch everything.
+
 ## The desk team: the Chief, the learning loop and eight AI agents
 
 The desk is two layers. The code bots (the recipes, the Risk Desk, the grader, the league) make every
@@ -902,6 +943,7 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
 
 ```bash
 npm run test:desk
+cd desk && python -m pytest -q quant/tests   # the quant desk (pip install -r quant/requirements.txt)
 ```
 
 ## Build plan

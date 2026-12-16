@@ -271,6 +271,23 @@ export interface DeskConfig {
    * to reach before switching them back on; it is shown in the reason. Optional; shorts are on when absent.
    */
   shorts?: { enabled: boolean; minAccount?: number };
+  /** Quinn, the quant desk (desk/quant, agents/quinn.ts): its daily picks, in shadow by default. Optional. */
+  quant?: QuantSettings;
+}
+
+export interface QuantSettings {
+  /** Read the quant desk's picks file at the morning scan. */
+  enabled: boolean;
+  /** Where the desk job restores the picks (`python -m quant score --out`), relative to desk/ or absolute. */
+  picksPath: string;
+  /**
+   * false (the default): every pick is recorded and graded in shadow, never alerted, never ticketed.
+   * true: picks go through the Risk Desk and the same alert path as Rico's ideas, but only while the quant
+   * champion's status is proven (never unproven or benched).
+   */
+  alerts: boolean;
+  /** At most this many picks a session, strongest first. */
+  maxPerDay: number;
 }
 
 export interface FuturesSettings {
