@@ -1088,3 +1088,55 @@ def test_the_out_by_close_is_a_marketable_limit_then_market(settings, tickets):
     for minute in (46, 47, 48):
         cycle(b, settings, tickets[:1], at(15, minute))
     assert b.closed == [("AAPL", "SELL", 25, 99.99), ("AAPL", "SELL", 25, 97.97), ("AAPL", "SELL", 25)]
+
+
+# --- writing fills back to the desk (B19, D4) ----------------------------------------------------------
+
+
+def desk_with_my_fills(path, source=False):
+    con = sqlite3.connect(path)
+    extra = ", source TEXT" if source else ""
+    con.execute("CREATE TABLE my_fills (alert_id TEXT PRIMARY KEY, entry REAL NOT NULL, exit REAL,"
+                f" created_at TEXT NOT NULL, updated_at TEXT NOT NULL{extra})")
+    con.commit()
+    con.close()
+    return path
+
+
+def test_fills_go_to_the_desk_with_their_source_when_it_has_the_column(tmp_path):
+    from ibkr_bridge.state import record_in_desk
+
+    old = desk_with_my_fills(tmp_path / "old.db")
+    new = desk_with_my_fills(tmp_path / "new.db", source=True)
+    record_in_desk(old, "a1", 100.0, 101.0, source="ibkr-paper")
+    record_in_desk(new, "a1", 100.0, 101.0, source="ibkr-paper")
+    record_in_desk(new, "a1", 100.0, 102.0, source="ibkr-paper")
+    assert sqlite3.connect(old).execute("SELECT entry, exit FROM my_fills").fetchall() == [(100.0, 101.0)]
+    assert sqlite3.connect(new).execute("SELECT exit, source FROM my_fills").fetchall() == [(102.0, "ibkr-paper")]
+    record_in_desk(tmp_path / "none.db", "a1", 1.0, 2.0)  # no ledger: nothing to do
+    bare = tmp_path / "bare.db"
+    sqlite3.connect(bare).close()
+    record_in_desk(bare, "a1", 1.0, 2.0)  # an old ledger without my_fills: left alone
+
+
+def test_a_busy_desk_ledger_is_retried_and_other_errors_are_raised(tmp_path, monkeypatch):
+    from ibkr_bridge import state as S
+
+    db = desk_with_my_fills(tmp_path / "desk.db")
+    calls = []
+
+    def flaky(*args):
+        calls.append(1)
+        if len(calls) < 3:
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(S, "_write_fill", flaky)
+    S.record_in_desk(db, "a1", 1.0, 2.0, pause=0)
+    assert len(calls) == 3
+
+    def broken(*args):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(S, "_write_fill", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        S.record_in_desk(db, "a1", 1.0, 2.0, pause=0)

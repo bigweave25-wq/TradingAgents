@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -145,20 +146,42 @@ class State:
         self.db.commit()
 
 
-def record_in_desk(desk_db: Path, alert_id: str, entry: float, exit_: float | None) -> None:
-    """Writes the broker's fill into the desk's `my_fills`, the same row a Telegram fill reply writes."""
+def record_in_desk(desk_db: Path, alert_id: str, entry: float, exit_: float | None, source: str | None = None,
+                   *, tries: int = 3, pause: float = 2.0) -> None:
+    """Writes the broker's fill into the desk's `my_fills`, the same row a Telegram fill reply writes.
+    `source` ("ibkr-paper" or "ibkr-live") goes in the `source` column when the desk's ledger has one.
+    A busy ledger is waited for and tried again; an old ledger without `my_fills` is left alone; any other
+    error is raised, so the pass reports it."""
     if not desk_db.exists():
         return
-    con = sqlite3.connect(str(desk_db))
+    for attempt in range(1, tries + 1):
+        try:
+            _write_fill(desk_db, alert_id, entry, exit_, source)
+            return
+        except sqlite3.OperationalError as e:
+            if "no such table: my_fills" in str(e):
+                return
+            if "locked" not in str(e) or attempt == tries:
+                raise
+            time.sleep(pause)
+
+
+def _write_fill(desk_db: Path, alert_id: str, entry: float, exit_: float | None, source: str | None) -> None:
+    con = sqlite3.connect(str(desk_db), timeout=10)
     try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(my_fills)")}
+        if not cols:
+            raise sqlite3.OperationalError("no such table: my_fills")
+        names, values = ["alert_id", "entry", "exit", "created_at", "updated_at"], [alert_id, entry, exit_, now(), now()]
+        if "source" in cols and source:
+            names.append("source")
+            values.append(source)
+        updates = ", ".join(f"{c} = excluded.{c}" for c in names if c not in ("alert_id", "created_at"))
         con.execute(
-            "INSERT INTO my_fills (alert_id, entry, exit, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
-            " ON CONFLICT (alert_id) DO UPDATE SET entry = excluded.entry, exit = excluded.exit,"
-            " updated_at = excluded.updated_at",
-            (alert_id, entry, exit_, now(), now()),
+            f"INSERT INTO my_fills ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})"
+            f" ON CONFLICT (alert_id) DO UPDATE SET {updates}",
+            values,
         )
         con.commit()
-    except sqlite3.OperationalError:
-        pass  # an old ledger without my_fills: nothing to record into
     finally:
         con.close()

@@ -446,7 +446,8 @@ def finish(p: Pass, row, tl: Tally, exits: str = "") -> None:
         p.state.update(tid, status="done", entry_avg=tl.entry_avg, exit_avg=tl.exit_avg, pnl=tl.pnl, exits=exits,
                        filled=tl.entry_qty)
         if p.settings["record_fills_in_desk"] and p.settings.path("desk_db"):
-            record_in_desk(p.settings.path("desk_db"), row["alert_id"], tl.entry_avg, tl.exit_avg)
+            record_in_desk(p.settings.path("desk_db"), row["alert_id"], tl.entry_avg, tl.exit_avg,
+                           source=f"ibkr-{p.settings['mode']}")
     p.act(f"{symbol} closed: in {tl.entry_avg:.2f}, out {tl.exit_avg:.2f}, P&L ${tl.pnl:,.2f}", tid)
 
 
