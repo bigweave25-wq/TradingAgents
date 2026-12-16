@@ -36,6 +36,8 @@ ADDED_COLUMNS = {
     "exits": "TEXT",
     # 1 once the kill switch cancelled this ticket's unfilled entries, so it is done once, not every pass.
     "killed": "INTEGER NOT NULL DEFAULT 0",
+    # Shares that filled on entry (the R of a part-filled trade is scaled to these).
+    "filled": "REAL",
 }
 
 OPEN = ("sent", "working")

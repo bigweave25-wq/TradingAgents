@@ -996,3 +996,20 @@ def test_the_kill_switch_cancels_once_and_says_so_once(settings, tickets):
     day.one_pass()
     day.state.close()
     assert sum("kill switch off" in m for m in sent) == 1
+
+
+# --- report labels and R (B23) -------------------------------------------------------------------------
+
+
+def test_r_is_scaled_to_the_shares_that_filled(settings, tickets):
+    from ibkr_bridge.report import r_of, report_text
+
+    state = State(settings.path("state_db"))
+    aapl = tickets[0]  # 25 shares, planned risk in riskDollars
+    state.record_sent(aapl, "DU1", "paper", json.dumps(aapl.raw))
+    risk = aapl.raw["riskDollars"]
+    state.update(aapl.id, status="done", entry_avg=100.15, exit_avg=99.0, pnl=-risk / 2, filled=12.5)
+    assert r_of(state.row(aapl.id)) == pytest.approx(-1.0)  # half filled, lost its half of the risk: -1R
+    text = report_text(state.rows())
+    assert "Entry slippage vs trigger" in text
+    state.close()
