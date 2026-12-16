@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import { aiFailure, chiefHealth, type Health, newWarnings, runHealth } from "../src/agents/chief.ts";
+import { aiFailure, chiefHealth, type Health, runHealth, sendWarnings } from "../src/agents/chief.ts";
 import { writeRule } from "../src/agents/ruleWriter.ts";
 import {
   AI_DEFAULTS,
@@ -128,23 +128,36 @@ test("the phone gets one warning at 50% and one at 80% of the month's AI budget"
     create: fakeCreate("x", calls),
     now: () => at,
   });
+  const quiet = { problems: [] } as unknown as Health;
+  const phone: string[] = [];
+  const send = async (text: string) => {
+    phone.push(text);
+  };
   await ai.write("chief", "s", "p");
-  assert.deepEqual(ai.spendWarnings(), [], "under half: nothing");
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, send), [], "under half: nothing");
   await ai.write("chief", "s", "p");
-  const half = ai.spendWarnings();
+  // Not sent while there is no phone to send to, nor when the send fails: it waits for a later run.
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, null), []);
+  await assert.rejects(
+    sendWarnings(ledger, quiet, ai, async () => {
+      throw new Error("telegram down");
+    }),
+  );
+  const half = await sendWarnings(ledger, quiet, ai, send);
   assert.equal(half.length, 1);
   assert.match(
     half[0] ?? "",
     /^CHIEF: the AI seats have spent \$0\.06, over 50% of this month's \$0\.1 budget\./,
   );
-  assert.deepEqual(ai.spendWarnings(), [], "sent once");
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, send), [], "sent once");
   await ai.write("chief", "s", "p");
-  const eighty = ai.spendWarnings();
+  const eighty = await sendWarnings(ledger, quiet, ai, send);
   assert.equal(eighty.length, 1);
   assert.match(eighty[0] ?? "", /over 80% of this month's/);
-  assert.deepEqual(ai.spendWarnings(), [], "sent once");
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, send), [], "sent once");
+  assert.equal(phone.length, 2);
   at = new Date("2027-01-02T15:00:00Z");
-  assert.deepEqual(ai.spendWarnings(), [], "a new month starts with nothing spent");
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, send), [], "a new month starts with nothing spent");
 });
 
 test("a seat switched off in config stays quiet with a key", async () => {
@@ -185,15 +198,43 @@ test("the Chief counts a skipped scan and review, but nothing due before the des
   assert.ok(missed.includes("scan") && missed.includes("review"), `missed: ${missed}`);
 });
 
-test("each Chief warning is sent once while it lasts, and again if it comes back", () => {
+test("each Chief warning is sent once while it lasts, and again if it comes back", async () => {
   const ledger = new Ledger(":memory:");
   const h = (problems: string[]) => ({ problems }) as unknown as Health;
-  assert.deepEqual(newWarnings(ledger, h(["the morning scan for Mon, Dec 14 didn't run"])), [
+  const phone: string[] = [];
+  const send = async (text: string) => {
+    phone.push(text);
+  };
+  const missed = h(["the morning scan for Mon, Dec 14 didn't run"]);
+  assert.deepEqual(await sendWarnings(ledger, missed, null, send), [
     "CHIEF: the morning scan for Mon, Dec 14 didn't run.",
   ]);
-  assert.deepEqual(newWarnings(ledger, h(["the morning scan for Mon, Dec 14 didn't run"])), []);
-  assert.deepEqual(newWarnings(ledger, h([])), []);
-  assert.equal(newWarnings(ledger, h(["the morning scan for Mon, Dec 14 didn't run"])).length, 1);
+  assert.deepEqual(await sendWarnings(ledger, missed, null, send), []);
+  assert.deepEqual(await sendWarnings(ledger, h([]), null, send), []);
+  assert.equal((await sendWarnings(ledger, missed, null, send)).length, 1);
+  assert.equal(phone.length, 2);
+});
+
+test("a Chief warning counts as sent only once it reaches the phone", async () => {
+  const ledger = new Ledger(":memory:");
+  const missed = { problems: ["the morning scan for Mon, Dec 14 didn't run"] } as unknown as Health;
+  // No bot set up: nothing is sent, and nothing is marked sent.
+  assert.deepEqual(await sendWarnings(ledger, missed, null, null), []);
+  // Telegram down: the send fails, and the warning waits for the next run.
+  const down = async () => {
+    throw new Error("telegram: 429 Too Many Requests");
+  };
+  await assert.rejects(sendWarnings(ledger, missed, null, down), /429/);
+  const phone: string[] = [];
+  assert.equal(
+    (
+      await sendWarnings(ledger, missed, null, async (t) => {
+        phone.push(t);
+      })
+    ).length,
+    1,
+  );
+  assert.match(phone[0] ?? "", /morning scan/);
 });
 
 let n = 0;

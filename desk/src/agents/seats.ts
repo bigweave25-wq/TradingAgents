@@ -263,21 +263,27 @@ export class AiDesk {
   }
 
   /**
-   * The month's spend warnings not sent yet: one line when it passes 50% of the budget and one at 80%,
-   * each once a month. Remembers what it returned.
+   * The month's spend warning not sent yet: one when it passes 50% of the budget and one at 80%, each
+   * once a month. Changes nothing: call spendWarned(at) once the phone has it, so a warning that was
+   * never delivered comes again at the next run.
    */
-  spendWarnings(): string[] {
+  spendWarning(): { at: number; text: string } | null {
     const spend = monthSpend(this.ledger, this.now());
     const budget = this.settings.monthlyBudgetUsd;
-    if (!(budget > 0)) return [];
-    const key = `ai:spendWarned:${spend.month}`;
-    const sent = Number(this.ledger.getState(key) ?? 0);
+    if (!(budget > 0)) return null;
+    const sent = Number(this.ledger.getState(`ai:spendWarned:${spend.month}`) ?? 0);
     const crossed = SPEND_WARN_AT.filter((at) => spend.total >= at * budget).at(-1);
-    if (crossed === undefined || crossed <= sent) return [];
-    this.ledger.setState(key, String(crossed));
-    return [
-      `CHIEF: the AI seats have spent $${spend.total.toFixed(2)}, over ${Math.round(crossed * 100)}% of this month's $${budget} budget. They go quiet if it reaches the budget.`,
-    ];
+    if (crossed === undefined || crossed <= sent) return null;
+    return {
+      at: crossed,
+      text: `CHIEF: the AI seats have spent $${spend.total.toFixed(2)}, over ${Math.round(crossed * 100)}% of this month's $${budget} budget. They go quiet if it reaches the budget.`,
+    };
+  }
+
+  /** Marks this month's warning at `at` (0.5 or 0.8) as sent. */
+  spendWarned(at: number): void {
+    const key = `ai:spendWarned:${monthSpend(this.ledger, this.now()).month}`;
+    if (at > Number(this.ledger.getState(key) ?? 0)) this.ledger.setState(key, String(at));
   }
 
   /** May this seat call now: key set, seat switched on, month and day under budget. */

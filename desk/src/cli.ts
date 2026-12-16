@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { chiefHealth, healthLine, newWarnings, noteDataOutage } from "./agents/chief.ts";
+import { chiefHealth, healthLine, noteDataOutage, sendWarnings } from "./agents/chief.ts";
 import { lastMoonshots, moonshotRecipe, scoutMoonshots } from "./agents/moonshot.ts";
 import { writeRule } from "./agents/ruleWriter.ts";
 import { lastScout, type ScoutLead, scout, scoutText } from "./agents/scout.ts";
@@ -1657,10 +1657,12 @@ async function chief(ledger: Ledger, config: DeskConfig, recipes: Recipe[], warn
       ai,
     });
     console.log(healthLine(health));
-    // Each problem once while it lasts, and the month's AI spend once at 50% and once at 80%.
-    const warnings = warn ? [...newWarnings(ledger, health), ...(ai.hasKey ? ai.spendWarnings() : [])] : [];
-    const desk = buttonDesk(ledger);
-    if (desk && warnings.length) await desk.bot.send(desk.chatId, warnings.join("\n"));
+    // Each problem once while it lasts, and the month's AI spend once at 50% and once at 80%. A warning
+    // counts as sent only once it reached the phone.
+    if (warn) {
+      const desk = buttonDesk(ledger);
+      await sendWarnings(ledger, health, ai, desk ? (text) => desk.bot.send(desk.chatId, text) : null);
+    }
   } catch (error) {
     console.error(`  chief: ${(error as Error).message}`);
   }
