@@ -608,7 +608,7 @@ test("the rule writer: a readable rule comes back checked; an untestable one say
   assert.match(off.problem ?? "", /AI key/);
 });
 
-test("rules queue three at a time and only passed ones join the Saturday lab", () => {
+test("rules queue three at a time and only passed ones join the lab's full retest", () => {
   const ledger = new Ledger(":memory:");
   assert.ok(queueRule(ledger, "a"));
   assert.ok(queueRule(ledger, "b"));

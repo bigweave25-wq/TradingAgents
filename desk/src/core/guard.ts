@@ -1,7 +1,7 @@
 // The paper-only guard. The desk sends alerts and never trades: every network request it makes goes
 // through `dataFetch`, which allows only GET requests to market data hosts, or `alertFetch`, which
 // allows only the few Telegram bot calls phone alerts need. No broker trading host is on either
-// list, and test/guard.test.ts fails the build if order code appears anywhere in the desk.
+// list, and test/guard.test.ts (npm run test:desk) fails if order code appears anywhere in the desk.
 
 /** Hosts the desk may read from. Market data only: no host here can take an order. */
 export const DATA_HOSTS: ReadonlySet<string> = new Set(["api.tauric.ai", "data.alpaca.markets"]);

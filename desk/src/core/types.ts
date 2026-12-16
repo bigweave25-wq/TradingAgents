@@ -250,7 +250,7 @@ export interface DeskConfig {
   /** Ivan's case against, an AI second opinion on each alert. Runs only when ANTHROPIC_API_KEY is set. */
   caseAgainst?: { model: string };
   /**
-   * The eight AI seats (agents/seats.ts): model, prices and a monthly cap. All off without
+   * The ten AI seats (agents/seats.ts): model, prices and a monthly cap. All off without
    * ANTHROPIC_API_KEY. Optional; defaults apply when absent.
    */
   ai?: AiSettings;

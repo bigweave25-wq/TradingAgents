@@ -1,11 +1,12 @@
 name: Tap answers
 
 # Makes the phone's Paper trade it, Pass and Kill switch buttons answer within seconds instead of
-# spinning. Through the trading day a job looks at Telegram every 2 seconds and answers each new tap
-# from your chat ("Got it..."). It only peeks: it never marks a tap read and never opens the ledger, so
-# the desk's own runs ("Desk alerts") still log every tap exactly as before. It runs on its own machine
-# and in its own queue, so it never holds up or slows a scan. Free: Actions minutes cost nothing in a
-# public repository. Needs only the TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID secrets the desk already has.
+# spinning, while a shift is running (outside the shifts a tap waits for the desk's next run). Through
+# the trading day a job looks at Telegram every 2 seconds and answers each new tap from your chat
+# ("Got it..."). It only peeks: it never marks a tap read and never opens the ledger, so the desk's own
+# runs ("Desk alerts") still log every tap exactly as before. It runs on its own machine and in its own
+# queue, so it never holds up or slows a scan. Free: Actions minutes cost nothing in a public
+# repository. Needs only the TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID secrets the desk already has.
 #
 # Two shifts cover 6:03 AM to about 3:30 PM MT (a GitHub job stops at 6 hours); "Run workflow" on the
 # Actions tab starts one by hand. A new shift waits for one still running; it never cancels it. A shift

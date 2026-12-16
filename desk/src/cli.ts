@@ -229,7 +229,7 @@ Paper journal:
   review      grade logged ideas whose session has finished
   journal     every alert and idea with its outcome, and the scoreboard
   status      the paper account, today's limits and the kill switch
-  team        the eight AI seats: on or off, this month's spend and the cost estimate
+  team        the ten AI seats: on or off, this month's spend and the cost estimate
   tickets     every paper ticket, its fill and P&L, and the money gate's score
 Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
@@ -1303,7 +1303,7 @@ async function lab(ledger: Ledger, config: DeskConfig, force: boolean): Promise<
     return;
   }
   const started = Date.now();
-  // Your rules that passed their first test are retested every Saturday with the library.
+  // Your rules that passed their first test are retested with the library at each full retest.
   const report = runLab({
     groups,
     ledger,
@@ -1492,7 +1492,7 @@ async function testRules(
           settings,
           ...result.lines,
           result.passed
-            ? "It passed, so it joins the Saturday lab and the council in shadow: graded every day, never sent as an alert. Paper only."
+            ? "It passed, so it joins the lab's next full retest (once a quarter). If it survives that, it can take a council seat in shadow: graded every day, never sent as an alert. Paper only."
             : "It failed, so nothing changes. Try a variation with /rule.",
         ].join("\n"),
       ),
@@ -1564,7 +1564,7 @@ async function runSwarm(
         [
           `The strategy swarm tested ${drafts.length} new rules tonight; ${found.length} passed the lab:`,
           ...found,
-          "They join the Saturday lab and the council in shadow: graded every day, never sent as an alert. Paper only.",
+          "They join the lab's next full retest (once a quarter). Those that survive it can take a council seat in shadow: graded every day, never sent as an alert. Paper only.",
         ].join("\n\n"),
       ),
     );
@@ -1773,7 +1773,7 @@ async function chief(ledger: Ledger, config: DeskConfig, recipes: Recipe[], warn
   }
 }
 
-/** The eight seats, on or off, with the month's spend and what a month would cost at the set prices. */
+/** The ten seats, on or off, with the month's spend and what a month would cost at the set prices. */
 function team(ledger: Ledger, config: DeskConfig): void {
   const ai = aiDesk(ledger, config);
   const estimate = estimateMonthly(ai.settings);
@@ -1791,7 +1791,7 @@ function team(ledger: Ledger, config: DeskConfig): void {
   console.log(
     `\nModel ${ai.settings.model}. Estimate: about $${estimate.total.toFixed(2)} a month; budget cap $${ai.settings.monthlyBudgetUsd}; spent this month $${spend.total.toFixed(2)} over ${spend.calls} calls.`,
   );
-  if (!ai.hasKey) console.log("All eight agents are off: add the ANTHROPIC_API_KEY secret to turn them on.");
+  if (!ai.hasKey) console.log("All ten AI seats are off: add the ANTHROPIC_API_KEY secret to turn them on.");
 }
 
 /**

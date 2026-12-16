@@ -4,7 +4,7 @@ name: Desk alerts
 # ideas, scans the watch list and Mo's moonshot list, and sends the alerts to Telegram. During the
 # session it scans again every 15 minutes on today's prices so far and sends only new ideas. Through the
 # day it logs your Paper trade it, Pass and Kill switch taps (the "Tap answers" workflow answers them
-# on the phone within seconds; these runs log them). After each run on main it rebuilds the public dashboard on GitHub Pages.
+# on the phone within seconds while one of its shifts runs; these runs log them). After each run on main it rebuilds the public dashboard on GitHub Pages.
 # "Run workflow" on the Actions tab runs any of these by hand.
 #
 # Repository secrets (Settings > Secrets and variables > Actions):
@@ -14,8 +14,8 @@ name: Desk alerts
 #                        here and the bot sends you the ID in Telegram (kept out of this public log)
 # Optional; the desk runs without each and says what it skipped:
 #   ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY   a free Alpaca market-data key: minute bars for paper fills
-#   ANTHROPIC_API_KEY    turns on the eight AI agents (six strategy specialists who debate and vote,
-#                        Ivan, the Chief): about $14 a month at the estimate, capped at $500 a month
+#   ANTHROPIC_API_KEY    turns on the ten AI seats (six strategy specialists who debate and vote,
+#                        Ivan, the Chief, the rule writer, and the swarm once switched on): about $14 a month at the estimate, capped at $500 a month
 #                        and $20 a day (ai.monthlyBudgetUsd and ai.dailyBudgetUsd in desk/config/desk.json)
 #   SEC_CONTACT_EMAIL    an email the SEC can reach: it asks for one in each request to its free filings data
 #                        (a secret or a repository variable: either one works)

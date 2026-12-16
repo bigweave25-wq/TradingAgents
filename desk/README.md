@@ -71,7 +71,7 @@ Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `con
 | Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                                                                                                                                                                                      |
 | Most in one stock (no margin)                                | 25% of the account                                                                                                                                                                                                             |
 | Cash (no margin)                                             | a trade gets only the cash that open positions and today's alerts leave                                                                                                                                                        |
-| Positions held overnight in the stock account                | 2; a multi-day idea waits until one exits                                                                                                                                                                                      |
+| Positions held overnight in the stock account                | 2; a multi-day idea waits until one exits. None can be alerted yet: champions are day trades only                                                                                                                              |
 | Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below)                                                                                                                                                               |
 | Day trades open at once                                      | 2: a day trade alerted today counts until it hits its stop or both targets, or the day ends (moonshots have their own budget)                                                                                                  |
 | Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period                                                                                                                                                                     |
@@ -206,8 +206,8 @@ The groundwork for automation later, paper only:
   table and shown beside the paper engine's in `npm run desk -- tickets`, never on the dashboard.
 - **Adapters** (`src/exec/adapter.ts`). `ExecutionAdapter` is the one place a venue would plug in:
   `accept`, `settle` and `cancel` a ticket. The paper adapter is the only one. The desk refuses any
-  adapter that is not paper (`requirePaper`), and `test/guard.test.ts` fails the build if another
-  adapter appears. No broker code, endpoints or keys are in this repository.
+  adapter that is not paper (`requirePaper`), and `test/guard.test.ts` (part of `npm run test:desk`)
+  fails if another adapter appears. GitHub's build does not run the desk tests yet. No broker code, endpoints or keys are in this repository.
 
 ## Recipes: built to grow into the firm
 
@@ -260,8 +260,9 @@ The desk cannot place an order:
   FINRA's short-interest files (`moonshotFetch`), with `GET`. The all-stocks scan reads one file,
   Nasdaq Trader's symbol directory (`universeFetch`, `GET`). No broker trading host is on any list.
 - Order tickets go only to the paper adapter; see above.
-- `test/guard.test.ts` fails the build if any desk code calls `fetch` directly or mentions an order
-  endpoint, Alpaca's trading API or Webull, or if any execution adapter other than paper exists.
+- `test/guard.test.ts` (part of `npm run test:desk`; GitHub's build does not run it yet) fails if any
+  desk code calls `fetch` directly or mentions an order endpoint, Alpaca's trading API or Webull, or if
+  any execution adapter other than paper exists.
 
 ## Phone alerts (Telegram)
 
@@ -314,7 +315,8 @@ them. If it isn't running, the next `scan` picks up waiting taps first, so a kil
 meantime still stops that scan's alerts. Telegram keeps waiting taps for about a day.
 
 On GitHub, the **Tap answers** workflow (`.github/workflows/taps.yml`) stops the phone's spinner
-within seconds. Weekdays from 12:03 to about 22:30 UTC, in two shifts, it looks at Telegram every 2
+within seconds while one of its shifts is running; outside them a tap waits for the desk's next run.
+Weekdays from 12:03 to about 22:30 UTC, in two shifts, it looks at Telegram every 2
 seconds and answers each new tap from your chat ("Got it. The desk logs your paper trade at its next
 run"). It only peeks: it never marks a tap read and never opens the ledger, so the desk's next run
 logs the tap, changes the buttons and asks why after a pass, as before. It runs on its own machine and
@@ -469,7 +471,7 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
 - **Same-day mode.** The intraday scanner puts the day's movers first: a stock is "in play" when it
   opened 2% or more away from the prior close, or has moved at least one 14-day ATR since. In-play ideas
   get the daily budget before stronger-scoring quiet ones, and their reason starts with the tag (for
-  example "in play (gap +3.1%, +1.4 ATR)") so the lab can grade in-play against not. It uses price only,
+  example "in play (gap +3.1%, +1.4 ATR)"). The tag is text for you to read; nothing grades by it yet. It uses price only,
   because the free live feed sees one exchange's volume. Every long alert also says how much settled cash
   the ticket needs and warns that buying with unsettled sale money and selling the same day is a
   good-faith violation. Sizing already never reuses the day's proceeds. Trades still close by the
@@ -526,8 +528,9 @@ AI seats, turn it into a fixed, checked form: comparisons of prices, averages, h
 volume and % change, at most six conditions, plus the side, hold, stop and first target. It is never code,
 and every field is checked before use. If the rule needs something daily prices can't show (news, earnings,
 intraday times), you get a reply saying so. The lab then tests it with its usual checks on large caps and
-small caps, and the result comes back by Telegram. A rule that passes joins the Saturday lab and the council
-like any library strategy; it never alerts just because you wrote it. `/rules` lists yours. Up to three wait
+small caps, and the result comes back by Telegram. A rule that passes joins the lab's next full retest
+(once a quarter) and, if it survives, the council, like any library strategy; it never alerts just
+because you wrote it. `/rules` lists yours. Up to three wait
 at a time, two are tested a night, and the rules stay in the ledger, never in the public app. About 10
 calls a month at most; it is off without the AI key and stops when the month's AI budget is spent.
 
@@ -536,7 +539,8 @@ calls a month at most; it is off without the AI key and stops when the month's A
 With `"swarm": { "enabled": true, ... }` in the `ai` block of `config/desk.json`, the nightly check also
 has the AI draft `rulesPerNight` new rules (8 by default) in the same checked form. It is shown the last 40
 drafts and why each failed, so it doesn't repeat itself. The lab tests every draft the same way it tests
-yours. Only rules that pass are kept, sent to your phone and added to the Saturday lab and the council;
+yours. Only rules that pass are kept, sent to your phone and added to the lab's next full retest (and,
+if they survive it, the council);
 nothing alerts because the swarm found it. Every draft counts as a variant tried, so the luck filter gets
 stricter as the swarm tries more. It has its own monthly limit (`monthlyBudgetUsd`, $40 by default, about
 $8 expected) inside the desk's $500, and runs at most once a night.
@@ -585,7 +589,7 @@ past: the rules, the grading and every entry, stop and target are code.
 The lab takes up to two hours, so `lab --force` refuses to run on weekdays between 11:00 and 22:00 UTC,
 when it would hold up the market-hours scans.
 
-## The desk team: the Chief, the learning loop and eight AI agents
+## The desk team: the Chief, the learning loop and ten AI seats
 
 The desk is two layers. The code bots (the recipes, the Risk Desk, the grader, the league) make every
 decision and run free. The AI agents debate, vote and write notes on top, in plain words, labeled "AI draft". None of them
@@ -615,9 +619,9 @@ can place, change or approve a trade, and every one is off until you add a key.
   address the SEC can reach; it asks for one in each request), each stock alert gets a line on its 8-Ks and insider Form 4s from
   the last 3 days. The guard allows only the SEC's ticker list, filing histories and filed documents.
 
-The eight AI agents are six strategy specialists, Ivan and the Chief (`npm run desk -- team` lists
-them, whether each is on, and the month's spend). Each specialist owns a book of strategies by style and
-hold length, and the league's code-bot challengers are bred underneath it, trying to beat its champions
+The ten AI seats are six strategy specialists, Ivan, the Chief, the rule writer and the strategy swarm
+(`npm run desk -- team` lists them, whether each is on, and the month's spend). Each specialist owns a
+book of strategies by style and hold length, and the league's code-bot challengers are bred underneath it, trying to beat its champions
 through the hold-out, Monte Carlo and forward tests. Winners are promoted, and losers are benched
 through the Doctor, School and probation loop above.
 
@@ -631,6 +635,8 @@ through the Doctor, School and probation loop above.
 | Mo, moonshots           | the high-risk moonshot list     | votes in each debate; weekly note on its book                  |
 | Ivan, the case against  | (no book)                       | the strongest reason not to take each alert                    |
 | The Chief               | (no book)                       | evening recap; weekly memo on health, votes, league, your taps |
+| The rule writer         | (no book)                       | turns each /rule you send into the form the lab tests          |
+| The strategy swarm      | (no book)                       | drafts rules nightly for the lab; off until you switch it on   |
 
 **The debate.** Before a batch of alerts goes to your phone (at most one debate in each of four windows, New
 York time: the pre-market list, after the open to noon, the afternoon and after the close; up to
@@ -722,8 +728,9 @@ Nothing else is exempt, and the exemption never loosens a limit.
   get no bracket. Text only.
 - **Harsher paper costs.** Paper trades pay the lab's harsh costs, plus more
   for gaps of 3% or more and floats of 50M shares or less.
-- **Your fills in the money gate.** `/scorecard` on Telegram counts your
-  logged real trades beside the paper ones. Private.
+- **Your fills beside the paper ones.** `/scorecard` on Telegram counts your
+  logged real trades beside the paper ones. Private. The money gate itself
+  still counts paper tickets only.
 - **Fewer tests.** At most 8 of your rules and 40 swarm rules are tested per
   30 days; every try counts in the luck filter.
 - **Slower score.** The trade score refits after 60 trades, on the last 250,
@@ -744,7 +751,7 @@ paper-only guard and its test, then runs the guard and every test (the tests may
 so they never run beside a token that can push). Only then does a third job, which runs nothing from
 the patch, open a **draft** pull request for you to read and merge or close. The research scout's
 section of the league page (outsiders' titles and abstracts) is left out of what Claude reads. A week with
-nothing to fix opens none. Caps per run: $3 of API spend, 30 turns, 25 minutes (at most about $13 a
+nothing to fix opens none. Caps per run: $3 of API spend, 30 turns, and a 30-minute job time limit (at most about $13 a
 month). It uses the same `ANTHROPIC_API_KEY`, and needs Settings > Actions > General > "Allow GitHub
 Actions to create and approve pull requests".
 
@@ -822,7 +829,7 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
   before 8:05 AM MT (10:05 New York). The evening results show both running totals once there are 5
   trades, and call a leader after 30. It's shadow only and changes nothing. The current start is graded
   as the desk grades it: from minutes for intraday ideas, from the daily bar for the morning list.
-- **Gap-and-go lab test.** After the Saturday lab, a gap-up setup from a trading video is graded minute
+- **Gap-and-go lab test.** After each full lab retest (once a quarter), a gap-up setup from a trading video is graded minute
   by minute on the last two years of the lab's stocks (up to 150 gap days). The setup:
   - the stock gaps up 3% or more above the 200-day average;
   - it breaks the pre-market high while the day's volume runs at twice its normal pace;
@@ -884,7 +891,7 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
 
 - **All liquid US stocks** (`universe` in `config/desk.json`). Once a New York day the desk reads Nasdaq
   Trader's free directory of every US-listed stock and ETF (no warrants, units, rights, preferreds or
-  test issues, and no tickers with a dot such as BRK.B), checks about 9,000 of them against Alpaca's
+  test issues, and no tickers with a dot such as BRK.B), checks the rest (over 11,000 names) against Alpaca's
   free daily prices, keeps those at the Risk Desk's floors ($5 or more, 1 million shares a day on
   average over 20 sessions), and scans the `maxSymbols` most traded in dollars (1,500), plus the watch
   list. The list is kept in the ledger for the day, so the 15-minute scans reuse it; if the directory
