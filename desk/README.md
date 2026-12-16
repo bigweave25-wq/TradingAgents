@@ -502,7 +502,9 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
 - **Phone app.** The dashboard build also publishes an installable phone web app at `/app/` on the same
   GitHub Pages site (open it in the phone's browser, then Add to Home Screen). Five screens: Today (what
   needs you before the 1:15 PM MT cutoff, the market's direction, up to 5 idea cards in plain words with a
-  1-10 score, and on each waiting idea Copy trade, I took it and I skipped it), each idea's chart with its
+  1-10 score, and on each waiting idea Copy trade, I took it and I skipped it). Today holds the morning
+  plans and intraday ideas for the session that is on, or the next one after the close. Moonshots, crypto,
+  futures and swing alerts sit under Earlier, so every alert's card link opens. Then each idea's chart with its
   case for and against, a Copy trade button (one sentence to paste into your broker app's own assistant,
   e.g. "Buy AAPL near $189.50-$190.00, sell at $196.00, stop out at $187.00") and the ticket numbers, How it's doing (each desk member in plain words, a record card per strategy with trades graded, win rate, average R and a trend line, and a
   lesson from real graded trades), Scorecard (the road to 50 graded trades and the result against SPY, with a chart of the paper account against SPY since the first trade,

@@ -504,10 +504,12 @@ async function main(): Promise<number> {
           )}\n`,
         );
         // The phone app: the same public data, shaped for five small screens.
+        const swingIds = swingAlerted(ledger);
+        const swingSet = new Set(swingIds);
         const shown = new Set(
           ledger
             .proposals()
-            .filter((p) => p.status === "alerted")
+            .filter((p) => p.status === "alerted" || swingSet.has(p.id))
             .slice(-30)
             .map((p) => p.symbol),
         );
@@ -540,6 +542,7 @@ async function main(): Promise<number> {
             })(),
             health,
             topPicks: topPicks(ledger),
+            swingIds,
             monthCard: (() => {
               try {
                 return JSON.parse(ledger.getState("monthcard:last") ?? "null") as MonthCard | null;

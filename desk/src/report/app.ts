@@ -7,8 +7,9 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { bucketOf } from "../core/buckets.ts";
-import { nextTradingDay, outByFor } from "../core/calendar.ts";
+import { type Bucket, bucketOf } from "../core/buckets.ts";
+import { earlyClose, isTradingDay, nextTradingDay, outByFor } from "../core/calendar.ts";
+import { newYorkNow } from "../core/clock.ts";
 import { DESK_ROOT } from "../core/config.ts";
 import type { GradedRow, ProposalRow, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome, Verdict } from "../core/types.ts";
@@ -188,7 +189,18 @@ export interface AppInput {
   topPicks?: Readonly<Record<string, string>>;
   /** Last month's report card (report/monthCard.ts). */
   monthCard?: MonthCard | null;
+  /** Ids of the swing alerts sent (flow/swing.ts): saved as shadow ideas, but sent to you all the same. */
+  swingIds?: readonly string[];
   now?: Date;
+}
+
+const DAY_BUCKETS: ReadonlySet<Bucket> = new Set(["core", "intraday"]);
+
+/** The session the app's Today is about (New York): today until the close, then the next trading day. */
+export function sessionNow(now: Date): string {
+  const ny = newYorkNow(now);
+  const close = earlyClose(ny.date) ? 13 * 60 : 16 * 60;
+  return isTradingDay(ny.date) && ny.minutes < close ? ny.date : nextTradingDay(ny.date);
 }
 
 export function appFeed(input: AppInput): AppFeed {
@@ -227,20 +239,23 @@ export function appFeed(input: AppInput): AppFeed {
       top: topIds.has(p.id),
     };
   };
-  const alerts = input.ideas.filter((p) => p.status === "alerted");
-  const latest = alerts
-    .map((p) => p.basedOn)
-    .sort()
-    .at(-1);
+  // Every alert sent, swing alerts included (they keep their own record), so each card link opens.
+  const swings = new Set(input.swingIds ?? []);
+  const alerts = input.ideas.filter((p) => p.status === "alerted" || swings.has(p.id));
+  // Today: the morning plans and intraday ideas for the session that is on now (or next, after the
+  // close). Moonshots, crypto, futures and swings go under Earlier with the rest.
+  const session = sessionNow(now);
   const today = alerts
-    .filter((p) => p.basedOn === latest)
+    .filter(
+      (p) => !swings.has(p.id) && DAY_BUCKETS.has(bucketOf(p.id)) && nextTradingDay(p.basedOn) === session,
+    )
     .sort((a, b) => Number(topIds.has(b.id)) - Number(topIds.has(a.id)) || b.score - a.score)
     .slice(0, TODAY_MAX);
+  const shown = new Set(today.map((p) => p.id));
   const recent = alerts
-    .filter((p) => p.basedOn !== latest)
+    .filter((p) => !shown.has(p.id))
     .sort((a, b) => b.basedOn.localeCompare(a.basedOn))
     .slice(0, 20);
-  const session = latest ? nextTradingDay(latest) : now.toISOString().slice(0, 10);
   const outBy = outByFor(session, config.outBy, config.timezone);
 
   const graded = input.graded.filter((g) => g.alerted);
