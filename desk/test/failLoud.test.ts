@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
 import { sendMorningList } from "../src/flow/digest.ts";
-import { type ButtonDesk, handleUpdates, sendAlert, tapFailures } from "../src/notify/buttons.ts";
+import { type ButtonDesk, handleUpdates, readTaps, sendAlert, tapFailures } from "../src/notify/buttons.ts";
 import { answerTapsQuickly, QUICK_MAX_FAILURES } from "../src/notify/quickTaps.ts";
 import { phoneSetupMissing, SendLog } from "../src/notify/sendLog.ts";
 import { PartialSendError, Telegram, TelegramError, type TgUpdate } from "../src/notify/telegram.ts";
@@ -217,4 +217,25 @@ test("a swing alert that fails to send is counted, so the evening review ends re
   const body = swings.slice(0, swings.indexOf("\n}\n"));
   assert.match(body, /phone\.send\("swing alert", \(\) =>\s*sendAlert\(/);
   assert.doesNotMatch(body, /await sendAlert\(/, "no send outside the phone log");
+});
+
+test("a run that can't read your taps is watch-only and ends red", async () => {
+  const ledger = new Ledger(":memory:");
+  const bot = new Telegram("1:x", async (url: string, init?: AlertInit) => {
+    checkAlertRequest(url, init?.method);
+    return new Response(JSON.stringify({ ok: false, description: "Unauthorized" }), { status: 401 });
+  });
+  const { lines, unread } = await readTaps({ ledger, bot, chatId: "42" });
+  assert.deepEqual(lines, []);
+  assert.match(unread ?? "", /Unauthorized|401/);
+  // The run's wiring: every path that sends a new idea checks it first, and the run fails.
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  const body = (name: string) => {
+    const from = cli.slice(cli.indexOf(`async function ${name}(`));
+    return from.slice(0, from.indexOf("\n}\n"));
+  };
+  assert.match(body("logTaps"), /tapsUnread = unread;[\s\S]*process\.exitCode = 1/);
+  for (const name of ["deliver", "stockChecks", "runOpeningCheck", "afterCloseSwings"])
+    assert.match(body(name), /if \(tapsUnread\)/, name);
+  ledger.close();
 });

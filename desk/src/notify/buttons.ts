@@ -192,6 +192,18 @@ export async function handleUpdates(desk: ButtonDesk, timeout = 0): Promise<stri
   return log;
 }
 
+/**
+ * handleUpdates for a run: never throws. When Telegram can't be read, `unread` says why. A Kill switch
+ * tap may then be waiting unseen, so the run must send no new ideas (it is watch-only).
+ */
+export async function readTaps(desk: ButtonDesk): Promise<{ lines: string[]; unread: string | null }> {
+  try {
+    return { lines: await handleUpdates(desk), unread: null };
+  } catch (error) {
+    return { lines: [], unread: (error as Error).message };
+  }
+}
+
 export async function handleUpdate(desk: ButtonDesk, u: TgUpdate): Promise<string | null> {
   if (u.callback_query) return handleTap(desk, u.callback_query);
   if (u.message) return handleMessage(desk, u.message);

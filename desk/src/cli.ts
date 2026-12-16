@@ -180,6 +180,7 @@ import {
   type ButtonDesk,
   type Fancy,
   handleUpdates,
+  readTaps,
   sendAlert,
   sendAlerts,
   TEST_ALERT_ID,
@@ -656,6 +657,12 @@ async function deliver(
   ai: AiDesk | null = null,
   now: Date = new Date(),
 ): Promise<void> {
+  if (tapsUnread) {
+    console.log(
+      "Nothing sent to the phone: your taps could not be read. Today's alerts wait for the next run.",
+    );
+    return;
+  }
   const plan = morningDelivery(ledger, config, fresh, now);
   if (plan.stopped) {
     // The kill switch or the drawdown halt: nothing goes, and what was waiting never goes.
@@ -1025,6 +1032,7 @@ async function runExitCues(
 
 /** The opening check on the top pick, once a day just before the open. Never fails the run. */
 async function runOpeningCheck(ledger: Ledger, desk: ButtonDesk | null, keys: AlpacaKeys): Promise<void> {
+  if (tapsUnread) return;
   // It says where to buy: not while the kill switch or the drawdown halt is on.
   if (!desk || phoneStop(ledger)) return;
   try {
@@ -1806,6 +1814,8 @@ function paperAdapter(config: DeskConfig, ledger: Ledger | null = null): PaperAd
 /** The bot and your chat, or null when phone alerts aren't set up. */
 /** Answers /ask questions and pings watched stocks whose score moved (flow/stockChecks.ts). */
 async function stockChecks(ledger: Ledger, config: DeskConfig, desk: ButtonDesk | null): Promise<void> {
+  // Watch pings are new ideas: none while the taps are unread. The checks wait for the next run.
+  if (tapsUnread) return;
   try {
     const run = await runStockChecks({
       ledger,
@@ -1876,20 +1886,28 @@ async function refuseLate(
  */
 async function logTaps(desk: ButtonDesk | null): Promise<void> {
   if (!desk) return;
-  try {
-    const lines = await handleUpdates(desk);
-    const failed = tapFailures(lines);
-    // Actions logs are public: there, counts and errors only, nothing about which alerts.
-    if (process.env.GITHUB_ACTIONS)
-      console.log(
-        `Phone: handled ${lines.length - failed.length} taps and replies, ${failed.length} failed.`,
-      );
-    else for (const line of lines) if (!failed.includes(line)) console.log(`Phone: ${line}`);
-    for (const line of failed) console.error(`  Phone: ${line}`);
-  } catch (error) {
-    console.error(`  Phone: could not read taps: ${(error as Error).message}`);
+  const { lines, unread } = await readTaps(desk);
+  if (unread) {
+    // A Kill switch tap may be waiting unread: this run sends no new ideas, and ends red.
+    tapsUnread = unread;
+    console.error(`  Phone: could not read taps: ${unread}. Watch-only: no new ideas go out this run.`);
+    process.exitCode = 1;
+    return;
   }
+  const failed = tapFailures(lines);
+  // Actions logs are public: there, counts and errors only, nothing about which alerts.
+  if (process.env.GITHUB_ACTIONS)
+    console.log(`Phone: handled ${lines.length - failed.length} taps and replies, ${failed.length} failed.`);
+  else for (const line of lines) if (!failed.includes(line)) console.log(`Phone: ${line}`);
+  for (const line of failed) console.error(`  Phone: ${line}`);
 }
+
+/**
+ * Why this run could not read your taps, or null. While set, nothing new goes to the phone: no alerts,
+ * no watch pings, no opening check, no swing alerts. Today's unsent alerts wait for the next run, which
+ * reads the taps first (and drops them if a kill was waiting). Exit cues for open trades still go.
+ */
+let tapsUnread: string | null = null;
 
 function buttonDesk(ledger: Ledger): ButtonDesk | null {
   const token = telegramToken();
@@ -2281,6 +2299,10 @@ async function afterCloseSwings(
   recipes: Recipe[],
   desk: ButtonDesk | null,
 ): Promise<void> {
+  if (tapsUnread) {
+    console.log("Swing alerts: skipped, your taps could not be read. The second review run tries again.");
+    return;
+  }
   try {
     const wide = await widen(ledger, config);
     const result = await swingScan({ ledger, config: wide, recipes, provider: data().provider });
