@@ -609,13 +609,17 @@ The desk reads them in the morning scan, from `quant` in `config/desk.json`:
   20-day low for up to 120 sessions (donch); `half_be` the same with the stop to breakeven after a +1R
   session, but no half sold at +1R. Each pick's WHY line says which rule and what differs. The quant
   desk's own record (its live replay, in `report.md`) uses its own exits and is the one to judge it by.
-- **The weekly league report** ends with the first 12 lines of `report.md` (the walk-forward, holdout and
-  Monte Carlo lines), split by the same long-message splitter. The app feed (`app.json`, `quant`) carries
+- **The weekly league report** ends with `report.md`'s "What changed" (every bullet) and the champion's
+  honest numbers (walk-forward, holdout, Monte Carlo, random picks, live record), split by the same
+  long-message splitter. A report from before that Saturday's improve run says so (the run failed or is
+  late). The app feed (`app.json`, `quant`) carries
   the formula's status and honest numbers (aggregates, no tickers) and the desk's own grades of its picks.
-- **Private.** The state (formulas, `tries.jsonl`, `report.md`, picks) and the bars are kept only
-  encrypted with `LEDGER_BACKUP_PASSPHRASE`, in caches (`quant-vault-`, `quant-bars-`) and a weekly
-  encrypted backup of the state; the desk job only reads the state, for the morning scan and the weekly
-  report. Bars are licensed data: never committed or published. Weekdays fetch only the days since the last
+- **Private, until the trade day is over.** The state (formulas, `tries.jsonl`, `report.md`, the picks
+  file) and the bars are kept only encrypted with `LEDGER_BACKUP_PASSPHRASE`, in caches (`quant-vault-`,
+  `quant-bars-`) and a weekly encrypted backup of the state; the desk job only reads the state, for the
+  morning scan and the weekly report. The picks the morning scan logs are in the desk's ledger, and the
+  public dashboard leaves Quinn's shadow picks out until their trade day is over (then they are listed
+  with their grades like every shadow idea); an alerted pick shows like every alert. Bars are licensed data: never committed or published. Weekdays fetch only the days since the last
   run (a stock a split or dividend re-adjusted is fetched whole again); Saturdays fetch everything.
 
 ## The desk team: the Chief, the learning loop and eight AI agents

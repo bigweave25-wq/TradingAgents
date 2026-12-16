@@ -19,7 +19,10 @@ name: Quant desk
 #
 # What stays private: the bars (licensed data: never committed or published, cached only encrypted), the
 # state (formulas, tries.jsonl, report.md, picks: cached and backed up only encrypted), and the run's own
-# output (kept with the state; this public log shows counts and a masked tail only).
+# output (kept with the state; this public log shows counts and a masked tail only). Once the desk's
+# morning scan logs a pick it is in the desk's ledger: the public dashboard leaves Quinn's shadow picks out
+# until their trade day is over (desk/src/report/dashboard.ts publicIdeas), and shows an alerted pick
+# like every alert.
 
 on:
   schedule:

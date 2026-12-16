@@ -35,3 +35,21 @@ def test_score_on_a_past_date(state, bars):
     d = bars[1]["dates"][-30]
     res = score.run(bars[0], state, date=d, log=lambda *a: None)
     assert res["session"] == d and res["version"] == read_json(os.path.join(state, "champion.json"))["version"]
+
+
+def test_score_band_is_the_rank_among_the_days_ideas(state, bars):
+    """The bands were measured on the walk-forward fits' scores; the live formula is another fit, whose raw
+    scores can sit anywhere. A pick's band is its rank among the day's ideas, so shifting every score of
+    the live formula (here by -100R) cannot move the day's best idea out of the top band."""
+    from quant.state import write_json
+
+    path = os.path.join(state, "champion.json")
+    champ = read_json(path)
+    champ["b"] -= 100.0
+    write_json(path, champ)
+    res = score.run(bars[0], state, top=3, log=lambda *a: None)
+    top = res["picks"][0]
+    assert top["day_rank"] == 1.0 and top["band"] == "top 1%"
+    band = {b["band"]: b for b in champ["bands"]}["top 1%"]
+    assert top["band_avg_r"] == band["avg_R"] and band["pct_from"] == 0.99
+    assert all(p["day_rank"] <= top["day_rank"] for p in res["picks"])

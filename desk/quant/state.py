@@ -3,7 +3,10 @@
 champion.json   the formula in use: recipe, weights, standardization, its honest numbers, its status
 previous.json   the champion before the last change (for rollback)
 shadow.json     a challenger that passed every gate, watched beside the champion before it can take over
-tries.jsonl     every challenger ever tried, one JSON line each, append-only and hash-chained
+benched.json    the last champion the drift check benched
+blacklist.json  every benched recipe, kept out of the challengers for a year of new bars
+tries.jsonl     every challenger ever tried (written as each is judged) and each new shadow, one JSON line
+                each, append-only and hash-chained
 library.json    each feature's status (candidate / retired) and try count
 report.md       the latest run, in plain English
 scores/         the output of each `score` run

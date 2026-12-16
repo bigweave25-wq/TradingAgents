@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  lastImproveSlot,
   QUANT_HOLD_DAYS,
-  QUANT_WEEKLY_LINES,
   type QuantPick,
   type QuantPicksFile,
   quantPlan,
@@ -13,6 +13,7 @@ import {
   quantWeekly,
   readQuantPicks,
 } from "../src/agents/quinn.ts";
+import { nextTradingDay } from "../src/core/calendar.ts";
 import { ConfigError, DESK_ROOT, loadConfig } from "../src/core/config.ts";
 import { Ledger } from "../src/core/db.ts";
 import type { Bar, DeskConfig, QuantSettings } from "../src/core/types.ts";
@@ -20,6 +21,7 @@ import { morningScan } from "../src/flow/morning.ts";
 import { holdsOf, review } from "../src/flow/review.ts";
 import { chunk, MESSAGE_MAX } from "../src/notify/outbox.ts";
 import { appFeed } from "../src/report/app.ts";
+import { buildDashboard, publicIdeas } from "../src/report/dashboard.ts";
 import { CONFIG as BASE, bar, fakeProvider, recipe, series } from "./helpers.ts";
 
 // Straight-line fixtures all move together: the linked-trade check has its own tests, so it is off here.
@@ -398,27 +400,65 @@ test(
     d.write(picksFile(d.data));
     assert.equal(quantWeekly(d.config({ enabled: false })), null);
     assert.match(quantWeekly(config) ?? "", /no weekly report found/);
+    const bullets = Array.from({ length: 30 }, (_, i) => `- line ${i} **bold** ${"x".repeat(300)}`);
     const report = [
       "# Quant desk: weekly self-improvement report",
       "",
-      "Run 2026-12-16 on daily bars through 2026-12-15 (1,524 symbols). 12 challengers tried this run.",
+      "Run 2026-12-12 on daily bars through 2026-12-11 (1,524 symbols). 12 challengers tried this run.",
       "",
       "## What changed",
       "",
-      "- No challenger passed every gate, so the formula in use did not change.",
-      "| score band | ideas | avg R |",
+      ...bullets,
+      "",
+      "## The champion: version 2, proven",
+      "",
+      "Status proven: passed every gate and then its shadow trial. ",
+      "Its honest numbers (same code as every challenger):",
+      "",
+      "- **Walk-forward** (2019-01-02 to 2025-12-15): 1,618 trades.",
+      "- **Holdout** (the most recent 12 months): 205 trades.",
+      "- **Monte Carlo** (1,000 made-up years): a bad year -29R.",
+      "- **Random picks** from the same candidates: p 0.046.",
+      "",
+      "What a score's rank among the day's ideas has meant on the unseen years:",
+      "",
+      "| rank band | ideas | avg R |",
       "|---|---:|---:|",
-      ...Array.from({ length: 30 }, (_, i) => `- line ${i} **bold** ${"x".repeat(300)}`),
+      "",
+      "## Challengers tried this run",
+      "",
+      "| change | its avg R |",
+      "Gates that stopped them: paired_t: 12.",
     ].join("\n");
-    writeFileSync(join(d.dir, "state", "report.md"), report);
-    const text = quantWeekly(config) ?? "";
+    const path = join(d.dir, "state", "report.md");
+    writeFileSync(path, report);
+    // Saturday 2026-12-12 at 09:23 UTC, the league report: this week's run wrote it this morning.
+    const text = quantWeekly(config, new Date("2026-12-12T09:23:00Z")) ?? "";
     const lines = text.split("\n");
     assert.equal(lines[0], "QUANT DESK (Quinn), from its weekly report:");
     assert.equal(lines[1], "Quant desk: weekly self-improvement report");
-    assert.equal(lines.length, 1 + QUANT_WEEKLY_LINES, "the first lines only");
+    // Every change this week, however many, and every honest number: chosen by heading, never cut by count.
+    for (const i of [0, 29]) assert.ok(text.includes(`- line ${i} bold`), `bullet ${i}`);
+    for (const label of ["Walk-forward", "Holdout", "Monte Carlo", "Random picks"])
+      assert.ok(text.includes(`- ${label} (`) || text.includes(`- ${label} from`), label);
+    assert.ok(
+      !text.includes("Challengers") && !text.includes("Gates that stopped") && !text.includes("What a score"),
+    );
     assert.ok(!text.includes("|") && !text.includes("**") && !text.includes("#"));
+    assert.ok(!text.includes("days ago"), "this week's report is not stale");
     for (const m of chunk(["WEEKLY LEAGUE REPORT", "x".repeat(3000), text]))
       assert.ok(m.length <= MESSAGE_MAX);
+    // A week later this Saturday's improve run failed: last week's report is only 7.1 days old, but it is
+    // from before this week's slot, so it must say so.
+    utimesSync(path, new Date("2026-12-12T06:45:00Z"), new Date("2026-12-12T06:45:00Z"));
+    assert.match(
+      quantWeekly(config, new Date("2026-12-19T09:23:00Z")) ?? "",
+      /report is from 2026-12-12, 7 days ago: this week's improve run \(Saturday 2026-12-19\) has not replaced it/,
+    );
+    // On the Friday before, it was still the latest report.
+    assert.ok(!(quantWeekly(config, new Date("2026-12-18T20:00:00Z")) ?? "").includes("days ago"));
+    assert.equal(lastImproveSlot(new Date("2026-12-19T06:40:00Z")), "2026-12-12");
+    assert.equal(lastImproveSlot(new Date("2026-12-19T06:41:00Z")), "2026-12-19");
 
     // The app feed: the champion's numbers (saved by the morning scan) and the desk's own grades.
     await scan(d, config);
@@ -450,5 +490,25 @@ test(
       bars: new Map(),
     };
     assert.equal(appFeed(empty).quant, null);
+  }),
+);
+
+test(
+  "Quinn's shadow picks stay off the public dashboard until their trade day is over",
+  withDesk(async (d) => {
+    const config = d.config();
+    d.write(picksFile(d.data));
+    await scan(d, config);
+    const rows = quantRows(d.ledger);
+    assert.ok(rows.length > 0 && rows.every((p) => p.status === "shadow"));
+    const sym = (s: string) => `<td class="sym">${s}</td>`;
+    const tradeDay = nextTradingDay(rows[0]?.basedOn ?? "");
+    // The morning scan logs them before the open, and the page is published right after.
+    const before = buildDashboard(d.ledger, config, null, new Date(`${tradeDay}T12:15:00Z`));
+    for (const p of rows) assert.ok(!before.includes(sym(p.symbol)), `${p.symbol} is public before the open`);
+    assert.equal(publicIdeas(d.ledger.proposals(), new Date(`${tradeDay}T23:59:00Z`)).length, 0);
+    // Once the trade day is over, the record is public like every other shadow idea.
+    const after = buildDashboard(d.ledger, config, null, new Date(`${nextTradingDay(tradeDay)}T12:15:00Z`));
+    for (const p of rows) assert.ok(after.includes(sym(p.symbol)), `${p.symbol} shows after its trade day`);
   }),
 );

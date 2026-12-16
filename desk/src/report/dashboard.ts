@@ -2,6 +2,7 @@
 // account's running score against SPY. The repository is public, so the page shows only what the desk
 // computes from market data: no taps, pass notes, chat IDs or keys. Paper only; nothing is ordered.
 import { lastMoonshots, type MoonshotScan } from "../agents/moonshot.ts";
+import { QUANT_RECIPE } from "../agents/quinn.ts";
 import { BUCKET_LABEL, bucketOf } from "../core/buckets.ts";
 import { nextTradingDay } from "../core/calendar.ts";
 import { dayLabel } from "../core/clock.ts";
@@ -150,6 +151,18 @@ const RUN_LABEL: Record<string, string> = {
 /** Turned-down and shadow ideas shown on the page, newest first. Alerts always show. */
 const IDEA_ROWS = 300;
 
+/**
+ * The ideas the public page may show at `now`. Quinn's picks in shadow (never alerted) stay private until
+ * their trade day is over: the morning scan logs them before the open, and this page is public. An alerted
+ * quant pick shows like every alert.
+ */
+export function publicIdeas(ideas: readonly ProposalRow[], now: Date): ProposalRow[] {
+  const today = now.toISOString().slice(0, 10);
+  return ideas.filter(
+    (p) => p.status === "alerted" || !QUANT_RECIPE.test(p.recipeId) || nextTradingDay(p.basedOn) < today,
+  );
+}
+
 /** The calendar day after `date`: crypto trades every day. */
 const nextDay = (date: string) => {
   const d = new Date(`${date}T12:00:00Z`);
@@ -273,14 +286,15 @@ export function dashboardHtml({
   };
   const kind = { alerted: "Alert", vetoed: "Turned down", shadow: "Shadow" } as const;
   // With every liquid stock scanned, shadow ideas pile up: alerts always show, then the latest others.
-  const sorted = [...ideas].sort((a, b) =>
+  const visible = publicIdeas(ideas, generatedAt);
+  const sorted = [...visible].sort((a, b) =>
     a.basedOn === b.basedOn ? a.symbol.localeCompare(b.symbol) : b.basedOn.localeCompare(a.basedOn),
   );
   const alertIds = new Set(sorted.filter((p) => p.status === "alerted").map((p) => p.id));
   const others = sorted.filter((p) => !alertIds.has(p.id)).slice(0, IDEA_ROWS);
   const shownIds = new Set([...alertIds, ...others.map((p) => p.id)]);
   const shown = sorted.filter((p) => shownIds.has(p.id));
-  const hidden = ideas.length - shown.length;
+  const hidden = visible.length - shown.length;
   const rows = shown.map((p) => {
     const g = byId.get(p.id);
     const status = ideaStatus(g?.worst ?? null);

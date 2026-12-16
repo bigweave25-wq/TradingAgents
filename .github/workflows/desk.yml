@@ -438,8 +438,10 @@ jobs:
           echo "deleted $(echo $ids | wc -w) old plain ledger caches"
 
   # GitHub switches off scheduled workflows in a public repository after 60 days without a commit, and
-  # in a fork it starts with them off. Re-enabling this workflow through the API each morning, on each
-  # merge and on each run by hand resets that clock and switches the schedule on, with no commits.
+  # in a fork it starts with them off. Re-enabling every workflow that has a schedule (this one, taps,
+  # the quant desk, the overseer) through the API each morning, on each merge and on each run by hand
+  # resets that clock and switches the schedules on, with no commits. desk/test/workflows.test.ts checks
+  # that every scheduled workflow is listed here.
   keepalive:
     if: >-
       github.ref == 'refs/heads/main' && (github.event.schedule == '8 12 * * 1-5' ||
@@ -455,6 +457,8 @@ jobs:
         run: |
           gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/desk.yml/enable"
           gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/taps.yml/enable"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/quant.yml/enable"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/overseer.yml/enable"
 
   # Publishes the dashboard. Pages must be on, with GitHub Actions as its source.
   pages:

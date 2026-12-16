@@ -210,7 +210,7 @@ export function quantProposal(
     .join(", ");
   const band =
     pick.band && isNum(pick.band_avg_r)
-      ? `, score band ${pick.band} (${signed(pick.band_avg_r)}R a trade${isNum(pick.band_win) ? `, ${Math.round(pick.band_win * 100)}% winners` : ""} on unseen years)`
+      ? `, the day's ${pick.band} by score (${signed(pick.band_avg_r)}R a trade${isNum(pick.band_win) ? `, ${Math.round(pick.band_win * 100)}% winners` : ""} on unseen years)`
       : "";
   const why = [
     `Quinn (quant v${file.version}, ${file.status}): predicted ${signed(pick.predicted_r)}R${band}`,
@@ -264,35 +264,62 @@ export function quantSummary(file: QuantPicksFile): QuantSummary {
   };
 }
 
-/** Lines of the weekly report sent to the phone: through the walk-forward, holdout and Monte Carlo lines. */
-export const QUANT_WEEKLY_LINES = 12;
+/**
+ * The sections of report.md sent to the phone, by heading: everything that changed this week (however
+ * many bullets) and the champion's honest numbers (walk-forward, holdout, Monte Carlo, random picks, live
+ * record). Selected by heading, not cut by a line count, so the out-of-sample numbers are never dropped in
+ * the weeks the formula changes. Tables and the challenger list stay in the report.
+ */
+export const QUANT_WEEKLY_SECTIONS: readonly string[] = ["What changed", "The champion"];
+
+/** The weekly improve run's slot (quant.yml "41 6 * * 6"): Saturday 06:41 UTC. */
+export const QUANT_IMPROVE_SLOT = { day: 6, hour: 6, minute: 41 } as const;
+
+/** The date (YYYY-MM-DD, UTC) of the latest weekly improve slot at or before `now`. */
+export function lastImproveSlot(now: Date): string {
+  const { day, hour, minute } = QUANT_IMPROVE_SLOT;
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour, minute));
+  let back = (d.getUTCDay() - day + 7) % 7;
+  if (back === 0 && d.getTime() > now.getTime()) back = 7;
+  d.setUTCDate(d.getUTCDate() - back);
+  return d.toISOString().slice(0, 10);
+}
 
 /**
- * The first lines of the quant desk's weekly report (report.md), as plain text for the weekly message:
- * headings and bold marks dropped, blank lines and tables skipped. Null when the report is missing.
- * A report older than 8 days says so: the weekly `improve` run should have replaced it.
+ * The quant desk's weekly report (report.md) for the weekly message, as plain text: its title and run
+ * line, then the QUANT_WEEKLY_SECTIONS (headings and bold marks dropped, blank lines and tables skipped).
+ * The message splitter handles the length. Null when the quant desk is off; a line when the report is
+ * missing. A report whose run date is before the latest Saturday improve slot says so: this week's run
+ * has not replaced it, so it failed or is late (a 7-day-old report is last week's, not this week's).
  */
-export function quantWeekly(
-  config: Pick<DeskConfig, "quant">,
-  now = new Date(),
-  maxLines = QUANT_WEEKLY_LINES,
-): string | null {
+export function quantWeekly(config: Pick<DeskConfig, "quant">, now = new Date()): string | null {
   const paths = quantPaths(config);
   if (!config.quant?.enabled || !paths) return null;
   if (!existsSync(paths.report)) return "QUANT DESK (Quinn): no weekly report found this week.";
-  const lines = readFileSync(paths.report, "utf8")
-    .split("\n")
-    .map((l) =>
-      l
-        .replace(/^#+\s*/, "")
-        .replace(/\*\*/g, "")
-        .replace(/`/g, "")
-        .trimEnd(),
-    )
-    .filter((l) => l.trim() && !l.startsWith("|"))
-    .slice(0, maxLines);
-  const ageDays = (now.getTime() - statSync(paths.report).mtime.getTime()) / 86_400_000;
+  const raw = readFileSync(paths.report, "utf8");
+  const plain = (l: string) =>
+    l
+      .replace(/^#+\s*/, "")
+      .replace(/\*\*/g, "")
+      .replace(/`/g, "")
+      .trimEnd();
+  const lines: string[] = [];
+  let section: string | null = null;
+  for (const l of raw.split("\n")) {
+    if (/^##\s/.test(l)) section = plain(l);
+    const keep = section === null || QUANT_WEEKLY_SECTIONS.some((s) => section?.startsWith(s) ?? false);
+    if (!keep || !l.trim() || l.startsWith("|") || /^What a score/.test(l.trim())) continue;
+    lines.push(plain(l));
+  }
+  const runDate =
+    /^Run (\d{4}-\d{2}-\d{2})\b/m.exec(raw)?.[1] ?? statSync(paths.report).mtime.toISOString().slice(0, 10);
+  const slot = lastImproveSlot(now);
+  const ageDays = Math.floor((now.getTime() - Date.parse(`${runDate}T00:00:00Z`)) / 86_400_000);
   const stale =
-    ageDays > 8 ? [`(This report is ${Math.floor(ageDays)} days old: the weekly run may have failed.)`] : [];
+    runDate < slot
+      ? [
+          `(This report is from ${runDate}, ${ageDays} days ago: this week's improve run (Saturday ${slot}) has not replaced it, so it failed or is late.)`,
+        ]
+      : [];
   return ["QUANT DESK (Quinn), from its weekly report:", ...lines, ...stale].join("\n");
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 
@@ -438,4 +438,22 @@ test("desk.yml restores Quinn's picks for the morning scan and the weekly report
   assert.ok(at("quant") < at("run"));
   const config = JSON.parse(readFileSync(new URL("desk/config/desk.json", root), "utf8"));
   assert.equal(config.quant.picksPath, "quant-state/picks.json");
+});
+
+test("the keepalive re-enables every workflow that has a schedule, so none goes quiet after 60 days", () => {
+  const desk = workflow("desk.yml") as { jobs: Record<string, Job> };
+  const script = (desk.jobs.keepalive?.steps ?? []).map((s) => (s as { run?: string }).run ?? "").join("\n");
+  const scheduled = readdirSync(new URL(".github/workflows/", root))
+    .filter((f) => f.endsWith(".yml"))
+    .filter((f) => {
+      const on = (workflow(f) as { on?: { schedule?: unknown[] } }).on;
+      return Array.isArray(on?.schedule) && on.schedule.length > 0;
+    });
+  assert.ok(scheduled.includes("quant.yml") && scheduled.includes("desk.yml"));
+  for (const f of scheduled)
+    assert.match(
+      script,
+      new RegExp(`actions/workflows/${f.replace(".", "\\.")}/enable"`),
+      `${f} is not kept alive`,
+    );
 });

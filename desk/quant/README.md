@@ -9,8 +9,8 @@ setups fired at the close, the formula predicts the trade's result in R (profit 
 risk taken), and the top few become long ideas for the next open, each with a stop and an exit rule. Once
 a week `improve` tries up to 12 changes to the formula (add a feature, drop one, another exit, another
 ridge strength, more or fewer picks a day). Each change is judged the way the current formula is judged,
-on years it was never fitted on, and must pass six gates. A change that passes is watched in shadow for at
-least 20 trading days before it can take over. A champion whose live picks fall below what its history
+on years it was never fitted on, and must pass six gates. A change that passes is watched in shadow and
+takes over only once its live picks clearly earn more than the champion's. A champion whose live picks fall below what its history
 allows is benched and the previous one restored. Every try is written down forever, and the more tries
 have been made, the higher the bar for the next one.
 
@@ -49,6 +49,10 @@ shadow by default): desk/README.md, "Quinn, the quant desk".
 
 - `improve --max-tries N` (default 12) caps the challengers per run. `--only add:clv10,exit:chand` tries
   exactly those (for diagnosis; they still count as tries).
+- **Tries made elsewhere are not counted.** A local run with its own `--state` (as above) writes its own
+  `tries.jsonl`, which the weekly run never sees. Looking at challengers locally on the same years and
+  then sending the best one to the weekly run uses up tries the weekly deflated Sharpe ratio does not
+  know about: do the looking in the weekly run, or treat its bar as too low by that many tries.
 - On the full market (1,524 symbols, 2016 to 2026, 1.77 million candidate ideas) a first run takes about
   80 seconds and 3.3 GB of memory on 4 cores; later runs reuse `<state>/cache` (about 25 seconds, 1.6 GB).
   The cache is keyed by a hash of the bars and replaced when they change; `score` takes about 2 seconds.
@@ -57,11 +61,12 @@ shadow by default): desk/README.md, "Quinn, the quant desk".
 
 | file | what it is |
 | --- | --- |
-| `champion.json` | the formula in use: recipe (features, exit, ridge strength, picks a day), standardization means and SDs, weights, the median and clip points of each feature, `trained_through`, version, status, its walk-forward, holdout, Monte Carlo and random-pick numbers, and the score bands (score -> realized average R and win rate on unseen years) |
+| `champion.json` | the formula in use: recipe (features, exit, ridge strength, picks a day), standardization means and SDs, weights, the median and clip points of each feature, `trained_through`, version, status, its walk-forward, holdout, Monte Carlo and random-pick numbers, the within-day score rank bands (rank -> realized average R and win rate on unseen years), and the drift floors and how many live blocks were judged |
 | `shadow.json` | a challenger that passed every gate, on trial |
 | `previous.json` | the champion before the last change (for rollback) |
-| `benched.json` | a champion that was benched by the drift check |
-| `tries.jsonl` | every challenger ever tried, with all its numbers and gate results. Append-only: each line carries a hash of the line before, and the run stops if a past line was edited |
+| `benched.json` | the last champion benched by the drift check |
+| `blacklist.json` | every benched recipe, kept out of the challengers for 252 sessions of new bars |
+| `tries.jsonl` | every challenger ever tried, with all its numbers and gate results, written as each is judged, and a line for each new shadow. Append-only: each line carries a hash of the line before, and the run stops if a past line was edited |
 | `library.json` | feature try counts and retirements |
 | `report.md` | the latest run in plain English |
 | `scores/<session>.json` | each `score` output |
@@ -74,7 +79,7 @@ its shadow trial), `benched` (failed the drift check with no previous formula to
 
 ```json
 {"version": 1, "status": "unproven", "trained_through": "2026-12-15", "session": "2026-12-15",
- "picks": [{"symbol": "XYZ", "side": "long", "predicted_r": 0.41, "band": "top 1%", "band_avg_r": -0.08,
+ "picks": [{"symbol": "XYZ", "side": "long", "predicted_r": 0.41, "day_rank": 1.0, "band": "top 1%", "band_avg_r": -0.08,
             "band_win": 0.26, "entry": "next open", "close": 52.1, "atr20": 1.9, "stop": 48.3,
             "exit": {"name": "donch", "rule": "stop 2 ATR below the entry; out at the close when ..."},
             "tier": "mid", "top_reasons": [{"feature": "atrp", "contribution": 0.12}, ...]}],
@@ -84,7 +89,8 @@ its shadow trial), `benched` (failed the drift check with no previous formula to
 Only liquid names (price >= $5, 50-day average dollar volume >= $5M) where at least one of the 24 entry
 signals fired are scored: the formula was only ever trained on such ideas. `stop` = the session's close
 minus k x ATR20 for the exit (k = 2 for donch, chand, half_be, fixed10). `band` says what scores like this
-one did on unseen years. `top_reasons` are the three largest feature contributions (weight x standardized
+one's rank among the day's ideas did on unseen years (`day_rank`: 1 = the day's best idea, 0 = its worst;
+a rank, because a raw score from one fit means nothing against another fit's scores). `top_reasons` are the three largest feature contributions (weight x standardized
 value). Shadow picks are listed apart and are not for trading.
 
 ## How a change has to prove itself
@@ -103,30 +109,59 @@ feature come only from that fit's own training window.
 
 **The six gates** (all required):
 
-1. **Better than the champion on the same days**: the challenger's average R per trade minus the
-   champion's, on days both traded, averaged by month; t >= 2 (months are the unit, so one wild day can't
-   fake it).
-2. **A bad year is still a winning year**: 1,000 made-up years of 12 months drawn from the walk-forward
-   (each month's trades kept together); the 5th percentile total must be above 0R.
-3. **Not luck**: random stocks on the same days, same number a day, same exit, 1,000 times; random does as
-   well at most 5% of the time.
+1. **Earns more than the champion over the same years**: the challenger's TOTAL net R a month minus the
+   champion's (each trade at the same fixed risk), month by month over the walk-forward; t >= 2 (months
+   are the unit, so one wild day can't fake it). Totals, not the average R per trade: top 2 a day out of
+   the same top 3 always has the higher average when the ranking has any skill, while earning less in
+   all. Totals do not charge for capital tied up: a longer exit or more picks a day assume the desk can
+   take every pick at full risk (its Risk Desk caps open positions).
+2. **A bad year is still a winning year**: 1,000 made-up years, each 12 consecutive walk-forward months
+   (a circular block bootstrap with 12-month blocks: a bad stretch stays together, as it did in the real
+   record), each trade's R spread over the days it was open; the 5th percentile total must be above 0R.
+   Drawing the 12 months one at a time would hide how long bad patches last and make a bad year look far
+   milder than the record (on the research formula: +8R against a real 5th percentile of about -34R).
+3. **Not luck**: each pick against the average of a random idea from the same candidate pool (an entry
+   signal fired, liquid) in the same size tier on the same day, so costs and the pool match; the excess
+   averaged month by month, and the one-sided, month-clustered p-value that random does as well must be
+   at most 0.05. (The pool does not leave out stocks a random picker would still be holding.)
 4. **Survives double costs**: still above 0R a trade with every trade's costs doubled.
 5. **The holdout agrees**: the last 12 months, looked at only here, average at least the champion's
    holdout result, and above 0R.
 6. **Deflated Sharpe ratio >= 0.95** (Bailey & Lopez de Prado 2014) on the monthly improvement, with the
-   number of trials = every line in `tries.jsonl`, and the spread of results across tries taken from the
-   ledger (never less than pure luck would give). Over 7 years of months that needs roughly t >= 3.4 with
-   12 tries ever, 4.3 with 100 and 5 with 1,000. Every try makes the next one harder.
+   number of trials = every try in `tries.jsonl`, every try this run plans, and 20 for the research's own
+   comparisons on the same years (9 exits x top 3 or top 10 a day, the sizing ladder and the exit router),
+   and the spread of results across tries taken from the ledger (never less than pure luck would give).
+   Over 7 years of months that needs roughly t >= 3.4 with 12 tries ever, 4.3 with 100 and 5 with 1,000.
+   Every try makes the next one harder. Each try is written to `tries.jsonl` the moment it is judged, so a
+   run that crashes or times out later still counts it; add and drop tries also record the feature's code
+   fingerprint, so an edited feature is seen as the same name with new code.
 
 **Shadow, then champion.** The best passing challenger becomes `shadow.json`, fitted on everything so far.
-Each later `improve` replays both formulas on the days since (neither was fitted on them). After at least
-20 trading days and 40 settled shadow picks, it takes over if its picks did not do worse than the
-champion's on the same days; otherwise it is dropped. The old champion is kept as `previous.json`.
+Each later `improve` replays both formulas on the days since (neither was fitted on them), but only the
+days whose picks' trades have ENDED under both exits (signal day at most the longer exit's max hold
+before the last bar): judging the trades that happen to have settled would favour a quick exit over a
+trend exit, whose settled recent trades are mostly its stop-outs while its winners still run. It compares
+total R a month, months as the unit. After at least 20 such days, 40 shadow picks and 3 months, it takes
+over when it beats the champion with a one-sided p-value of 0.0075 or less, and is dropped when it is that
+clearly worse; it expires after 250 such days. The small p-value is because the same shadow is looked at
+every week: simulated, the chance of promoting a shadow no better than the champion stays near 5% over a
+whole trial of weekly looks. The old champion is kept as `previous.json`. Only a promoted shadow is
+`proven`, the one status the desk may alert on, so this step is deliberately hard to pass.
 
-**Drift check and rollback.** Each run compares the champion's last 60 settled live picks with every run
-of 60 consecutive walk-forward trades. Below the 5th percentile: the champion is benched and
-`previous.json` restored (or, with no previous, it stays in place marked `benched`). Both are said in
-`report.md`.
+**Drift check and rollback.** The champion's live picks whose trades have ended whatever the exit did, in
+blocks of 60 in time order. Each block is judged once, the week it is complete: block k against the
+alpha_k quantile of the averages of 60 consecutive walk-forward trades (every window, so clustered bad
+patches are allowed for), with alpha_k = 5% x 6 / (pi^2 k^2) (3.0% for the first block, 0.76% for the
+second, ...). The budgets add up to 5% over every block ever judged, so weekly looks cannot pile up false
+alarms on a champion that is as good as its record. A block below its floor benches the champion and
+restores `previous.json` (or, with no previous, it stays in place marked `benched`); the benched recipe
+goes into `blacklist.json` and is not a challenger again for 252 sessions of new bars (the same
+walk-forward evidence would pass it straight back). Both are said in `report.md`. Detection waits for
+trades to end: with donch (up to 120 sessions) a block is judged some six months after its picks.
+
+**Versions.** A new shadow's version is one above every version ever recorded (the formula files,
+`blacklist.json`, and every version named in `tries.jsonl`, where each new shadow is also logged), so
+`quant@vN` in the desk's ledger always means one formula.
 
 **Refits.** Refitting the same recipe on newer data is what the walk-forward already tests (it refits
 every year), so the champion's weights are refitted once a year automatically (not while a shadow is on

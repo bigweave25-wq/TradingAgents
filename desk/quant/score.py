@@ -14,6 +14,7 @@ import os
 import numpy as np
 
 from .data import bars_dir_from, load_panel
+from .evaluate import band_of, day_rank
 from .lab import Lab
 from .model import contributions, predict_stored
 from .outcomes import EXIT_WORDS, EXITS
@@ -33,20 +34,14 @@ def _atr20(panel, d):
     return np.where(ok, np.where(ok, tr, 0).sum(0) / 20, np.nan)
 
 
-def _band(formula, p):
-    bands = formula.get("bands") or []
-    cur = None
-    for b in bands:
-        if p >= b["score_from"]:
-            cur = b
-    return cur or (bands[0] if bands else None)
-
-
 def picks_for(lab: Lab, formula: dict, d: int, top: int, atr: np.ndarray) -> list:
     sl = lab.day_slice(d, d + 1)
     if sl.stop <= sl.start:
         return []
     p = predict_stored(lab, formula, sl)
+    # The band is the pick's rank among today's ideas under this formula, the measure the bands were
+    # calibrated on: a raw score from one fit means nothing against another fit's scores.
+    pct = day_rank(np.zeros(len(p), np.int64), p)
     order = np.argsort(-p, kind="stable")[:top]
     k = EXITS[formula["recipe"]["exit"]][0]
     out = []
@@ -56,10 +51,10 @@ def picks_for(lab: Lab, formula: dict, d: int, top: int, atr: np.ndarray) -> lis
         close = float(lab.panel.close[d, j])
         xs = {f: float(np.clip(np.nan_to_num(lab.raw[f][r], nan=formula["prep"][f]["median"]),
                                formula["prep"][f]["lo"], formula["prep"][f]["hi"])) for f in formula["features"]}
-        b = _band(formula, float(p[i]))
+        b = band_of(formula.get("bands"), float(pct[i])) if np.isfinite(pct[i]) else None
         a = float(atr[j])
         out.append(dict(symbol=lab.panel.syms[j], side="long", predicted_r=round(float(p[i]), 4),
-                        band=b["band"] if b else None, band_avg_r=b["avg_R"] if b else None, band_win=b["win"] if b else None,
+                        day_rank=round(float(pct[i]), 4), band=b["band"] if b else None, band_avg_r=b["avg_R"] if b else None, band_win=b["win"] if b else None,
                         entry="next open", close=round(close, 4), atr20=round(a, 4),
                         stop=round(close - k * a, 2) if np.isfinite(a) else None,
                         exit=dict(name=formula["recipe"]["exit"], rule=EXIT_WORDS[formula["recipe"]["exit"]]),
