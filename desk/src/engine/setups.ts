@@ -26,7 +26,9 @@ const trendExtreme: Setup = (symbol, bars, recipe) => {
     20,
   );
   if (fast === null || slow === null || range === null || avgVolume === null || range <= 0) return null;
-  if (last.close < g.minPrice || avgVolume < g.minAvgVolume) return null;
+  // A crypto pair trades in any size at any price: the share floors don't apply (as in library.ts).
+  // Real daily volumes are in coins (about 6 BTC or 40 ETH a day on Alpaca), far under a share floor.
+  if (!symbol.includes("/") && (last.close < g.minPrice || avgVolume < g.minAvgVolume)) return null;
   const near = g.nearExtremePct / 100;
 
   if (g.side === "long") {

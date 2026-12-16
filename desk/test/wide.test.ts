@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bucketOf } from "../src/core/buckets.ts";
+import { loadRecipes } from "../src/core/config.ts";
 import { Ledger } from "../src/core/db.ts";
 import { checkUniverseRequest, GuardError } from "../src/core/guard.ts";
 import type { Bar } from "../src/core/types.ts";
 import { alpacaDaily, type BatchDailyBars, withFallback } from "../src/data/alpacaDaily.ts";
 import { DataError } from "../src/data/provider.ts";
 import { parseDirectory, scanSymbols } from "../src/data/universe.ts";
-import { cryptoScan, futuresScan } from "../src/flow/crypto.ts";
+import { cryptoScan, dollarVolume, futuresScan, standInSetup } from "../src/flow/crypto.ts";
 import { deskState } from "../src/flow/state.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -260,4 +261,58 @@ test("futures ideas use ETF stand-ins, say so, size whole shares and keep out of
   } finally {
     ledger.close();
   }
+});
+
+// The real champion, with its $5 and 1,000,000-share floors.
+const CHAMPION = loadRecipes().find((r) => r.name === "rico-breakout-long");
+
+test("crypto can produce an idea at real coin volumes: the share floors skip pairs", async () => {
+  assert.ok(CHAMPION && CHAMPION.genes.minAvgVolume === 1_000_000);
+  const ledger = new Ledger(":memory:");
+  try {
+    // Alpaca's 20-day volumes are in coins: about 6 BTC, 40 ETH and 800 SOL a day.
+    const coin = (start: number, step: number, volume: number) =>
+      series(80, (i) => start + i * step).map((b) => ({ ...b, volume }));
+    const data = new Map([
+      ["BTC/USD", coin(90_000, 60, 6)],
+      ["ETH/USD", coin(3_000, 5, 40)],
+      ["SOL/USD", coin(150, 0.5, 800)],
+    ]);
+    const last = data.get("BTC/USD")?.at(-1)?.date ?? "";
+    const result = await cryptoScan({
+      ledger,
+      config: { ...CONFIG, crypto: { symbols: [...data.keys()], riskPerTradePct: 0.25, maxPerDay: 3 } },
+      recipes: [CHAMPION],
+      provider: fakeProvider(data),
+      now: new Date(`${last}T23:59:00Z`),
+    });
+    assert.deepEqual(result.ideas.map((i) => i.proposal.symbol).sort(), ["BTC/USD", "ETH/USD", "SOL/USD"]);
+    // A stock at the same volume still gets nothing.
+    const stock = await futuresScan({
+      ledger,
+      config: { ...CONFIG, futures: { standIns: { THIN: "test" }, riskPerTradePct: 0.25, maxPerDay: 2 } },
+      recipes: [CHAMPION],
+      provider: fakeProvider(new Map([["THIN", coin(90, 0.5, 6)]])),
+      now: new Date(`${last}T23:00:00Z`),
+    });
+    assert.equal(stock.ideas.length, 0);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("futures stand-ins are judged by dollars traded a day, the stock floor's $5M worth", () => {
+  assert.ok(CHAMPION);
+  const etf = (price: number, shares: number) =>
+    series(80, (i) => price + i * 0.05).map((b) => ({ ...b, volume: shares }));
+  // About SOYB's 40,000 shares at $22: about $1M a day, under the $5M floor, so still no idea.
+  const soyb = etf(22, 40_000);
+  assert.ok((dollarVolume(soyb) ?? 0) < 5_000_000);
+  assert.equal(standInSetup("SOYB", soyb, CHAMPION), null);
+  // A $300 fund trading 50,000 shares ($15M a day) is liquid, though under 1,000,000 shares.
+  const rich = etf(300, 50_000);
+  assert.ok(standInSetup("RICH", rich, CHAMPION), "the share count alone no longer blocks it");
+  // The price floor still holds, and the dollar floor is never lower than the stock floor in dollars.
+  assert.equal(standInSetup("CHEAP", etf(3, 5_000_000), CHAMPION), null);
+  assert.equal(standInSetup("SHORT", rich.slice(-15), CHAMPION), null);
 });

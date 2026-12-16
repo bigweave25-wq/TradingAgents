@@ -43,6 +43,11 @@ interface SideClass {
   fractional: boolean;
   /** Crypto days are UTC days and the provider drops the one still trading; ETFs follow New York. */
   newYorkSessions: boolean;
+  /**
+   * ETF stand-ins are judged by dollars traded a day, not shares: the stock floor's worth ($5 x 1,000,000
+   * shares, $5M a day by default). A stand-in under it gets no idea.
+   */
+  dollarFloor?: boolean;
   title: string;
   forDay: (day: string) => string;
   footer: string;
@@ -92,11 +97,30 @@ export function futuresScan(opts: ScanOpts): Promise<SideResult> {
     maxPerDay: f?.maxPerDay ?? 0,
     fractional: false,
     newYorkSessions: true,
+    dollarFloor: true,
     title: "FUTURES/COMMODITY IDEA (paper, own record, ETF stand-in)",
     forDay: (day) => `For the session after ${day}; out by the out-by time.`,
     footer:
       "Paper only: nothing is ordered. An ETF stands in for the futures market (no free futures prices); its own record, outside the money gate.",
   });
+}
+
+/** Average dollars traded a day over the last 20 sessions, or null with fewer bars. */
+export function dollarVolume(bars: readonly Bar[]): number | null {
+  const last = bars.slice(-20);
+  if (last.length < 20) return null;
+  return last.reduce((sum, b) => sum + b.close * b.volume, 0) / 20;
+}
+
+/**
+ * An ETF stand-in's setup, with the share-count floor swapped for the same floor in dollars: a stand-in
+ * that trades fewer shares at a higher price can qualify, and one trading under $5M a day never does.
+ */
+export function standInSetup(symbol: string, bars: Bar[], recipe: Recipe) {
+  const g = recipe.genes;
+  const dollars = dollarVolume(bars);
+  if (dollars === null || dollars < g.minPrice * g.minAvgVolume) return null;
+  return runSetup(symbol, bars, { ...recipe, genes: { ...g, minAvgVolume: 0 } });
 }
 
 interface ScanOpts {
@@ -152,7 +176,9 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     .flatMap((recipe) =>
       [...bars]
         .filter(([, series]) => series.at(-1)?.date === day)
-        .map(([symbol, series]) => runSetup(symbol, series, recipe)),
+        .map(([symbol, series]) =>
+          cls.dollarFloor ? standInSetup(symbol, series, recipe) : runSetup(symbol, series, recipe),
+        ),
     )
     .filter((i) => i !== null)
     .sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol));
