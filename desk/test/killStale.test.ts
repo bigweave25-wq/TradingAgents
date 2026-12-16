@@ -123,6 +123,28 @@ test("a held alert past its entry cutoff is dropped from the morning list, and t
   }
 });
 
+test("a morning list that failed to send still counts the stale ideas it dropped, next run", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const [alert] = await heldIdea(ledger);
+    const outBy = zonedInstant(TODAY, alert?.outBy ?? "13:45", QUIET.timezone);
+    const late = new Date(outBy.getTime() - 20 * 60_000);
+    const first = morningDelivery(ledger, QUIET, [], late);
+    assert.equal(first.stale, 1);
+    // The send failed, so its key was never set. The next run finds nothing new to drop...
+    const again = morningDelivery(ledger, QUIET, [], new Date(late.getTime() + 15 * 60_000));
+    assert.equal(again.stale, 0, "dropped once, logged once");
+    // ...but its list still says how many were dropped today.
+    assert.equal(again.staleForList, 1);
+    assert.match(again.header ?? "", /1 held idea dropped: too late to enter/);
+    // Once the list went, later runs say nothing more about it.
+    ledger.setState(again.key as string, "sent");
+    assert.equal(morningDelivery(ledger, QUIET, [], new Date(late.getTime() + 30 * 60_000)).header, null);
+  } finally {
+    ledger.close();
+  }
+});
+
 test("the morning list counts stale ideas even when nothing is left", () => {
   const ledger = new Ledger(":memory:");
   const text = digestText(ledger, QUIET, [], at("12:00"), null, 2);

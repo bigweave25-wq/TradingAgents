@@ -7,7 +7,7 @@ import { sendMorningList } from "../src/flow/digest.ts";
 import { type ButtonDesk, handleUpdates, sendAlert, tapFailures } from "../src/notify/buttons.ts";
 import { answerTapsQuickly, QUICK_MAX_FAILURES } from "../src/notify/quickTaps.ts";
 import { phoneSetupMissing, SendLog } from "../src/notify/sendLog.ts";
-import { Telegram, TelegramError, type TgUpdate } from "../src/notify/telegram.ts";
+import { PartialSendError, Telegram, TelegramError, type TgUpdate } from "../src/notify/telegram.ts";
 
 test("the send log counts failed sends and logs one line per kind of message", async () => {
   const lines: string[] = [];
@@ -70,6 +70,50 @@ test("the morning list is marked done only after it went", async () => {
   assert.equal(ledger.getState("digest:2024-07-01"), null, "the next run sends it again");
   assert.equal(await sendMorningList(ledger, "digest:2024-07-01", now, async () => 1), true);
   assert.equal(ledger.getState("digest:2024-07-01"), now.toISOString());
+  ledger.close();
+});
+
+test("a long morning list whose second part fails is marked done, so its first part never comes twice", async () => {
+  // A fake Telegram: the first message goes, every later one fails for good.
+  let sends = 0;
+  const bot = new Telegram(
+    "1:x",
+    async (url: string, init?: AlertInit) => {
+      checkAlertRequest(url, init?.method);
+      sends++;
+      if (sends === 1) return new Response(JSON.stringify({ ok: true, result: { message_id: 7 } }));
+      return new Response(JSON.stringify({ ok: false, description: "Bad Request: chat not found" }), {
+        status: 400,
+      });
+    },
+    async () => undefined,
+  );
+  const list = `MORNING LIST\n\n${"idea line\n".repeat(300)}\n\n${"market line\n".repeat(300)}`;
+  assert.ok(list.length > 4096);
+  const err = await bot.send("42", list).then(
+    () => null,
+    (e: unknown) => e,
+  );
+  assert.ok(err instanceof PartialSendError, String(err));
+  assert.equal(err.sent, 1);
+  assert.equal(err.total, 2);
+  assert.match(err.message, /part 2 of 2/);
+  // The send log counts the failure (the run ends red) and passes the real error on.
+  const lines: string[] = [];
+  const phone = new SendLog((l) => lines.push(l));
+  const ledger = new Ledger(":memory:");
+  const now = new Date("2024-07-01T12:38:00Z");
+  sends = 0;
+  assert.equal(
+    await sendMorningList(ledger, "digest:2024-07-01", now, () =>
+      phone.must("morning list", () => bot.send("42", list)),
+    ),
+    true,
+    "part 1 is on the phone: the list counts as sent",
+  );
+  assert.equal(ledger.getState("digest:2024-07-01"), now.toISOString());
+  assert.equal(phone.failed, 1);
+  assert.match(lines.join("\n"), /Phone: morning list: failed \(.*part 2 of 2/);
   ledger.close();
 });
 

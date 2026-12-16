@@ -3,6 +3,7 @@ import { clockLabel, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, DeskConfig } from "../core/types.ts";
 import type { ReportTime } from "../data/earnings.ts";
+import { PartialSendError } from "../notify/telegram.ts";
 import { type Regime, regimeLine } from "../risk/regime.ts";
 import { phoneStop } from "./state.ts";
 
@@ -20,8 +21,13 @@ export interface Delivery {
   stopped: string | null;
   /** Alerts kept off the phone for good by the stop, this time. */
   suppressed: number;
-  /** Held or unsent alerts dropped because their last entry time has passed. */
+  /** Held or unsent alerts dropped because their last entry time has passed, this run. */
   stale: number;
+  /**
+   * The same, counted for today's morning list until it goes: this run's and any dropped by an earlier
+   * run whose list failed to send.
+   */
+  staleForList: number;
 }
 
 /**
@@ -59,9 +65,18 @@ export function morningDelivery(
   if (stopped) {
     const ids = [...waiting(), ...fresh].map((a) => a.id);
     ledger.suppressAlerts(ids, stopped);
-    return { hold: false, header: null, key: null, alerts: [], stopped, suppressed: ids.length, stale: 0 };
+    return {
+      hold: false,
+      header: null,
+      key: null,
+      alerts: [],
+      stopped,
+      suppressed: ids.length,
+      stale: 0,
+      staleForList: 0,
+    };
   }
-  const none = { stopped: null, suppressed: 0, stale: 0 };
+  const none = { stopped: null, suppressed: 0, stale: 0, staleForList: 0 };
   const digestAt = config.intraday?.digestAt;
   if (!digestAt || !isTradingDay(today))
     return { hold: false, header: null, key: null, alerts: [...fresh], ...none };
@@ -79,19 +94,26 @@ export function morningDelivery(
   // After the list: what a failed send left behind goes out again with this run's own.
   if (ledger.getState(key))
     return { hold: false, header: null, key: null, alerts, ...none, stale: stale.length };
+  // Before it: the list says how many were dropped today, also by a run whose list failed to go.
+  const staleKey = `${key}:stale`;
+  const staleForList = (Number(ledger.getState(staleKey)) || 0) + stale.length;
+  if (stale.length) ledger.setState(staleKey, String(staleForList));
   return {
     hold: false,
-    header: digestText(ledger, config, alerts, now, null, stale.length),
+    header: digestText(ledger, config, alerts, now, null, staleForList),
     key,
     alerts,
     ...none,
     stale: stale.length,
+    staleForList,
   };
 }
 
 /**
  * Sends the morning list and marks it done for the day, but only once it went: if it fails, the next
- * run sends it again, with the alerts it lists. Returns whether it went.
+ * run sends it again, with the alerts it lists. A long list whose first part went but a later part
+ * failed counts as sent: sending it again would put the first part on the phone twice, and each idea
+ * follows in its own alert anyway. Returns whether it went.
  */
 export async function sendMorningList(
   ledger: Ledger,
@@ -101,8 +123,8 @@ export async function sendMorningList(
 ): Promise<boolean> {
   try {
     await send();
-  } catch {
-    return false;
+  } catch (error) {
+    if (!(error instanceof PartialSendError && error.sent > 0)) return false;
   }
   ledger.setState(key, now.toISOString());
   return true;

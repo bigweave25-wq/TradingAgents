@@ -14,6 +14,20 @@ export class TelegramError extends Error {
   }
 }
 
+/**
+ * A long text sent in parts where a later part failed: the first `sent` of `total` parts are on the
+ * phone. Sending the whole text again would repeat them.
+ */
+export class PartialSendError extends TelegramError {
+  readonly sent: number;
+  readonly total: number;
+  constructor(cause: TelegramError, sent: number, total: number) {
+    super(`${cause.message} (part ${sent + 1} of ${total}; the first ${sent} went)`, cause.status);
+    this.sent = sent;
+    this.total = total;
+  }
+}
+
 type Fetcher = (url: string, init?: AlertInit) => Promise<Response>;
 
 /** Telegram's limit on one text message. */
@@ -222,7 +236,12 @@ export class Telegram {
             input_field_placeholder: options.askReply,
           });
       }
-      id = await this.sendOne(params, options.html === true);
+      try {
+        id = await this.sendOne(params, options.html === true);
+      } catch (error) {
+        if (i > 0 && error instanceof TelegramError) throw new PartialSendError(error, i, parts.length);
+        throw error;
+      }
     }
     return id;
   }

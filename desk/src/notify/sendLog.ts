@@ -33,9 +33,21 @@ export class SendLog {
     }
   }
 
-  /** Like `send`, but throws when it failed, for a caller that must not mark the message done. */
+  /**
+   * Like `send`, but throws when it failed, for a caller that must not mark the message done. The
+   * error thrown is the send's own, so the caller can tell a message that went in part.
+   */
   async must(label: string, fn: () => Promise<unknown>): Promise<void> {
-    if (!(await this.send(label, fn))) throw new Error(`${label} not sent`);
+    let failure: unknown = null;
+    const ok = await this.send(label, async () => {
+      try {
+        return await fn();
+      } catch (error) {
+        failure = error;
+        throw error;
+      }
+    });
+    if (!ok) throw failure ?? new Error(`${label} not sent`);
   }
 
   /** Sends done elsewhere: how many went and how many failed. */

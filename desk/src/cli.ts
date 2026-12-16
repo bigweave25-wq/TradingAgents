@@ -720,7 +720,7 @@ async function deliver(
       // The list goes out without a top pick rather than not at all.
       console.error(`  morning list: no top pick (${(error as Error).message})`);
     }
-    const header = digestText(ledger, config, alerts, now, top, plan.stale);
+    const header = digestText(ledger, config, alerts, now, top, plan.staleForList);
     const moves = quietPings(ledger);
     const econ = econDay(today, config);
     const note = econCoverageNote(today);
