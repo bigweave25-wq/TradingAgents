@@ -95,11 +95,16 @@ def test_place_reports_each_legs_status_and_ibkrs_message():
             return [c]
 
         def placeOrder(self, contract, order):
+            placed.append(order)
             status = "Inactive" if order.orderRef.endswith("|s2") else "PreSubmitted"
             log = [TradeLogEntry(datetime.now(timezone.utc), status, "Order rejected" if status == "Inactive" else "", 201 if status == "Inactive" else 0)]
             return Trade(contract, order, OrderStatus(orderId=order.orderId, status=status), [], log)
 
+    placed = []
     legs = IbBroker.attach(PlacingIB()).place(t, brackets_for(t), "DU1")
+    # Entries end with the day; the stop and target stay at IBKR if the bridge dies (B8).
+    assert {o.orderRef.rpartition("|")[2]: o.tif for o in placed} == {
+        "e1": "DAY", "t1": "GTC", "s1": "GTC", "e2": "DAY", "t2": "GTC", "s2": "GTC"}
     assert len(legs) == 6
     assert [leg.ref.rpartition("|")[2] for leg in legs if leg.rejected] == ["s2"]
     assert "Order rejected (code 201)" in [leg.message for leg in legs if leg.rejected][0]

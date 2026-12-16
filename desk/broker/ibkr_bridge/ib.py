@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from ib_async import IB, ExecutionFilter, LimitOrder, MarketOrder, Order, Stock, StopLimitOrder, StopOrder
 
 from .model import ON_ITS_WAY, CancelNotConfirmed, FillRow, LegResult, OpenOrder, UnknownStock, of_ticket, parse_ref, ref
-from .orders import Bracket
+from .orders import TIME_IN_FORCE, Bracket
 from .tickets import Ticket
 
 NY = ZoneInfo("America/New_York")
@@ -194,8 +194,8 @@ class IbBroker:
             target = LimitOrder(b.target.action, b.target.quantity, b.target.limit)
             stop = StopOrder(b.stop.action, b.stop.quantity, b.stop.stop)
             parent.orderId = self.ib.client.getReqId()
-            for leg, order in (("e", parent), ("t", target), ("s", stop)):
-                self._common(order, account, ref(t.id, f"{leg}{i}"))
+            for role, order in (("entry", parent), ("target", target), ("stop", stop)):
+                self._common(order, account, ref(t.id, f"{role[0]}{i}"), TIME_IN_FORCE[role])
             for order in (target, stop):
                 order.orderId = self.ib.client.getReqId()
                 order.parentId = parent.orderId
@@ -212,10 +212,10 @@ class IbBroker:
             waited += 0.5
         return [LegResult(tr.order.orderRef, tr.orderStatus.status, last_message(tr)) for tr in trades]
 
-    def _common(self, order: Order, account: str, order_ref: str) -> None:
+    def _common(self, order: Order, account: str, order_ref: str, tif: str) -> None:
         order.account = account
         order.orderRef = order_ref
-        order.tif = "DAY"
+        order.tif = tif
         order.outsideRth = False
 
     def cancel(self, ticket_id: str, entries_only: bool, timeout: float = 10.0) -> int:
@@ -244,6 +244,6 @@ class IbBroker:
 
     def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str) -> None:
         order = MarketOrder(action, quantity)
-        self._common(order, account, ref(ticket_id, "flat"))
+        self._common(order, account, ref(ticket_id, "flat"), TIME_IN_FORCE["close"])
         self.ib.placeOrder(self.contract(symbol), order)
         self.ib.sleep(1)

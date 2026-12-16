@@ -6,6 +6,12 @@ stock opens inside the range, when price reaches the range if it opens short of 
 end. Each half of the position gets its own bracket (entry, target, stop), so target 1 can take half off
 while the stop keeps guarding the other half. The stop and targets live at the broker, not in this program:
 if this computer goes to sleep, the position is still protected.
+
+Time in force: the entry is DAY (it never carries over to tomorrow). The stop and target are GTC, so if the
+bridge dies before the out-by close, the shares held overnight keep their stop; the next morning's startup
+closes them. Not built and not verified: a broker-side time exit (an IBKR TimeCondition or a goodAfterTime
+market order in the bracket) that would close at the out-by time without the bridge running. Until that is
+tested on paper, the out-by close needs the bridge (or the 15:50 ET watchdog) running.
 """
 
 from __future__ import annotations
@@ -13,6 +19,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .tickets import Ticket
+
+
+# How long each kind of leg lives at IBKR (see the module notes).
+TIME_IN_FORCE = {"entry": "DAY", "target": "GTC", "stop": "GTC", "close": "DAY"}
 
 
 @dataclass(frozen=True)

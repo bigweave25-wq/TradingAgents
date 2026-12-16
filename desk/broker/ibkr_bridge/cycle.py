@@ -443,9 +443,14 @@ def settle_one_earlier(p: Pass, row) -> None:
         p.state.update(tid, status="done", note=f"from {row['session']}: closed on a later day")
         p.act(f"{symbol} (ticket from {row['session']}): flat now, marked finished", tid)
         return
-    if own != 0 and held == 0 and not orders:
-        p.state.update(tid, status="done", note=f"from {row['session']}: closed while the bridge was not watching")
-        p.act(f"{symbol} (ticket from {row['session']}): the account holds none, marked finished", tid)
+    if own != 0 and held == 0:
+        # Its GTC exit legs may still be live with nothing to protect: a stray stop could open a short.
+        if p.send and orders:
+            p.broker.cancel(tid, entries_only=False)
+        if p.send:
+            p.state.update(tid, status="done", note=f"from {row['session']}: closed while the bridge was not watching")
+        p.act(f"{symbol} (ticket from {row['session']}): the account holds none; left-over orders cancelled,"
+              " marked finished", tid)
         return
     if not p.send:
         p.act(f"{symbol} (ticket from {row['session']}): still open, would close {abs(own):g}", tid)

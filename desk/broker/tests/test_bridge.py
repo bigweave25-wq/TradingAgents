@@ -606,6 +606,7 @@ def test_an_earlier_ticket_found_flat_is_finished_and_a_disagreement_is_a_mismat
     aapl, tsla = tickets
     b = FakeBroker()
     earlier_row(settings, aapl, 25)  # the stop filled after the bridge stopped watching
+    b.orders.append(OpenOrder(aapl.id + "|t2", "AAPL", "SELL", 13, "Submitted", "LMT"))  # a GTC target left over
     earlier_row(settings, tsla, -10)
     b.positions["TSLA"] = -4  # the account holds less than the ticket should
     state = State(settings.path("state_db"))
@@ -615,6 +616,7 @@ def test_an_earlier_ticket_found_flat_is_finished_and_a_disagreement_is_a_mismat
     cycle(b, settings, [], at(9, 35))
     r = rows(settings)
     assert r["AAPL"]["status"] == "done" and "not watching" in r["AAPL"]["note"]
+    assert (aapl.id, False) in b.cancelled  # a stray GTC exit with nothing to protect is cancelled
     assert r["TSLA"]["status"] == "working" and b.closed == []
 
 
