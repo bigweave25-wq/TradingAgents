@@ -71,3 +71,28 @@ test("CI runs the desk tests and the bridge tests on every pull request and push
   assert.ok(runs.some((r) => r.includes("pip install -r desk/broker/requirements.txt pytest")));
   assert.ok(runs.some((r) => r.includes("pytest -q desk/broker/tests")));
 });
+
+test("Claude sessions in this repo are denied every broker order, cancel and write tool", () => {
+  const settings = JSON.parse(readFileSync(new URL(".claude/settings.json", root), "utf8")) as {
+    permissions: { deny: string[] };
+  };
+  const deny = new Set(settings.permissions.deny);
+  for (const tool of ["place_stock_order", "cancel_all_orders", "close_all_positions"])
+    assert.ok(deny.has(`mcp__alpaca__${tool}`), `alpaca ${tool}`);
+  for (const tool of [
+    "place_stock_instruction",
+    "place_option_single_instruction",
+    "place_option_strategy_instruction",
+    "place_crypto_instruction",
+    "place_futures_instruction",
+    "place_algo_instruction",
+    "revoke_instruction",
+    "create_watchlist",
+    "delete_watchlist",
+    "update_watchlist",
+    "update_watchlist_instruments",
+    "add_watchlist_instruments",
+    "remove_watchlist_instruments",
+  ])
+    assert.ok(deny.has(`mcp__Webull__${tool}`), `Webull ${tool}`);
+});

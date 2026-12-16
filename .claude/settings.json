@@ -12,7 +12,20 @@
       "mcp__alpaca__exercise_options_position",
       "mcp__alpaca__do_not_exercise_options_position",
       "mcp__alpaca__update_account_config",
-      "mcp__alpaca__create_locate"
+      "mcp__alpaca__create_locate",
+      "mcp__Webull__place_stock_instruction",
+      "mcp__Webull__place_option_single_instruction",
+      "mcp__Webull__place_option_strategy_instruction",
+      "mcp__Webull__place_crypto_instruction",
+      "mcp__Webull__place_futures_instruction",
+      "mcp__Webull__place_algo_instruction",
+      "mcp__Webull__revoke_instruction",
+      "mcp__Webull__create_watchlist",
+      "mcp__Webull__delete_watchlist",
+      "mcp__Webull__update_watchlist",
+      "mcp__Webull__update_watchlist_instruments",
+      "mcp__Webull__add_watchlist_instruments",
+      "mcp__Webull__remove_watchlist_instruments"
     ]
   }
 }
