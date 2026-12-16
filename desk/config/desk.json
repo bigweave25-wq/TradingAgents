@@ -9,6 +9,7 @@
     "weeklyStopPct": 3,
     "maxAlertsPerDay": 5,
     "maxOpenTrades": 2,
+    "maxOpenDayTrades": 2,
     "maxPositionPct": 25,
     "drawdownHaltPct": 8,
     "minPrice": 5,
@@ -23,13 +24,23 @@
   "ai": {
     "model": "claude-opus-5-5",
     "monthlyBudgetUsd": 500,
+    "dailyBudgetUsd": 20,
     "prices": { "inputPerMTok": 4, "outputPerMTok": 20 },
     "swarm": { "enabled": false, "monthlyBudgetUsd": 40, "rulesPerNight": 8 }
   },
   "filings": { "lookbackDays": 3 },
-  "costs": { "slippageBps": 5, "commissionPerShare": 0, "borrowPctPerYear": 3 },
+  "costs": {
+    "slippageBps": 5,
+    "commissionPerShare": 0,
+    "commissionMinPerOrder": 0.35,
+    "borrowPctPerYear": 3
+  },
   "freeze": { "since": "2026-12-17", "onTimeDays": 20 },
   "protections": { "cooldownDays": 3, "streakPause": 4 },
+  "shorts": { "enabled": false, "minAccount": 5000 },
+  "quant": { "enabled": true, "picksPath": "quant-state/picks.json", "alerts": false, "maxPerDay": 3 },
+  "moodGate": { "enabled": true },
+  "scoreboard": { "enabled": true, "shadow": true },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"],
   "universe": { "allStocks": true, "maxSymbols": 1500 },
   "crypto": {

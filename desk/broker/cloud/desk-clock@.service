@@ -1,0 +1,9 @@
+[Unit]
+Description=Desk clock: start the desk's %i run on GitHub, on the minute
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=trader
+ExecStart=/home/trader/TradingAgents/desk/broker/cloud/desk-clock.sh %i

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
-import { checkAlertRequest } from "../src/core/guard.ts";
+import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
 import type { Alert } from "../src/core/types.ts";
+import { killSwitchOn, resumeDesk } from "../src/flow/state.ts";
 import {
+  BRIDGE_KILL_LINE,
   type ButtonDesk,
   handleUpdates,
   parseFill,
@@ -11,7 +13,9 @@ import {
   sendAlerts,
   TEST_ALERT_ID,
 } from "../src/notify/buttons.ts";
+import { QUICK_REPLIES } from "../src/notify/quickTaps.ts";
 import { Telegram, type TgUpdate } from "../src/notify/telegram.ts";
+import { botParams } from "./helpers.ts";
 
 const ME = "42";
 const STRANGER = 999;
@@ -21,10 +25,10 @@ function fakeTelegram() {
   const calls: { method: string; params: URLSearchParams }[] = [];
   const queue: TgUpdate[] = [];
   let nextMessage = 100;
-  const fetcher = async (url: string): Promise<Response> => {
-    const parsed = checkAlertRequest(url);
+  const fetcher = async (url: string, init?: AlertInit): Promise<Response> => {
+    const parsed = checkAlertRequest(url, init?.method);
     const method = parsed.pathname.split("/").at(-1) as string;
-    calls.push({ method, params: parsed.searchParams });
+    calls.push({ method, params: botParams(url, init) });
     let result: unknown = true;
     if (method === "sendMessage") result = { message_id: nextMessage++ };
     if (method === "getMe") result = { username: "desk_bot" };
@@ -123,24 +127,183 @@ test("Pass logs the tap, asks why, and saves the reply as the note", async () =>
 });
 
 test("Kill switch turns the kill switch on", async () => {
-  const { desk, ledger, queue } = setup();
+  const { desk, ledger, queue, calls } = setup();
   await sendAlerts(desk, [ALERT]);
   queue.push(tap(100, "kill"));
   const log = await handleUpdates(desk);
   assert.match(log[0] ?? "", /KILL SWITCH ON/);
+  // The desk's switch does not reach the IBKR bridge: the reply says how to stop it.
+  const sent =
+    calls
+      .filter((c) => c.method === "sendMessage")
+      .at(-1)
+      ?.params.get("text") ?? "";
+  assert.ok(sent.endsWith(`\n${BRIDGE_KILL_LINE}`), sent);
+  assert.equal(BRIDGE_KILL_LINE, "IBKR orders: send /stop to the bridge bot.");
   assert.equal(ledger.getState("kill_switch"), "on");
   // A kill is not an answer to the alert itself.
   assert.equal(ledger.userAction(ALERT.id), null);
 });
 
+test("a second Kill switch tap says Already logged and changes nothing", async () => {
+  const { desk, ledger, queue, calls } = setup();
+  await sendAlerts(desk, [ALERT]);
+  queue.push(tap(100, "kill"), tap(100, "kill"));
+  const log = await handleUpdates(desk);
+  assert.equal(log.length, 2);
+  assert.match(log[1] ?? "", /already on/);
+  assert.equal(
+    calls.filter((c) => c.method === "editMessageReplyMarkup").length,
+    1,
+    "the buttons change once",
+  );
+  const kills = Number(
+    ledger.db.prepare("SELECT COUNT(*) AS n FROM user_actions WHERE action = 'kill'").get()?.n,
+  );
+  assert.equal(kills, 1, "one kill in the journal");
+  assert.match(
+    calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .at(-1)
+      ?.params.get("text") ?? "",
+    /^Already logged: the kill switch is on\./,
+  );
+  // The tap answer says what stops: new trade ideas, not exit cues for trades already open.
+  assert.match(
+    calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .at(0)
+      ?.params.get("text") ?? "",
+    /No new trade ideas/,
+  );
+});
+
 test("/kill typed in your chat also turns it on", async () => {
-  const { desk, ledger, queue } = setup();
+  const { desk, ledger, queue, calls } = setup();
   queue.push({
     update_id: updateId++,
     message: { message_id: 5, chat: { id: Number(ME), type: "private" }, text: "/kill" },
   });
   await handleUpdates(desk);
   assert.equal(ledger.getState("kill_switch"), "on");
+  const sent =
+    calls
+      .filter((c) => c.method === "sendMessage")
+      .at(-1)
+      ?.params.get("text") ?? "";
+  assert.match(sent, /IBKR orders: send \/stop to the bridge bot\./);
+  assert.match(QUICK_REPLIES.kill ?? "", /IBKR orders: send \/stop to the bridge bot\./);
+  assert.ok((QUICK_REPLIES.kill ?? "").length <= 200, "a tap answer holds 200 characters");
+});
+
+const lastSent = (calls: { method: string; params: URLSearchParams }[]) =>
+  calls
+    .filter((c) => c.method === "sendMessage")
+    .at(-1)
+    ?.params.get("text") ?? "";
+
+const typed = (text: string, chatId = Number(ME)): TgUpdate => ({
+  update_id: updateId++,
+  message: { message_id: 5, chat: { id: chatId, type: "private" }, text },
+});
+
+test("/resume asks first; the Yes tap clears the kill switch but never the drawdown halt", async () => {
+  const { desk, ledger, queue, calls } = setup();
+  ledger.setState("kill_switch", "on");
+  ledger.setState("halted", "on");
+  queue.push(typed("/resume"));
+  assert.deepEqual(await handleUpdates(desk), ["asked to confirm /resume"]);
+  assert.equal(ledger.getState("kill_switch"), "on", "nothing changes before the tap");
+  const ask = calls.filter((c) => c.method === "sendMessage").at(-1);
+  assert.match(ask?.params.get("text") ?? "", /Turn the kill switch off\?.*drawdown halt stays on/);
+  assert.match(ask?.params.get("reply_markup") ?? "", /Yes, resume/);
+  const askId = 100;
+  queue.push(tap(askId, "resume"));
+  assert.deepEqual(await handleUpdates(desk), ["kill switch off from your phone (/resume)"]);
+  assert.equal(ledger.getState("kill_switch"), "off");
+  assert.equal(ledger.getState("halted"), "on", "the drawdown halt is a risk rule: /resume leaves it");
+  const said =
+    calls
+      .filter((c) => c.method === "sendMessage")
+      .at(-1)
+      ?.params.get("text") ?? "";
+  assert.match(said, /Kill switch off\. The drawdown halt is still on.*Still watch-only: the desk is halted/);
+  // A second tap on the same question changes nothing.
+  queue.push(tap(askId, "resume"));
+  assert.deepEqual(await handleUpdates(desk), ["an old /resume tap, ignored"]);
+});
+
+test("a kill after /resume voids the waiting question, and a resume tap on an alert does nothing", async () => {
+  const { desk, ledger, queue, calls } = setup();
+  await sendAlerts(desk, [ALERT]); // message 100
+  ledger.setState("kill_switch", "on");
+  queue.push(typed("/resume")); // message 101
+  await handleUpdates(desk);
+  queue.push(typed("/kill"), tap(101, "resume"), tap(100, "resume"));
+  const log = await handleUpdates(desk);
+  assert.equal(log[1], "an old /resume tap, ignored");
+  assert.equal(ledger.getState("kill_switch"), "on");
+  queue.push(typed("/resume", STRANGER));
+  assert.deepEqual(await handleUpdates(desk), []);
+  // With the switch off, /resume just says so, and names a halt that is still on.
+  ledger.setState("kill_switch", "off");
+  queue.push(typed("/resume"));
+  assert.deepEqual(await handleUpdates(desk), ["/resume: the kill switch was already off"]);
+  assert.equal(lastSent(calls), "The kill switch is already off.");
+  ledger.setState("halted", "on");
+  queue.push(typed("/resume"));
+  await handleUpdates(desk);
+  assert.match(lastSent(calls), /already off\. The desk is still halted after a drawdown/);
+  // The quick reply can't know if the question expired, so it promises nothing it can't keep.
+  assert.match(
+    QUICK_REPLIES.resume ?? "",
+    /If this is your latest \/resume question, the kill switch goes off/,
+  );
+  assert.ok((QUICK_REPLIES.resume ?? "").length <= 200, "a tap answer holds 200 characters");
+});
+
+test("resume on the desk clears the kill switch; only resume --halt clears the halt", () => {
+  const ledger = new Ledger(":memory:");
+  killSwitchOn(ledger, "cli");
+  ledger.setState("halted", "on");
+  assert.match(resumeDesk(ledger, "menu"), /^Kill switch off\. The drawdown halt is still on/);
+  assert.equal(ledger.getState("halted"), "on");
+  assert.match(resumeDesk(ledger, "cli", true), /Drawdown halt cleared\. New trade ideas start again/);
+  assert.equal(ledger.getState("halted"), "off");
+  assert.deepEqual(
+    ledger.safetyLog().map((e) => [e.source, e.change]),
+    [
+      ["cli", "kill switch on"],
+      ["menu", "resume: kill switch off, drawdown halt still on"],
+      ["cli", "resume: kill switch already off, drawdown halt cleared"],
+    ],
+  );
+});
+
+test("every kill and resume from the phone is kept in the safety log, with when and where", async () => {
+  const { desk, ledger, queue } = setup();
+  await sendAlerts(desk, [ALERT]); // message 100
+  queue.push(tap(100, "kill"));
+  await handleUpdates(desk);
+  queue.push(typed("/resume"));
+  await handleUpdates(desk);
+  queue.push(tap(Number(ledger.getState("resume_ask")), "resume"));
+  await handleUpdates(desk);
+  queue.push(typed("/kill"));
+  await handleUpdates(desk);
+  const log = ledger.safetyLog();
+  assert.deepEqual(
+    log.map((e) => [e.source, e.change]),
+    [
+      ["phone", "kill switch on"],
+      ["phone", "resume: kill switch off"],
+      ["phone", "kill switch on"],
+    ],
+  );
+  assert.ok(
+    log.every((e) => !Number.isNaN(Date.parse(e.at))),
+    "each entry has its time",
+  );
 });
 
 test("taps and replies from any other chat change nothing", async () => {
@@ -219,4 +382,26 @@ test("/scorecard sends the private real vs paper scorecard and logs nothing abou
   assert.deepEqual(await handleUpdates(desk), ["sent your real vs paper scorecard"]);
   const sent = calls.filter((c) => c.method === "sendMessage").at(-1);
   assert.match(sent?.params.get("text") ?? "", /^REAL vs PAPER \(private/);
+});
+
+test("a second tap of the same button says Already logged and logs nothing twice", async () => {
+  const { desk, ledger, calls, queue } = setup();
+  ledger.addAlert(ALERT);
+  await sendAlerts(desk, [ALERT]);
+  queue.push(tap(100, "take"), tap(100, "take"));
+  assert.deepEqual(await handleUpdates(desk), ["you paper traded AAPL", "AAPL already logged"]);
+  const count = () => Number(ledger.db.prepare("SELECT COUNT(*) AS n FROM user_actions").get()?.n);
+  assert.equal(count(), 1);
+  assert.equal(calls.filter((c) => c.method === "sendMessage").length, 2, "one alert, one fill question");
+  assert.match(
+    calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .at(-1)
+      ?.params.get("text") ?? "",
+    /^Already logged: you paper traded AAPL\./,
+  );
+  queue.push(tap(100, "pass"), tap(100, "pass"));
+  assert.deepEqual(await handleUpdates(desk), ["you passed on AAPL", "AAPL already logged"]);
+  assert.equal(ledger.userAction(ALERT.id)?.action, "pass", "changing your mind still counts");
+  assert.equal(count(), 2);
 });

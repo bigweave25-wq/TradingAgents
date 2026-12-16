@@ -1,4 +1,4 @@
-import type { MyFill } from "../core/db.ts";
+import { isRealFill, type MyFill } from "../core/db.ts";
 import type { Side } from "../core/types.ts";
 
 /** The IRS wash-sale window: 30 days either side of a sale at a loss. */
@@ -20,7 +20,8 @@ export interface WashHit {
 
 /**
  * The most recent loss you logged on this symbol in the last 30 days, or null.
- * Only your own logged fills count (Telegram replies), never the desk's paper trades.
+ * Only your own logged fills count (Telegram replies, or IBKR live fills), never the desk's paper trades
+ * and never IBKR paper fills.
  * A loss is a long sold below its entry; a short bought back above it.
  */
 export function washSaleHit(symbol: string, fills: readonly FillFacts[], now: Date): WashHit | null {
@@ -28,7 +29,7 @@ export function washSaleHit(symbol: string, fills: readonly FillFacts[], now: Da
   let best: WashHit | null = null;
   let bestAt = -Infinity;
   for (const { fill, symbol: s, side } of fills) {
-    if (s !== symbol || fill.exit == null) continue;
+    if (s !== symbol || fill.exit == null || !isRealFill(fill)) continue;
     const loss = side === "long" ? fill.entry - fill.exit : fill.exit - fill.entry;
     if (!(loss > 0)) continue;
     const at = Date.parse(fill.updatedAt ?? fill.createdAt);

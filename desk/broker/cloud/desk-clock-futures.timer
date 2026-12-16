@@ -1,0 +1,14 @@
+[Unit]
+Description=Desk clock: futures and commodities after the close
+
+[Timer]
+# UTC on purpose: the same minutes as the schedule in .github/workflows/desk.yml, so GitHub's
+# backup run for a slot finds it already ran. Both the summer and the winter time run, as there;
+# the desk itself decides by Mountain time what each run does.
+OnCalendar=Mon..Fri 21:53 UTC
+AccuracySec=1s
+Persistent=false
+Unit=desk-clock@futures.service
+
+[Install]
+WantedBy=timers.target

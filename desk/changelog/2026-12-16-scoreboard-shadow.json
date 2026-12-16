@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Strategy scoreboard, in shadow: every strategy (recipes, challengers and the quant formula) scored 0 to 100 on how much evidence it has, by asset class and market mood, from the desk's own graded ideas and the league's hold-out replay. A weekly SCOREBOARD block (top 5 and bottom 5 by the capped score, tier counts, what changed, the dates a tier could rise), a Strategy scoreboard card in the phone app, a scoreboard table in the ledger, and the size each strategy would get under the allocation rule. Stock cells need 100 trades and a champion-candidate 60+ trades over 6+ months; the correction counts at least 1000 tries and every weekly look. A new strategy is held at unproven first, a tier rises one rank per 28 days and falls at the next weekly review, and a clear loser is half size for 28 days before it would be switched off. It ranks only: no size, alert, veto or ticket changes, and switching shadow off in desk.json is refused.",
+  "why": "The research found no strategy with a proven edge, so everything stays at base size. The owner wants the ranking watched on the desk's own results first, and any later trim of a clear loser to be a rule that has already been seen working."
+}

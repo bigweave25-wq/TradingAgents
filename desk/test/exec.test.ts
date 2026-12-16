@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,8 +8,16 @@ import { Ledger, type TicketRow } from "../src/core/db.ts";
 import type { Bar, DeskConfig, ExecutionSettings, Proposal } from "../src/core/types.ts";
 import { gradeDay } from "../src/engine/grade.ts";
 import { type ExecutionAdapter, NotPaperError, requirePaper } from "../src/exec/adapter.ts";
-import { fileTicket, gateScore, settleTickets } from "../src/exec/engine.ts";
+import {
+  fileTicket,
+  gateKey,
+  gateScore,
+  readGateVerdict,
+  saveGateVerdicts,
+  settleTickets,
+} from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
+import { harshPaperAdapter } from "../src/exec/paperCosts.ts";
 import { buildTicket, copyTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
 import { morningScan } from "../src/flow/morning.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
@@ -79,6 +87,7 @@ test("the copy-ready ticket lists symbol, side, size, stop-limit entry, stop and
       "Side: Buy",
       "Quantity: 25",
       "Order type: Stop limit, Day. Stop $100.00, limit $101.00",
+      "Cancel it if it opens above $101.00: the paper record counts that day as expired.",
       "Stop loss: Sell 25 at $99.00 (stop, Day)",
       "Target: Sell 12 at $105.00 and 13 at $107.00 (limit, Day)",
       "Out by: 1:45 PM MT. Cancel whatever is left and close the position.",
@@ -87,6 +96,7 @@ test("the copy-ready ticket lists symbol, side, size, stop-limit entry, stop and
   const short = copyTicket(buildTicket({ ...IDEA, side: "short" }, 10, CONFIG, T0));
   assert.match(short, /Side: Sell short\n.*\nOrder type: Stop limit, Day\. Stop \$101\.00, limit \$100\.00/);
   assert.match(short, /Buy to cover 5 at/);
+  assert.match(short, /Cancel it if it opens below \$100\.00/, "a short's gap is downward");
   assert.match(copyTicket(buildTicket(IDEA, 0, CONFIG, T0)), /size is 0 shares/);
   assert.equal(copyTicket(buildTicket(IDEA, 1, CONFIG, T0)).includes("Sell 1 at $107.00"), true);
 });
@@ -257,6 +267,55 @@ test("the money gate needs 50 filled paper trades, positive R, a small drawdown 
     gateScore(rows, withConfig({ sizing: "risk", gateTrades: 100 })).missing[0],
     "50 more filled paper trades",
   );
+});
+
+test("the gate verdict is the full test, not the trade count, and is saved per bucket in the ledger", () => {
+  const flatSpy = series(120, () => 400);
+  // 50 filled trades, every one a small loser: enough trades, but no edge.
+  const losers = Array.from({ length: 50 }, (_, i) => settledRow(i + 1, -0.1, -5));
+  const intraday = Array.from({ length: 3 }, (_, i) => {
+    const row = settledRow(200 + i, 0.4, 20);
+    return { ...row, ticket: { ...row.ticket, proposalId: `${row.ticket.proposalId}~intraday` } };
+  });
+  const saved = new Map<string, string>();
+  const ledger = {
+    tickets: () => [...losers, ...intraday],
+    setState: (k: string, v: string) => void saved.set(k, v),
+    getState: (k: string) => saved.get(k) ?? null,
+  };
+  const verdicts = saveGateVerdicts(ledger, CONFIG, flatSpy, new Date("2024-07-02T20:00:00Z"));
+  assert.equal(verdicts.core.trades, 50);
+  assert.equal(verdicts.core.passed, false, "50 losing trades must not pass the gate");
+  assert.ok(verdicts.core.avgR !== null && verdicts.core.avgR < 0);
+  assert.equal(verdicts.intraday.trades, 3, "intraday keeps its own verdict");
+  assert.equal(verdicts.intraday.passed, false);
+  const core = readGateVerdict(ledger, "core");
+  assert.deepEqual(
+    { passed: core?.passed, trades: core?.trades, avgR: core?.avgR, date: core?.date },
+    { passed: false, trades: 50, avgR: -0.1, date: "2024-07-02" },
+  );
+  assert.ok(saved.has(gateKey("moonshot")) && saved.has(gateKey("crypto")) && saved.has(gateKey("futures")));
+  // The league's bigger caps follow the full verdict, never the trade count alone.
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(cli, /gatePassed:\s*gate\.trades/);
+  assert.match(cli, /gatePassed: gate\.core\.passed/);
+});
+
+test("every run settles paper tickets at the harsh costs, the morning scan's and intraday's too", async () => {
+  const ledger = new Ledger(":memory:");
+  ledger.addProposal(IDEA, 25, "alerted");
+  const t = buildTicket(IDEA, 25, CONFIG, T0);
+  const bars = [bar("2024-07-01", 100, 100, 100, 100), bar("2024-07-02", 100.5, 104, 100.2, 103)];
+  const base = await PaperAdapter.fromConfig(CONFIG).settle(t, bars);
+  const harsh = await harshPaperAdapter(CONFIG, ledger, null).settle(t, bars);
+  assert.ok(base && harsh);
+  assert.ok((harsh?.fill ?? 0) > (base?.fill ?? 0), "a worse fill than the base guess");
+  assert.ok((harsh?.pnl ?? 0) < (base?.pnl ?? 0));
+  // The CLI builds every run's paper engine through the one harsh path, with the ledger.
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(cli, /paperAdapter\(config\)/, "no paper engine at base costs");
+  assert.doesNotMatch(cli, /PaperAdapter\.fromConfig/);
+  assert.equal((cli.match(/paperAdapter\(config, ledger\)/g) ?? []).length, 3, "scan, intraday and review");
 });
 
 test("each alert files a paper ticket, shown on the alert, and the next scan scores it", async () => {

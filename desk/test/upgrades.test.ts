@@ -6,6 +6,7 @@ import { alpacaPreMarket, type LiveQuote } from "../src/data/alpaca.ts";
 import { ECON_CALENDAR, econCoverageNote, econDay, econLine } from "../src/data/econ.ts";
 import { edgesOf, freshNewsCount, overviewOf, SECTOR_ETFS, sectorBoard } from "../src/flow/edges.ts";
 import { OPEN_CHECK, openCheckText, openingCheck, openVerdict } from "../src/flow/openCheck.ts";
+import { deskState } from "../src/flow/state.ts";
 import { pickTop, saveTopPick } from "../src/flow/topPick.ts";
 import { washSaleHit, washSaleLine } from "../src/flow/washSale.ts";
 import { freshState } from "../src/lab/backtest.ts";
@@ -69,6 +70,24 @@ test("the Risk Desk halves size on a halve day and turns down day trades on a sk
   assert.ok(skip.vetoes.some((v) => /Fed decision today/.test(v)));
   const swing = rule(P, { ...state, econ: { action: "skip", label: "Fed decision" } }, CONFIG, 5);
   assert.ok(!swing.vetoes.some((v) => /Fed decision/.test(v)), "a swing trade isn't a day trade");
+});
+
+test("the event-day guard halves the session the plans trade in, not the bar they came from", () => {
+  const ledger = new Ledger(":memory:");
+  const now = new Date("2027-01-13T12:00:00Z");
+  // Planned from Tuesday's close, traded on CPI Wednesday: half size on the CPI day itself.
+  assert.equal(deskState(ledger, CONFIG, "2027-01-12", now).econ?.action, "halve");
+  assert.match(deskState(ledger, CONFIG, "2027-01-12", now).econ?.label ?? "", /CPI/);
+  // Planned from Wednesday's close: Thursday is a normal day.
+  assert.equal(deskState(ledger, CONFIG, "2027-01-13", now).econ, null);
+  // Jobs Friday, planned from Thursday's close; and the Fed decision day.
+  assert.match(deskState(ledger, CONFIG, "2027-01-07", now).econ?.label ?? "", /jobs/);
+  assert.match(deskState(ledger, CONFIG, "2027-01-26", now).econ?.label ?? "", /Fed/);
+  // The morning list's "CPI today" line uses today; the Risk Desk now agrees with it.
+  assert.equal(
+    econDay("2027-01-13", CONFIG)?.label,
+    deskState(ledger, CONFIG, "2027-01-12", now).econ?.label,
+  );
 });
 
 // --- 1 and 3. Float, news, volume and sector edges ---
@@ -239,14 +258,80 @@ test("the opening check runs once, in its window, only when there is a top pick"
   assert.equal(await openingCheck(ledger, deps, inWindow), null, "no top pick yet");
   saveTopPick(ledger, "2027-01-12", "p1");
   assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:00:00Z")), null, "too early");
-  assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:31:00Z")), null, "after the open");
   assert.equal(await openingCheck(ledger, deps, inWindow), "opening check sent: still good");
   assert.equal(sent.length, 1);
   assert.match(sent[0] ?? "", /ABC still good/);
   assert.match(sent[0] ?? "", /SPY \+0\.2% pre-market/);
   assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:25:00Z")), null, "once a day");
+  assert.equal(
+    await openingCheck(ledger, deps, new Date("2027-01-12T14:31:00Z")),
+    null,
+    "sent: nothing more",
+  );
   assert.ok(OPEN_CHECK.to < 9 * 60 + 30);
   ledger.close();
+});
+
+test("an opening check that no run reached in its window says so once in the run log", async () => {
+  const ledger = new Ledger(":memory:");
+  ledger.addProposal(P, 10, "alerted");
+  const sent: string[] = [];
+  const deps = {
+    preMarket: async () => new Map<string, never>(),
+    dailyBars: async () => [],
+    send: async (t: string) => {
+      sent.push(t);
+    },
+  };
+  saveTopPick(ledger, "2027-01-12", "p1");
+  // 9:31 AM New York: the first run of the day came after the window.
+  const late = await openingCheck(ledger, deps, new Date("2027-01-12T14:31:00Z"));
+  assert.equal(
+    late,
+    "opening check missed: this run came at 9:31 AM New York, after the 9:15 to 9:29 AM window",
+  );
+  assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:46:00Z")), null, "said once");
+  assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:20:00Z")), null, "never sent late");
+  assert.equal(sent.length, 0, "nothing goes to the phone after the open");
+  ledger.close();
+});
+
+test("the opening check is marked sent only once a send went: a failed one is tried again", async () => {
+  const ledger = new Ledger(":memory:");
+  ledger.addProposal(P, 10, "alerted");
+  saveTopPick(ledger, "2027-01-12", "p1");
+  let down = true;
+  const sent: string[] = [];
+  const deps = {
+    preMarket: async () => new Map([["ABC", quote(100.4, 1e5, 100.1)]]),
+    dailyBars: async () => series(30, () => 100, "2026-11-20"),
+    send: async (t: string) => {
+      if (down) throw new Error("Telegram is down");
+      sent.push(t);
+    },
+  };
+  await assert.rejects(openingCheck(ledger, deps, new Date("2027-01-12T14:16:00Z")), /down/);
+  assert.equal(ledger.getState("opencheck:2027-01-12"), null, "not marked sent");
+  down = false;
+  assert.equal(
+    await openingCheck(ledger, deps, new Date("2027-01-12T14:20:00Z")),
+    "opening check sent: still good",
+  );
+  assert.equal(sent.length, 1);
+  // A data blip before the send leaves it unmarked too.
+  const ledger2 = new Ledger(":memory:");
+  ledger2.addProposal(P, 10, "alerted");
+  saveTopPick(ledger2, "2027-01-12", "p1");
+  const blip = {
+    ...deps,
+    preMarket: async (): Promise<Map<string, LiveQuote>> => {
+      throw new Error("Alpaca blip");
+    },
+  };
+  await assert.rejects(openingCheck(ledger2, blip, new Date("2027-01-12T14:16:00Z")), /blip/);
+  assert.equal(ledger2.getState("opencheck:2027-01-12"), null);
+  ledger.close();
+  ledger2.close();
 });
 
 test("pre-market quotes carry a VWAP from the 5-minute bars", async () => {

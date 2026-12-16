@@ -86,6 +86,16 @@ test("the short side mirrors the long side", () => {
   assert.equal(r.shares, 59); // capped at $2,500 / $41.90, as for the long
 });
 
+test("with shorts switched off, every short is turned down and longs still pass", () => {
+  const short: Proposal = { ...P, side: "short", entryLow: 41.9, entryHigh: 42.2, stop: 42.7, target1: 40.3 };
+  const off = { ...CONFIG, shorts: { enabled: false, minAccount: 5000 } };
+  const r = rule(short, fresh(), off);
+  assert.equal(r.approved, false);
+  assert.ok(r.vetoes.includes("shorts are off until the real account holds $5,000"), r.vetoes.join("; "));
+  assert.ok(rule(P, fresh(), off).approved);
+  assert.ok(rule(short, fresh(), { ...CONFIG, shorts: { enabled: true } }).approved);
+});
+
 test("watch-only rules stop the whole desk", () => {
   const stop = (s: Partial<DeskState>) => deskStop(fresh(s), CONFIG);
   assert.equal(stop({}), null);

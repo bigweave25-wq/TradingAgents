@@ -17,7 +17,7 @@ export interface GradePlan {
   exit?: "targets" | "time" | "trail" | undefined;
   /** Multi-day holds: the stop moves to the entry once a session went this many R your way (Genes.breakEvenR). */
   breakEvenR?: number | undefined;
-  /** Half size when it opens past the entry range (Genes.gapHalf). */
+  /** Half size when it opens inside the entry range, past its near end (Genes.gapHalf). */
   gapHalf?: true | undefined;
 }
 
@@ -52,6 +52,45 @@ export interface Costs {
    * its own borrow through the commission instead.
    */
   borrowPctPerYear?: number;
+  /**
+   * The broker's minimum commission per order, in dollars (IBKR Pro tiered: about $0.35). A ticket is up
+   * to two brackets, one per half, and each half pays an order in and an order out: up to four orders on
+   * a filled trade. Missing or 0: no minimum, only the per-share commission.
+   */
+  commissionMinPerOrder?: number;
+  /**
+   * The broker's own commission per share, when `commissionPerShare` also carries other per-share fees
+   * (the lab folds a short's borrow into it, lab.ts harshCosts). The per-order minimum is weighed against
+   * this alone, so a borrow fee never waives it. Missing: `commissionPerShare` is all commission.
+   */
+  brokerCommissionPerShare?: number;
+}
+
+/** The orders a position of `shares` is split into: one per half (one bracket each), as the bridge sends. */
+function orderSizes(shares: number): number[] {
+  if (!(shares > 0)) return [];
+  // Whole shares split down; a fractional quantity splits exactly.
+  const half = Number.isInteger(shares) ? Math.floor(shares / 2) : shares / 2;
+  return [half, shares - half].filter((q) => q > 0);
+}
+
+/** Commission on a filled trade of `shares`, in dollars: each order in and out pays at least the minimum. */
+export function commissionDollars(shares: number, costs: Costs): number {
+  const min = costs.commissionMinPerOrder ?? 0;
+  const rate = brokerRate(costs);
+  return orderSizes(shares).reduce((t, q) => t + 2 * Math.max(min, q * rate), 0);
+}
+
+/** The per-share commission the per-order minimum is weighed against: the broker's own, no borrow. */
+const brokerRate = (costs: Costs) => costs.brokerCommissionPerShare ?? costs.commissionPerShare;
+
+/**
+ * What the per-order minimum adds on top of the broker's per-share commission, in dollars. Borrow folded
+ * into `commissionPerShare` is paid on top, as before, and never counts toward the minimum.
+ */
+export function minimumTopUp(shares: number, costs: Costs): number {
+  if (!(costs.commissionMinPerOrder && shares > 0)) return 0;
+  return Math.max(0, commissionDollars(shares, costs) - 2 * brokerRate(costs) * shares);
 }
 
 /**
@@ -173,6 +212,9 @@ export function gradeDay(
     (plan.shares - half) * (dir * (rest - fill)) -
     2 * costs.commissionPerShare * plan.shares;
   const size = plan.gapHalf && gappedIn && !anchored && !pullback ? 0.5 : 1;
+  // The per-order minimum, on the shares actually traded; in R against the whole planned position.
+  const topUp = minimumTopUp(size * plan.shares, costs);
+  const topUpPerShare = plan.shares > 0 ? topUp / plan.shares : 0;
   return {
     proposalId,
     order,
@@ -180,8 +222,8 @@ export function gradeDay(
     status,
     fill: round4(fill),
     exit: round4(exit),
-    r: Math.round(((size * perShare) / risk) * 1000) / 1000,
-    pnl: Math.round(size * pnl * 100) / 100 || 0, // never -0
+    r: Math.round(((size * perShare - topUpPerShare) / risk) * 1000) / 1000 || 0, // never -0
+    pnl: Math.round((size * pnl - topUp) * 100) / 100 || 0, // never -0
     ...excursions(plan.side, fill, risk, [bar], status === "stop" ? rest : null),
   };
 }
@@ -317,10 +359,13 @@ export function gradeHold(
     half * (dir * (a - fill)) +
     (plan.shares - half) * (dir * (b - fill)) -
     (2 * costs.commissionPerShare + borrow) * plan.shares;
-  // Half size on a gapper (Genes.gapHalf): it opened past the entry range on the entry day.
+  // Half size on a gapper (Genes.gapHalf): it opened inside the entry range, past its near end, on the
+  // entry day. An open past the far end skips the trade instead.
   const nearEntry = plan.side === "long" ? plan.entryLow : plan.entryHigh;
   const gapped = !anchored && plan.anchor !== "pullback" && past(first0.open, nearEntry) > 0;
   const size = plan.gapHalf && gapped ? 0.5 : 1;
+  const topUp = minimumTopUp(size * plan.shares, costs);
+  const topUpPerShare = plan.shares > 0 ? topUp / plan.shares : 0;
   return {
     proposalId,
     order,
@@ -328,8 +373,8 @@ export function gradeHold(
     status,
     fill: round4(fill),
     exit: round4(exit),
-    r: risk > 0 ? Math.round(((size * perShare) / risk) * 1000) / 1000 : 0,
-    pnl: Math.round(size * pnl * 100) / 100 || 0, // never -0
+    r: risk > 0 ? Math.round(((size * perShare - topUpPerShare) / risk) * 1000) / 1000 || 0 : 0, // never -0
+    pnl: Math.round((size * pnl - topUp) * 100) / 100 || 0, // never -0
     ...excursions(plan.side, fill, risk, held, stopped ? b : null),
   };
 }

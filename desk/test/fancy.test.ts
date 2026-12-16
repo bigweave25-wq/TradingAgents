@@ -6,6 +6,7 @@ import { type ButtonDesk, handleUpdates, sendAlert, sendAlerts } from "../src/no
 import { alertCaption, followCaption, html, linkRow } from "../src/notify/fancy.ts";
 import { QUICK_REPLIES } from "../src/notify/quickTaps.ts";
 import { CAPTION_MAX, Telegram, type TgUpdate } from "../src/notify/telegram.ts";
+import { botParams } from "./helpers.ts";
 
 const P = {
   symbol: "AAPL",
@@ -81,7 +82,7 @@ function setup() {
   const bot = new Telegram("1:x", async (url, init) => {
     const parsed = checkAlertRequest(url, init?.method);
     const method = parsed.pathname.split("/").at(-1) ?? "";
-    calls.push({ method, post: init?.method === "POST", params: parsed.searchParams });
+    calls.push({ method, post: init?.method === "POST", params: botParams(url, init) });
     const result = method === "getUpdates" ? queue.splice(0) : { message_id: id++ };
     return new Response(JSON.stringify({ ok: true, result }));
   });

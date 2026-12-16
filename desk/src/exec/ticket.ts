@@ -144,9 +144,10 @@ export function ticketLine(t: OrderTicket): string {
 
 /**
  * The ticket as an order you can copy field by field into your own broker app. The entry is a
- * stop-limit so a hand-placed order fills the way the paper engine does: at the open when it opens
- * inside the range, when price reaches the near end if it opens short of it, and not at all if it opens
- * past the far end. The desk sends it nowhere.
+ * stop-limit: it fills at the open when the stock opens inside the range, and when price reaches the near
+ * end if it opens short of it. After a gap past the far end the order stays working and can fill on a
+ * pullback later that day, while the paper engine counts that day as expired. So the ticket says to cancel
+ * it if the stock opens past the far end. The desk sends it nowhere.
  */
 export function copyTicket(t: OrderTicket): string {
   const long = t.action === "buy";
@@ -167,6 +168,7 @@ export function copyTicket(t: OrderTicket): string {
     `Side: ${long ? "Buy" : "Sell short"}`,
     `Quantity: ${t.quantity}`,
     `Order type: Stop limit, Day. Stop ${usd(near)}, limit ${usd(far)}`,
+    `Cancel it if it opens ${long ? "above" : "below"} ${usd(far)}: the paper record counts that day as expired.`,
     `Stop loss: ${exit} ${t.quantity} at ${usd(t.stop)} (stop, Day)`,
     `Target: ${targets}`,
     `Out by: ${clockLabel(t.timeLimit.outBy)} ${t.timeLimit.timezone}. Cancel whatever is left and close the position.`,

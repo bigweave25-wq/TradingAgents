@@ -1,0 +1,276 @@
+name: Quant desk
+
+# Quinn, the quant desk (desk/quant/README.md): plain Python, no AI, no phone, no orders.
+# - Saturday mornings, "improve": the whole price history is fetched again, then up to 12 changes to the
+#   formula are tried, each judged on years it never saw (six gates; every try is counted for good in
+#   tries.jsonl, and each one raises the bar for the next), and the next session's picks are scored.
+# - Weekday evenings, "score": the next session's picks from the formula in use, once the day's bars are
+#   final and long before the desk's morning scan reads them.
+# The desk's morning scan records the picks in shadow (desk/config/desk.json "quant"), and the Saturday
+# league report carries the top of report.md. "Run workflow" on the Actions tab runs either by hand.
+#
+# Repository secrets (the desk's own):
+#   ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY   price history (Alpaca's free market-data key)
+#   LEDGER_BACKUP_PASSPHRASE   encrypts the quant state and the bars between runs. Without it nothing is
+#                        saved and the run fails red: this repository is public, and pull-request runs can
+#                        read caches made on main.
+# Optional:
+#   HEALTHCHECK_URL_QUANT   a Healthchecks.io check pinged after each timed run (at /fail when it failed).
+#
+# What stays private: the bars (licensed data: never committed or published, cached only encrypted), the
+# state (formulas, tries.jsonl, report.md, picks: cached and backed up only encrypted), and the run's own
+# output (kept with the state; this public log shows counts and a masked tail only). Once the desk's
+# morning scan logs a pick it is in the desk's ledger: the public dashboard leaves Quinn's shadow picks out
+# until their trade day is over (desk/src/report/dashboard.ts publicIdeas), and shows an alerted pick
+# like every alert.
+
+on:
+  schedule:
+    # Times are UTC. Saturday 06:41: done long before the desk's weekly league report (09:23) restores
+    # report.md, with room for GitHub's late starts.
+    - cron: "41 6 * * 6"
+    # Tuesday to Saturday 01:19 is Monday to Friday 8:19 PM in New York in winter (9:19 PM in summer):
+    # after the close and the after-hours session, so the day's bar is final, and some eleven hours
+    # before the desk's 12:08/13:08 morning scan reads the picks.
+    - cron: "19 1 * * 2-6"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: What to run
+        type: choice
+        default: score
+        options:
+          - score
+          - improve
+
+permissions:
+  contents: read
+
+# One quant run at a time, so two runs never write the state at once. The desk only reads it.
+concurrency:
+  group: quant
+  cancel-in-progress: false
+
+jobs:
+  quant:
+    runs-on: ubuntu-latest
+    # The weekly run fetches ten years of bars for some 1,500 stocks and tries 12 formulas (about 20 to 30
+    # minutes); a weekday score fetches about two weeks of bars and scores one day (a few minutes).
+    timeout-minutes: ${{ (github.event.schedule == '41 6 * * 6' || inputs.command == 'improve') && 75 || 30 }}
+    permissions:
+      contents: read
+      # To find the last state backup if the cache is ever lost.
+      actions: read
+    outputs:
+      state: ${{ steps.save.outcome }}
+      bars: ${{ steps.savebars.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Which command each schedule runs. A cron string is written twice in this file: once to start the
+      # run and once here (desk/test/workflows.test.ts checks they match).
+      - name: Pick the command
+        id: pick
+        env:
+          COMMAND: >-
+            ${{ github.event_name == 'workflow_dispatch' && inputs.command ||
+            (github.event.schedule == '41 6 * * 6' && 'improve' ||
+            (github.event.schedule == '19 1 * * 2-6' && 'score' || 'score')) }}
+        run: |
+          case "$COMMAND" in
+            "improve" | "score") ;;
+            *) echo "Unknown command: $COMMAND"; exit 2 ;;
+          esac
+          echo "command=$COMMAND" >> "$GITHUB_OUTPUT"
+
+      # A virtual environment, so pip never touches the runner's own Python.
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m pip install -q -r desk/quant/requirements.txt
+
+      # The state (formulas, tries.jsonl, report.md, picks) carries over from the last run, encrypted.
+      - name: Restore the quant state
+        id: state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/quant-vault
+          key: quant-vault-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: quant-vault-
+      - name: Open the cached state
+        if: steps.state.outputs.cache-matched-key != ''
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: .github/scripts/ledger-vault.sh unpack desk/quant-state desk/quant-vault
+      # GitHub drops a cache after 7 days unused. Then the latest encrypted weekly backup brings it back,
+      # so tries.jsonl, the count of every try ever made, is never quietly reset.
+      - name: Restore the state from its backup
+        id: backup
+        if: steps.state.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$PASSPHRASE" ]; then echo "No LEDGER_BACKUP_PASSPHRASE, so no backup to restore."; exit 0; fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=quant-state-backup&per_page=10" \
+            --jq '[.artifacts[] | select(.expired | not)][0].id // empty')
+          if [ -z "$id" ]; then echo "No quant state backup found."; exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/backup.zip"
+          unzip -o -q "$RUNNER_TEMP/backup.zip" -d "$RUNNER_TEMP/backup"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PASSPHRASE \
+            -in "$RUNNER_TEMP/backup/quant-state.tar.gz.enc" | tar -xz
+          echo "restored=yes" >> "$GITHUB_OUTPUT"
+          echo "::notice::Quant state restored from backup artifact $id."
+      - name: Note a new state
+        if: steps.state.outputs.cache-matched-key == '' && steps.backup.outputs.restored != 'yes'
+        run: echo "::warning::No saved quant state or backup found, so this run starts a new one (the research formula as version 1, and a new tries.jsonl)."
+
+      # The bars, encrypted between runs too: licensed data, never committed or published.
+      - name: Restore the bars
+        id: bars
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/quant-bars-vault
+          key: quant-bars-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: quant-bars-
+      - name: Open the cached bars
+        if: steps.bars.outputs.cache-matched-key != ''
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: .github/scripts/ledger-vault.sh unpack desk/quant-bars desk/quant-bars-vault
+      # Weekdays fetch only the days since the last run (and any stock a split or dividend re-adjusted);
+      # the weekly run fetches everything again, with today's index members (.github/scripts/quant-bars.py).
+      - name: Update the bars
+        id: update
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          COMMAND: ${{ steps.pick.outputs.command }}
+        run: |
+          if [ -z "$ALPACA_API_KEY_ID" ] || [ -z "$ALPACA_API_SECRET_KEY" ]; then
+            echo "::error::The quant desk needs the ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY secrets for its price history."
+            exit 1
+          fi
+          full=""
+          if [ "$COMMAND" = "improve" ]; then full="--full"; fi
+          python3 .github/scripts/quant-bars.py desk/quant-bars .github/scripts/quant-bars-request.json $full
+
+      - name: Run the quant desk
+        id: run
+        env:
+          COMMAND: ${{ steps.pick.outputs.command }}
+        working-directory: desk
+        run: |
+          # This log is public: the quant desk's own output (tickers, picks) goes to a file kept with the
+          # encrypted state, and only a masked tail is printed here.
+          mkdir -p quant-state/logs
+          log="quant-state/logs/last-run.log"
+          : > "$log"
+          status=0
+          if [ "$COMMAND" = "score" ] && [ ! -f quant-state/champion.json ]; then
+            echo "No champion yet, so this run fits the first one (improve) before scoring."
+            COMMAND=improve
+          fi
+          if [ "$COMMAND" = "improve" ]; then
+            python3 -m quant improve --bars quant-bars --state quant-state >> "$log" 2>&1 || status=$?
+          fi
+          if [ "$status" = 0 ]; then
+            python3 -m quant score --bars quant-bars --state quant-state --out quant-state/picks.json >> "$log" 2>&1 || status=$?
+          fi
+          echo "The quant desk ran \"$COMMAND\": exit $status, $(wc -l < "$log") lines of output (kept private)."
+          echo "Last lines, with symbols and numbers masked:"
+          tail -n 15 "$log" | sed -E 's#\b[A-Z][A-Z0-9.]{0,5}\b#[sym]#g; s#[0-9]+([.,:][0-9]+)*#[n]#g'
+          exit "$status"
+
+      - name: Ping the quant health check
+        if: always() && github.event_name == 'schedule'
+        env:
+          PING_URL: ${{ secrets.HEALTHCHECK_URL_QUANT }}
+          OUTCOME: ${{ steps.run.outcome }}
+        run: |
+          if [ -z "$PING_URL" ]; then echo "No HEALTHCHECK_URL_QUANT, so no health ping."; exit 0; fi
+          url="${PING_URL%/}"
+          if [ "$OUTCOME" != "success" ]; then url="$url/fail"; fi
+          curl -fsS -m 10 --retry 3 -o /dev/null "$url" || echo "::warning::The Healthchecks ping did not go through."
+
+      # Saved even after a failed run: every try an improve run made must stay counted.
+      - name: Lock the state
+        id: lock
+        if: always() && hashFiles('desk/quant-state/champion.json', 'desk/quant-state/tries.jsonl') != ''
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+          # Parsed bars and features, rebuilt from the bars when missing: not worth keeping, and licensed data.
+          EXCLUDE: desk/quant-state/cache
+        run: .github/scripts/ledger-vault.sh pack desk/quant-state desk/quant-vault
+      - name: Save the state
+        id: save
+        if: always() && steps.lock.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/quant-vault
+          key: quant-vault-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Lock the bars
+        id: lockbars
+        if: always() && steps.update.outcome == 'success'
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: .github/scripts/ledger-vault.sh pack desk/quant-bars desk/quant-bars-vault
+      - name: Save the bars
+        id: savebars
+        if: always() && steps.lockbars.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/quant-bars-vault
+          key: quant-bars-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # A weekly backup that outlives the cache: encrypted, because artifacts of a public repository can be
+      # downloaded by anyone signed in to GitHub. The state only: never the bars.
+      - name: Encrypt the state backup
+        id: pack
+        if: >-
+          always() && github.ref == 'refs/heads/main' && steps.lock.outcome == 'success' &&
+          steps.pick.outputs.command == 'improve'
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          tar -cz --exclude=desk/quant-state/cache desk/quant-state |
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PASSPHRASE \
+              -out "$RUNNER_TEMP/pack/quant-state.tar.gz.enc"
+          echo "path=$RUNNER_TEMP/pack" >> "$GITHUB_OUTPUT"
+      - name: Upload the state backup
+        if: always() && steps.pack.outputs.path != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quant-state-backup
+          path: ${{ steps.pack.outputs.path }}
+          retention-days: 90
+
+  # Each run saves a new state and a new copy of the bars (some 100 MB). Older copies are deleted once the
+  # new ones are saved, so the bars never crowd the desk's own ledger out of the repository's 10 GB of cache.
+  tidy:
+    needs: quant
+    if: always() && (needs.quant.outputs.state == 'success' || needs.quant.outputs.bars == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          KEEP_STATE: ${{ needs.quant.outputs.state == 'success' && format('quant-vault-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+          KEEP_BARS: ${{ needs.quant.outputs.bars == 'success' && format('quant-bars-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+        run: |
+          for pair in "quant-vault-:$KEEP_STATE" "quant-bars-:$KEEP_BARS"; do
+            prefix="${pair%%:*}"; keep="${pair#*:}"
+            if [ -z "$keep" ]; then continue; fi
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$prefix&ref=$REF&per_page=100" --paginate \
+              --jq ".actions_caches[] | select((.key | startswith(\"$prefix\")) and .key != \"$keep\") | .id")
+            for id in $ids; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" > /dev/null && echo "deleted old cache $id"
+            done
+          done

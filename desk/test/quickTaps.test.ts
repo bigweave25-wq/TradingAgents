@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
-import { checkAlertRequest } from "../src/core/guard.ts";
+import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
 import { type ButtonDesk, handleUpdates, sendAlert } from "../src/notify/buttons.ts";
 import { answerTapsQuickly, QUICK_REPLIES } from "../src/notify/quickTaps.ts";
 import { Telegram, type TgUpdate } from "../src/notify/telegram.ts";
+import { botParams } from "./helpers.ts";
 
 const ME = "42";
 
@@ -17,10 +18,10 @@ function fakeTelegram(opts: { answerFails?: boolean; conflicts?: number } = {}) 
   let queue: TgUpdate[] = [];
   let conflicts = opts.conflicts ?? 0;
   let nextMessage = 100;
-  const fetcher = async (url: string): Promise<Response> => {
-    const parsed = checkAlertRequest(url);
+  const fetcher = async (url: string, init?: AlertInit): Promise<Response> => {
+    const parsed = checkAlertRequest(url, init?.method);
     const method = parsed.pathname.split("/").at(-1) as string;
-    calls.push({ method, params: parsed.searchParams });
+    calls.push({ method, params: botParams(url, init) });
     const fail = (description: string, status: number) =>
       new Response(JSON.stringify({ ok: false, description }), { status });
     let result: unknown = true;

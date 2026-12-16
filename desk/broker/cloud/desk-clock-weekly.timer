@@ -1,0 +1,13 @@
+[Unit]
+Description=Desk clock: the strategy league and the research scout, Saturday mornings
+
+[Timer]
+# UTC on purpose: the same minutes as the schedule in .github/workflows/desk.yml, so GitHub's
+# backup run for a slot finds it already ran.
+OnCalendar=Sat 09:23 UTC
+AccuracySec=1s
+Persistent=false
+Unit=desk-clock@weekly.service
+
+[Install]
+WantedBy=timers.target

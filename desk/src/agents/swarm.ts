@@ -8,7 +8,7 @@ import type { CreateFn, SeatBudget } from "./seats.ts";
  * The strategy swarm: each night the AI drafts a batch of new rules in the checked rule form, shown the
  * recent drafts and how the lab judged them so it doesn't repeat itself. Code decides, AI only writes:
  * every draft is checked field by field, the lab alone judges, and a rule that passes only joins the
- * Saturday lab and the council. Off unless ai.swarm.enabled is true; it has its own monthly limit.
+ * lab's next full retest (once a quarter) and, if it survives, the council. Off unless ai.swarm.enabled is true; it has its own monthly limit.
  */
 
 const DRAFT = {
@@ -69,7 +69,8 @@ export async function draftRules(
       model: opts.model,
       max_tokens: 16_000,
       system: SYSTEM,
-      output_config: { format: { type: "json_schema", schema: SCHEMA } },
+      // Drafting several rules: medium, the model's default, set so it stays put.
+      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
       messages: [{ role: "user", content: `Rules tried so far:\n${history}\n\nDraft ${count} new rules.` }],
     });
   } catch (error) {

@@ -3,11 +3,14 @@ import type { MonthCard } from "./monthCard.ts";
 // installable web app in desk/app/. The repository is public, so this holds only what the desk computes
 // from market data: no taps, pass notes, chat IDs, real fills or keys. Paper only; nothing is ordered.
 
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { bucketOf } from "../core/buckets.ts";
-import { nextTradingDay, outByFor } from "../core/calendar.ts";
+import { QUANT_RECIPE, type QuantStats, type QuantSummary } from "../agents/quinn.ts";
+import { type Bucket, bucketOf } from "../core/buckets.ts";
+import { earlyClose, isTradingDay, nextTradingDay, outByFor } from "../core/calendar.ts";
+import { newYorkNow } from "../core/clock.ts";
 import { DESK_ROOT } from "../core/config.ts";
 import type { GradedRow, ProposalRow, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome, Verdict } from "../core/types.ts";
@@ -15,6 +18,7 @@ import { gateScore } from "../exec/engine.ts";
 import { WATCH } from "../flow/watchList.ts";
 import { scoreRank } from "../notify/plain.ts";
 import type { JournalFeed } from "./journal.ts";
+import type { AppScoreboard } from "./scoreboard.ts";
 
 /** Minutes before the out-by time that new ideas stop (the intraday scan's last run). */
 export const CUTOFF_BEFORE_OUT_MIN = 30;
@@ -105,6 +109,25 @@ export interface AppFeed {
   journal: JournalFeed | null;
   /** The watch list's ping rules. Which stocks are asked about or watched stays in Telegram: this file is public. */
   watch: AppWatch;
+  /** The market mood today and where each champion and seat does best and worst (report/moods.ts). */
+  moods: { today: string | null; lines: string[] } | null;
+  /** The strategy scoreboard, in shadow (report/scoreboard.ts): tier counts and a ranking, aggregates only. */
+  scoreboard: AppScoreboard | null;
+  /**
+   * Quinn, the quant desk: its formula's status and honest numbers (walk-forward, holdout, Monte Carlo,
+   * random picks, as desk/quant measured them) and the desk's own grades of its picks. Aggregates only,
+   * never a ticker. Null until the morning scan has read a picks file.
+   */
+  quant: AppQuant | null;
+}
+
+export interface AppQuant {
+  version: number;
+  status: string;
+  trainedThrough: string;
+  stats: QuantStats | null;
+  /** The desk's own grades of the quant picks (shadow and alerted), worst case. */
+  desk: { graded: number; avgR: number | null; winRate: number | null };
 }
 
 export interface AppWatch {
@@ -116,6 +139,8 @@ export interface AppWatch {
 /** One line on each desk member, for the How it's doing screen. */
 export const AGENT_ABOUT: Record<string, string> = {
   rico: "Rico hunts breakouts and pullbacks on liquid stocks: patient, rule-bound, cuts losers fast.",
+  quinn:
+    "Quinn, the quant desk, ranks the whole market with a formula that must prove every change on data it never saw.",
   mo: "Mo scouts moonshots from Reddit buzz and short interest: high risk, small size on purpose.",
   hank: "Hank reads the market's mood from SPY and tilts the desk with the trend.",
   ivan: "Ivan argues the case against every alert, so nothing goes out unchallenged.",
@@ -187,7 +212,24 @@ export interface AppInput {
   topPicks?: Readonly<Record<string, string>>;
   /** Last month's report card (report/monthCard.ts). */
   monthCard?: MonthCard | null;
+  /** The quant desk's latest numbers, as the morning scan saved them (agents/quinn.ts). */
+  quant?: QuantSummary | null;
+  /** Results by market mood, in words (report/moods.ts). Aggregates only. */
+  moods?: { today: string | null; lines: readonly string[] } | null;
+  /** The scoreboard card (report/scoreboard.ts), or null when it is off or has not run. */
+  scoreboard?: AppScoreboard | null;
+  /** Ids of the swing alerts sent (flow/swing.ts): saved as shadow ideas, but sent to you all the same. */
+  swingIds?: readonly string[];
   now?: Date;
+}
+
+const DAY_BUCKETS: ReadonlySet<Bucket> = new Set(["core", "intraday"]);
+
+/** The session the app's Today is about (New York): today until the close, then the next trading day. */
+export function sessionNow(now: Date): string {
+  const ny = newYorkNow(now);
+  const close = earlyClose(ny.date) ? 13 * 60 : 16 * 60;
+  return isTradingDay(ny.date) && ny.minutes < close ? ny.date : nextTradingDay(ny.date);
 }
 
 export function appFeed(input: AppInput): AppFeed {
@@ -226,20 +268,23 @@ export function appFeed(input: AppInput): AppFeed {
       top: topIds.has(p.id),
     };
   };
-  const alerts = input.ideas.filter((p) => p.status === "alerted");
-  const latest = alerts
-    .map((p) => p.basedOn)
-    .sort()
-    .at(-1);
+  // Every alert sent, swing alerts included (they keep their own record), so each card link opens.
+  const swings = new Set(input.swingIds ?? []);
+  const alerts = input.ideas.filter((p) => p.status === "alerted" || swings.has(p.id));
+  // Today: the morning plans and intraday ideas for the session that is on now (or next, after the
+  // close). Moonshots, crypto, futures and swings go under Earlier with the rest.
+  const session = sessionNow(now);
   const today = alerts
-    .filter((p) => p.basedOn === latest)
+    .filter(
+      (p) => !swings.has(p.id) && DAY_BUCKETS.has(bucketOf(p.id)) && nextTradingDay(p.basedOn) === session,
+    )
     .sort((a, b) => Number(topIds.has(b.id)) - Number(topIds.has(a.id)) || b.score - a.score)
     .slice(0, TODAY_MAX);
+  const shown = new Set(today.map((p) => p.id));
   const recent = alerts
-    .filter((p) => p.basedOn !== latest)
+    .filter((p) => !shown.has(p.id))
     .sort((a, b) => b.basedOn.localeCompare(a.basedOn))
     .slice(0, 20);
-  const session = latest ? nextTradingDay(latest) : now.toISOString().slice(0, 10);
   const outBy = outByFor(session, config.outBy, config.timezone);
 
   const graded = input.graded.filter((g) => g.alerted);
@@ -305,6 +350,8 @@ export function appFeed(input: AppInput): AppFeed {
     },
     lesson: lessonOf(graded),
     monthCard: input.monthCard ?? null,
+    moods: input.moods ? { today: input.moods.today, lines: [...input.moods.lines] } : null,
+    scoreboard: input.scoreboard ?? null,
     journal: input.journal ?? null,
     watch: {
       moveBy: WATCH.moveBy,
@@ -313,6 +360,18 @@ export function appFeed(input: AppInput): AppFeed {
     },
     health: input.health
       ? { nextUpdateBy: input.health.nextUpdateBy, problems: [...input.health.problems] }
+      : null,
+    quant: input.quant
+      ? (() => {
+          const s = stats(input.graded.filter((g) => QUANT_RECIPE.test(g.proposal.recipeId)));
+          return {
+            version: input.quant.version,
+            status: input.quant.status,
+            trainedThrough: input.quant.trainedThrough,
+            stats: input.quant.stats,
+            desk: { graded: s.graded, avgR: s.avgR, winRate: s.winRate },
+          };
+        })()
       : null,
   };
 }
@@ -376,11 +435,22 @@ export function lessonOf(graded: readonly GradedRow[]): string | null {
 
 const APP_DIR = join(DESK_ROOT, "app");
 
+/** A short hash of the app's own files: it changes whenever any of them does. */
+export function appBuildHash(dir = APP_DIR): string {
+  const hash = createHash("sha256");
+  for (const name of readdirSync(dir).sort()) hash.update(name).update(readFileSync(join(dir, name)));
+  return hash.digest("hex").slice(0, 12);
+}
+
 /** Copies the app's files into `<site>/app/`, draws its PNG icons and writes its app.json. */
 export function writeAppSite(site: string, feed: AppFeed): void {
   const out = join(site, "app");
   mkdirSync(out, { recursive: true });
   for (const name of readdirSync(APP_DIR)) copyFileSync(join(APP_DIR, name), join(out, name));
+  // Phones keep the app's files until the service worker changes. A hash of the files in its cache
+  // name makes it change with every new build, so phones pick up the new app.
+  const sw = readFileSync(join(APP_DIR, "sw.js"), "utf8");
+  writeFileSync(join(out, "sw.js"), sw.replace(/desk-app-v1/, `desk-app-${appBuildHash()}`));
   const require = createRequire(import.meta.url);
   const { Resvg } = require("@resvg/resvg-js") as typeof import("@resvg/resvg-js");
   const svg = readFileSync(join(APP_DIR, "icon.svg"), "utf8");

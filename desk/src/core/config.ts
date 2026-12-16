@@ -61,6 +61,34 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (!(Number.isInteger(ex.gateTrades) && ex.gateTrades > 0))
       fail('"execution.gateTrades" must be a whole number above 0');
   }
+  const minFee = config.costs?.commissionMinPerOrder;
+  if (minFee !== undefined && !(typeof minFee === "number" && Number.isFinite(minFee) && minFee >= 0))
+    fail('"costs.commissionMinPerOrder" must be zero or more (dollars per order)');
+  if (config.shorts !== undefined) {
+    if (typeof config.shorts.enabled !== "boolean") fail('"shorts.enabled" must be true or false');
+    const min = config.shorts.minAccount;
+    if (min !== undefined && !(typeof min === "number" && Number.isFinite(min) && min >= 0))
+      fail('"shorts.minAccount" must be zero or more');
+  }
+  if (config.quant !== undefined) {
+    const q = config.quant;
+    if (typeof q.enabled !== "boolean") fail('"quant.enabled" must be true or false');
+    if (typeof q.alerts !== "boolean") fail('"quant.alerts" must be true or false');
+    if (typeof q.picksPath !== "string" || !q.picksPath.trim().endsWith(".json"))
+      fail('"quant.picksPath" must be the path of the picks file, ending in .json');
+    if (!(Number.isInteger(q.maxPerDay) && q.maxPerDay >= 0 && q.maxPerDay <= 10))
+      fail('"quant.maxPerDay" must be a whole number from 0 to 10');
+  }
+  if (config.moodGate !== undefined && typeof config.moodGate.enabled !== "boolean")
+    fail('"moodGate.enabled" must be true or false');
+  if (config.scoreboard !== undefined) {
+    const b = config.scoreboard;
+    if (typeof b.enabled !== "boolean") fail('"scoreboard.enabled" must be true or false');
+    if (b.shadow !== true)
+      fail(
+        '"scoreboard.shadow" must be true: the scoreboard only ranks and reports, and the mode that changes sizes is not built',
+      );
+  }
   if (config.regime !== undefined) {
     if (!/^[A-Za-z.]+$/.test(config.regime.symbol ?? "")) fail('"regime.symbol" must be a ticker');
     if (!(Number.isInteger(config.regime.days) && config.regime.days >= 20))
@@ -72,6 +100,8 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     const ai = config.ai;
     if (!/^claude-[a-z0-9-]+$/.test(ai.model ?? "")) fail('"ai.model" must be a Claude model id');
     if (!(ai.monthlyBudgetUsd >= 0)) fail('"ai.monthlyBudgetUsd" must be zero or more');
+    if (ai.dailyBudgetUsd !== undefined && !(ai.dailyBudgetUsd >= 0))
+      fail('"ai.dailyBudgetUsd" must be zero or more');
     if (!(ai.prices?.inputPerMTok >= 0) || !(ai.prices?.outputPerMTok >= 0))
       fail('"ai.prices" needs inputPerMTok and outputPerMTok in dollars');
     if (ai.swarm !== undefined) {
@@ -94,6 +124,13 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
   };
   const { preMarketStart, digestAt, ...intradayNumbers } = config.intraday ?? {};
   positive(intradayNumbers, "intraday");
+  const intradayAlerts = config.intraday?.maxAlertsPerDay;
+  if (intradayAlerts !== undefined && !Number.isInteger(intradayAlerts))
+    fail('"intraday.maxAlertsPerDay" must be a whole number');
+  if (intradayAlerts !== undefined && intradayAlerts > (config.risk?.maxAlertsPerDay ?? 0))
+    fail(
+      '"intraday.maxAlertsPerDay" must not be above "risk.maxAlertsPerDay": it is the intraday share of the daily budget',
+    );
   for (const [name, value] of [
     ["preMarketStart", preMarketStart],
     ["digestAt", digestAt],

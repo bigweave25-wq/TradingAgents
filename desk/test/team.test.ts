@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import { aiFailure, type Health, newWarnings, runHealth } from "../src/agents/chief.ts";
+import { aiFailure, chiefHealth, type Health, runHealth, sendWarnings } from "../src/agents/chief.ts";
+import { writeRule } from "../src/agents/ruleWriter.ts";
 import {
   AI_DEFAULTS,
   AI_ERROR_KEY,
@@ -22,7 +24,7 @@ import { noteSwarmTried, RULES, savedRules, saveRule, swarmTried } from "../src/
 import { selfReview } from "../src/flow/selfReview.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
 import { ONE_CHANGES } from "../src/lab/doctor.ts";
-import { GENES, recipe } from "./helpers.ts";
+import { CONFIG, GENES, recipe } from "./helpers.ts";
 
 function fakeCreate(text: string, calls: { n: number }) {
   return async (_p: Anthropic.MessageCreateParamsNonStreaming) => {
@@ -72,6 +74,92 @@ test("a seat's call is labeled and its cost counted against the month's budget",
   assert.equal(calls.n, 2);
 });
 
+test("a daily AI cap ($20 by default) quiets the seats until the next day, inside the month's cap", async () => {
+  assert.equal(AI_DEFAULTS.dailyBudgetUsd, 20);
+  const desk = JSON.parse(readFileSync(new URL("../config/desk.json", import.meta.url), "utf8"));
+  assert.equal(desk.ai.dailyBudgetUsd, 20, "the shipped config keeps the $20 day");
+  const ledger = new Ledger(":memory:");
+  const calls = { n: 0 };
+  let at = new Date("2026-12-14T15:00:00Z");
+  // 2,000 in at $4 and 1,000 out at $20 a million: $0.028 a call; a $0.05 day allows two.
+  const ai = new AiDesk({
+    ledger,
+    settings: { ...AI_DEFAULTS, dailyBudgetUsd: 0.05 },
+    apiKey: undefined,
+    create: fakeCreate("x", calls),
+    now: () => at,
+  });
+  await ai.write("chief", "s", "p");
+  await ai.write("chief", "s", "p");
+  assert.ok(ai.overDailyBudget(), "over the day's cap");
+  assert.ok(!ai.overMonthlyBudget(), "far under the month's");
+  assert.ok(ai.overBudget());
+  assert.equal(await ai.write("chief", "s", "p"), null, "quiet for the rest of the day");
+  assert.equal(calls.n, 2);
+  assert.equal(ai.budget("ivan").allowed(), false, "every seat, Ivan included");
+  const health = chiefHealth({
+    ledger,
+    config: { ...CONFIG, ai: { ...AI_DEFAULTS, dailyBudgetUsd: 0.05 } },
+    recipes: [],
+    tickets: [],
+    spy: null,
+    ai,
+    now: at,
+  });
+  assert.ok(
+    health.problems.some((p) => /today's \$0\.05 AI limit/.test(p)),
+    health.problems.join("; "),
+  );
+  at = new Date("2026-12-15T15:00:00Z");
+  assert.ok(!ai.overBudget(), "a new day starts fresh");
+  assert.notEqual(await ai.write("chief", "s", "p"), null);
+  assert.equal(monthSpend(ledger, at).calls, 3, "the month still counts every call");
+});
+
+test("the phone gets one warning at 50% and one at 80% of the month's AI budget", async () => {
+  const ledger = new Ledger(":memory:");
+  const calls = { n: 0 };
+  let at = new Date("2026-12-14T15:00:00Z");
+  // $0.028 a call against a $0.10 month: 50% after two calls, 80% after three.
+  const ai = new AiDesk({
+    ledger,
+    settings: { ...AI_DEFAULTS, monthlyBudgetUsd: 0.1 },
+    apiKey: undefined,
+    create: fakeCreate("x", calls),
+    now: () => at,
+  });
+  const quiet = { problems: [] } as unknown as Health;
+  const phone: string[] = [];
+  const send = async (text: string) => {
+    phone.push(text);
+  };
+  await ai.write("chief", "s", "p");
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, send), [], "under half: nothing");
+  await ai.write("chief", "s", "p");
+  // Not sent while there is no phone to send to, nor when the send fails: it waits for a later run.
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, null), []);
+  await assert.rejects(
+    sendWarnings(ledger, quiet, ai, async () => {
+      throw new Error("telegram down");
+    }),
+  );
+  const half = await sendWarnings(ledger, quiet, ai, send);
+  assert.equal(half.length, 1);
+  assert.match(
+    half[0] ?? "",
+    /^HELM \(CAPTAIN\): the AI seats have spent \$0\.06, over 50% of this month's \$0\.1 budget\./,
+  );
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, send), [], "sent once");
+  await ai.write("chief", "s", "p");
+  const eighty = await sendWarnings(ledger, quiet, ai, send);
+  assert.equal(eighty.length, 1);
+  assert.match(eighty[0] ?? "", /over 80% of this month's/);
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, send), [], "sent once");
+  assert.equal(phone.length, 2);
+  at = new Date("2027-01-02T15:00:00Z");
+  assert.deepEqual(await sendWarnings(ledger, quiet, ai, send), [], "a new month starts with nothing spent");
+});
+
 test("a seat switched off in config stays quiet with a key", async () => {
   const ledger = new Ledger(":memory:");
   const calls = { n: 0 };
@@ -110,15 +198,43 @@ test("the Chief counts a skipped scan and review, but nothing due before the des
   assert.ok(missed.includes("scan") && missed.includes("review"), `missed: ${missed}`);
 });
 
-test("each Chief warning is sent once while it lasts, and again if it comes back", () => {
+test("each Chief warning is sent once while it lasts, and again if it comes back", async () => {
   const ledger = new Ledger(":memory:");
   const h = (problems: string[]) => ({ problems }) as unknown as Health;
-  assert.deepEqual(newWarnings(ledger, h(["the morning scan for Mon, Dec 14 didn't run"])), [
-    "CHIEF: the morning scan for Mon, Dec 14 didn't run.",
+  const phone: string[] = [];
+  const send = async (text: string) => {
+    phone.push(text);
+  };
+  const missed = h(["the morning scan for Mon, Dec 14 didn't run"]);
+  assert.deepEqual(await sendWarnings(ledger, missed, null, send), [
+    "HELM (CAPTAIN): the morning scan for Mon, Dec 14 didn't run.",
   ]);
-  assert.deepEqual(newWarnings(ledger, h(["the morning scan for Mon, Dec 14 didn't run"])), []);
-  assert.deepEqual(newWarnings(ledger, h([])), []);
-  assert.equal(newWarnings(ledger, h(["the morning scan for Mon, Dec 14 didn't run"])).length, 1);
+  assert.deepEqual(await sendWarnings(ledger, missed, null, send), []);
+  assert.deepEqual(await sendWarnings(ledger, h([]), null, send), []);
+  assert.equal((await sendWarnings(ledger, missed, null, send)).length, 1);
+  assert.equal(phone.length, 2);
+});
+
+test("a Chief warning counts as sent only once it reaches the phone", async () => {
+  const ledger = new Ledger(":memory:");
+  const missed = { problems: ["the morning scan for Mon, Dec 14 didn't run"] } as unknown as Health;
+  // No bot set up: nothing is sent, and nothing is marked sent.
+  assert.deepEqual(await sendWarnings(ledger, missed, null, null), []);
+  // Telegram down: the send fails, and the warning waits for the next run.
+  const down = async () => {
+    throw new Error("telegram: 429 Too Many Requests");
+  };
+  await assert.rejects(sendWarnings(ledger, missed, null, down), /429/);
+  const phone: string[] = [];
+  assert.equal(
+    (
+      await sendWarnings(ledger, missed, null, async (t) => {
+        phone.push(t);
+      })
+    ).length,
+    1,
+  );
+  assert.match(phone[0] ?? "", /morning scan/);
 });
 
 let n = 0;
@@ -402,6 +518,27 @@ test("the swarm's drafts are checked: broken, repeated and already-tried rules a
     budget: ai.budget("swarm"),
   });
   assert.equal(capped.length, 1, "never more than asked for");
+});
+
+test("each AI seat sets its effort: low for short answers, medium for the rule writer and the swarm", async () => {
+  const seen: Anthropic.MessageCreateParamsNonStreaming[] = [];
+  const create = async (p: Anthropic.MessageCreateParamsNonStreaming) => {
+    seen.push(p);
+    return {
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: "{}" }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    } as unknown as Anthropic.Message;
+  };
+  const budget = { allowed: () => true, record: () => {} };
+  await writeRule("buy new 20 day highs", { create, model: "m", budget });
+  await draftRules([], 1, { create, model: "m", budget });
+  const ai = new AiDesk({ ledger: new Ledger(":memory:"), settings: AI_DEFAULTS, apiKey: undefined, create });
+  await ai.write("chief", "s", "p");
+  assert.deepEqual(
+    seen.map((p) => p.output_config?.effort),
+    ["medium", "medium", "low"],
+  );
 });
 
 test("the swarm's finds are kept apart from your rules, so they never push yours out", () => {

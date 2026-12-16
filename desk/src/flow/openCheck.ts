@@ -2,6 +2,7 @@ import { newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar, Proposal } from "../core/types.ts";
 import type { LiveQuote } from "../data/alpaca.ts";
+import { html } from "../notify/fancy.ts";
 import { topPickOn } from "./topPick.ts";
 
 /**
@@ -85,11 +86,12 @@ export function openVerdict({ p, pre, avgVolume, spyPct }: OpenInput): OpenVerdi
 
 /** The Telegram message for a verdict. */
 export function openCheckText(
-  symbol: string,
+  rawSymbol: string,
   side: "long" | "short",
   v: OpenVerdict,
   asOf: string | null,
 ): string {
+  const symbol = html(rawSymbol);
   const head =
     v.verdict === "skip"
       ? `⛔ <b>Opening check: skip ${symbol}</b>`
@@ -106,7 +108,7 @@ export function openCheckText(
             : `👉 Short only below <b>${usd(v.trigger)}</b>, the pre-market low.`,
         ]
       : []),
-    ...v.reasons.map((r) => `• ${r}`),
+    ...v.reasons.map((r) => `• ${html(r)}`),
   ];
   if (asOf) lines.push(`<i>Pre-market prices as of ${asOf} (free data runs about 15 minutes behind).</i>`);
   return lines.join("\n");
@@ -126,20 +128,30 @@ const avgVolumeOf = (bars: readonly Bar[]): number | null => {
 const mountain = (iso: string) =>
   `${new Intl.DateTimeFormat("en-US", { timeZone: "America/Denver", hour: "numeric", minute: "2-digit" }).format(new Date(iso))} MT`;
 
+/** New York minutes after midnight as "9:31 AM". */
+const nyClock = (minutes: number) => {
+  const h = Math.floor(minutes / 60);
+  return `${((h + 11) % 12) + 1}:${String(minutes % 60).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
+
 /**
  * Runs the opening check once a day, inside the window before the open, when there is a top pick.
  * Returns what it did for the log, without the stock's name (Actions logs are public); null when
- * it didn't run.
+ * it didn't run. When no run reached the window, the first run after it says so in the log, once:
+ * a missed check must show, not look like a quiet day. Nothing is sent late.
  */
 export async function openingCheck(ledger: Ledger, deps: OpenDeps, now = new Date()): Promise<string | null> {
   const ny = newYorkNow(now);
-  if (ny.minutes < OPEN_CHECK.from || ny.minutes > OPEN_CHECK.to) return null;
+  if (ny.minutes < OPEN_CHECK.from) return null;
   const key = `opencheck:${ny.date}`;
   if (ledger.getState(key)) return null;
   const id = topPickOn(ledger, ny.date);
   const p = id ? ledger.proposal(id) : null;
   if (!p) return null;
-  ledger.setState(key, "sent");
+  if (ny.minutes > OPEN_CHECK.to) {
+    ledger.setState(key, "missed");
+    return `opening check missed: this run came at ${nyClock(ny.minutes)} New York, after the ${nyClock(OPEN_CHECK.from).replace(" AM", "")} to ${nyClock(OPEN_CHECK.to)} window`;
+  }
   const [pre, bars, spyBars] = await Promise.all([
     deps.preMarket([p.symbol, "SPY"], ny.date),
     deps.dailyBars(p.symbol).catch(() => [] as Bar[]),
@@ -156,5 +168,7 @@ export async function openingCheck(ledger: Ledger, deps: OpenDeps, now = new Dat
     spyPct,
   });
   await deps.send(openCheckText(p.symbol, p.side, v, quote ? mountain(quote.at) : null));
+  // Marked only once it went: a data or Telegram blip leaves it for the next run in the window.
+  ledger.setState(key, "sent");
   return `opening check sent: ${v.verdict}`;
 }

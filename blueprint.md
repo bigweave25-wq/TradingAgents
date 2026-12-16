@@ -95,7 +95,7 @@ The smartest way to change rules is a standing tournament, so the desk never bet
 5. Then a shadow period: a winning challenger paper trades beside the champion for at least 4 weeks. It takes over only if it still wins.
 6. The vault: the most recent 2 years of history stay sealed until a challenger is about to be promoted, then get one final check. A challenger that fails the vault is retired, and its idea can't come back for 3 months.
 
-You see one line on Sundays: which challengers are running, which one is ahead, and whether anything is up for promotion. A promotion needs your OK.
+You see one line on Sundays: which challengers are running, which one is ahead, and whether anything is up for promotion. As built, the league promotes on its own, but only with a forward record of the challenger's own (20+ graded shadow ideas, no worse than the champion's, with a cautious floor above zero). A new champion trades at half size for its first 10 ideas, and Telegram tells you. Promotions change paper alerts only.
 
 ## What an alert looks like on your phone
 
@@ -181,7 +181,7 @@ Four rules keep the replay honest:
 3. Shadow paper trading, about 3 months: the desk trades a paper account live; nothing reaches your phone. Gate: 100+ graded trades, positive R after costs, drawdown under 8%.
 4. Alerts to your phone, about 3 months: you paper trade the alerts yourself in Webull. Gate: your fills land close to the desk's, which proves the alerts are usable while you work.
 5. Small real money: start with $5,000 even if you have $20,000 ready, at 0.5% risk per trade. You place every order yourself in Webull. Gate to add money: 100 real trades with positive R.
-6. One-tap orders, optional and later: the desk prepares the order and Webull's API sends it only after you tap approve on that order. It never trades unattended.
+6. Orders through the bridge (decided 2026-12-16): AI decides, code enforces, the bridge executes within locks. The desk itself still never places orders. The bridge is a separate program under desk/broker: it places the desk's tickets on an Interactive Brokers paper account by itself, under hard limits in plain code that no AI can change, and the bridge bot takes /stop from your phone. Live money needs every live switch turned on by you, on purpose, after the gates above.
 
 ## Where an edge might come from
 
@@ -241,7 +241,7 @@ Claude Code builds and runs the desk, regular Claude is the strategy room, and C
 | Claude Duet                                 | Reads the desk's daily recap and Sunday review emails, flags anything off in your morning brief and check-ins, tracks each phase's gate as a task, and nudges you when a step is yours                                             | Watch prices in real time; check-ins run every 3 hours, so time-sensitive alerts come from the desk itself |
 | The desk's Telegram bot                     | Pushes each trade alert to your phone the moment it fires, with Paper trade it, Pass and Kill switch buttons; email as backup                                                                                                      | Place a real order without your tap                                                                        |
 
-No Claude places, changes or cancels a real trade. Real orders are always yours, in Webull or by your tap on a one-tap order in phase 6.
+No Claude places, changes or cancels a trade: no AI model ever gets a broker call. AI decides, code enforces, the bridge executes within locks. The desk itself still never places orders; the bridge is a separate program under desk/broker, on a paper account until you turn on every live switch yourself. Any other real order is yours, in Webull.
 
 Changes to paste into your existing Claude Code build prompt (the one saved in Stocks N Stuff), so you don't start over:
 
@@ -269,7 +269,7 @@ How you can help the desk get better:
 
 - Tap Paper trade it or Pass on every alert, even when you're busy. Your taps show which alerts are usable during a workday
 - When you pass, add a few words ("in a meeting", "already ran"). Coach reads them
-- Spend 10 minutes on Sundays with the weekly review, and approve or reject any promotion
+- Spend 10 minutes on Sundays with the weekly review, and check any promotion (a new champion starts at half size, and a bad one fails probation on its own)
 - Don't skip phases or add money early. The gates are the whole edge
 - Learn three basics first: a stop order, R (risk per trade), and the bid-ask spread. Ask me anytime
 
@@ -324,7 +324,7 @@ Every bot climbs the same ladder:
 2. Minor league: passes walk-forward tests after costs and the luck filter below.
 3. Shadow paper: trades live paper prices with a small paper stake for at least 4 weeks.
 4. Major league: a bigger paper stake, and a seat in the voting council.
-5. Champion candidate: one look in the sealed vault, then your OK before it shapes real alerts.
+5. Champion candidate: a forward record of its own (20+ graded shadow ideas), then probation at half size for 10 ideas, with a Telegram notice. Real money still needs your OK.
 
 The league table updates every Sunday, in code. Each bot is scored on average R per trade after costs, with penalties for deep drawdowns, too many trades and too many rules. Then:
 

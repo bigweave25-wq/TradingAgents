@@ -85,6 +85,36 @@ export function linkedTo(
   return null;
 }
 
+/**
+ * The bars the linked check needs: `have`, plus the open positions' bars it lacks, loaded once each.
+ * A stock whose bars can't be loaded is listed in `errors` and simply has no correlation.
+ */
+export async function withOpenBars(
+  have: ReadonlyMap<string, readonly Bar[]>,
+  open: readonly Position[],
+  load: (symbol: string) => Promise<readonly Bar[]>,
+): Promise<{ bars: Map<string, readonly Bar[]>; errors: string[] }> {
+  const bars = new Map(have);
+  const errors: string[] = [];
+  for (const o of open) {
+    if (bars.has(o.symbol)) continue;
+    try {
+      bars.set(o.symbol, await load(o.symbol));
+    } catch (error) {
+      errors.push(`${o.symbol} (open trade, for the linked check): ${(error as Error).message}`);
+    }
+  }
+  return { bars, errors };
+}
+
+/** Today's alerts, every bucket in the stock account, counted as open positions. */
+export function todaysPositions(ledger: Ledger, session: string): Position[] {
+  return ledger.alertsFor(session).flatMap((a) => {
+    const p = ledger.proposal(a.proposalId);
+    return p ? [{ symbol: p.symbol, side: p.side }] : [];
+  });
+}
+
 /** Positions still open from earlier sessions: alerted, multi-day, not graded yet. */
 export function carriedPositions(
   ledger: Ledger,

@@ -5,8 +5,8 @@ import { gradeMinutes, type MinuteBar } from "../engine/gradeMinutes.ts";
 
 /**
  * The wait-for-the-open test: each graded day trade is graded again as if no entry were allowed
- * before 8:05 AM MT (10:05 New York), beside the desk's own grade (entries from 7:45 MT, or from the
- * open for the morning list). Shadow only: it changes nothing until the record says waiting is better.
+ * before 8:05 AM MT (10:05 New York), beside the current start graded on the same minutes (entries from
+ * the alert for an intraday idea, or from the open for the morning list). Shadow only: it changes nothing until the record says waiting is better.
  */
 export const WAIT_FROM_NY = "10:05";
 const KEY = "waitopen:record";
@@ -38,6 +38,25 @@ export function waitR(
   const from = zonedInstant(session, WAIT_FROM_NY, "America/New_York").getTime();
   const later = minutes.filter((m) => new Date(m.t).getTime() >= from);
   const o = gradeMinutes(id, plan, later, outBy, costs);
+  return o ? o.r : 0;
+}
+
+/**
+ * The current start's R for a morning plan on the same minutes as the wait copy, from the 9:30 New York
+ * open. The desk's own grade of a morning plan is worst case on the daily bar, which is harsher than a
+ * minute grade; grading both copies on minutes keeps the test fair. No minutes from the open: 0R.
+ */
+export function openR(
+  id: string,
+  plan: GradePlan,
+  minutes: readonly MinuteBar[],
+  session: string,
+  outBy: Date,
+  costs: Costs,
+): number {
+  const from = zonedInstant(session, "09:30", "America/New_York").getTime();
+  const fromOpen = minutes.filter((m) => new Date(m.t).getTime() >= from);
+  const o = gradeMinutes(id, plan, fromOpen, outBy, costs);
   return o ? o.r : 0;
 }
 

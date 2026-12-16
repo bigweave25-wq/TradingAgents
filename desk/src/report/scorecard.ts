@@ -1,4 +1,4 @@
-import type { MyFill, TicketRow } from "../core/db.ts";
+import { isRealFill, type MyFill, type TicketRow } from "../core/db.ts";
 
 /** One alert you traded yourself, next to how the paper engine played the same ticket. */
 export interface RealVsPaperRow {
@@ -25,11 +25,14 @@ export interface RealVsPaper {
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
-/** Your own fills beside the paper engine's on the same tickets. Private: Telegram and the CLI only. */
+/**
+ * Your own fills beside the paper engine's on the same tickets. Private: Telegram and the CLI only.
+ * IBKR paper fills are left out: they are a simulation too, not your money.
+ */
 export function realVsPaper(fills: readonly MyFill[], tickets: readonly TicketRow[]): RealVsPaper {
   const byAlert = new Map(tickets.map((t) => [t.ticket.alertId, t]));
   const rows: RealVsPaperRow[] = [];
-  for (const f of fills) {
+  for (const f of fills.filter(isRealFill)) {
     const t = byAlert.get(f.alertId);
     if (!t) continue;
     const dir = t.ticket.side === "short" ? -1 : 1;
@@ -83,11 +86,16 @@ export function scorecardText(s: RealVsPaper, gateTrades = 50): string {
   lines.push(`All paper tickets: ${s.paperAll.trades} settled, ${r2(s.paperAll.avgR)} a trade.`);
   const yours = s.rows.map((r) => r.yourR).filter((r): r is number => r !== null);
   if (yours.length) {
-    const all = s.paperAll.trades + yours.length;
+    // Each alert counts once: where you traded an alert the paper engine also filled, your result
+    // replaces the paper one instead of being added beside it.
+    const both = s.rows.filter((r) => r.yourR !== null && r.paperR !== null);
+    const paperOnly = Math.max(0, s.paperAll.trades - both.length);
+    const paperOnlyTotal =
+      (s.paperAll.avgR ?? 0) * s.paperAll.trades - both.reduce((t, r) => t + (r.paperR as number), 0);
+    const all = paperOnly + yours.length;
     const yourTotal = yours.reduce((a, b) => a + b, 0);
-    const paperTotal = (s.paperAll.avgR ?? 0) * s.paperAll.trades;
     lines.push(
-      `Toward the ${gateTrades}-trade money gate: ${s.paperAll.trades} paper + ${yours.length} of yours = ${all}, ${r2((paperTotal + yourTotal) / all)} a trade together; yours alone ${r2(yourTotal / yours.length)}.`,
+      `Toward the ${gateTrades}-trade money gate: ${all} alerts (${paperOnly} paper + ${yours.length} of yours, each alert once), ${r2((paperOnlyTotal + yourTotal) / all)} a trade together; yours alone ${r2(yourTotal / yours.length)}.`,
     );
   }
   if (s.compared > 0 && s.compared < 20) {

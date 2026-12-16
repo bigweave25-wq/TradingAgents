@@ -7,18 +7,23 @@ import type { SeatBudget } from "./seats.ts";
  * Ivan, the case against. Before an alert goes out he is shown the plan and the recent bars and asked
  * for the strongest reason not to take it. Advisory only: his verdict goes on the alert and in the
  * ledger, and never stops one. Without a key, or if the call fails, the alert goes out without him.
+ * When he answers but the answer is cut off or unreadable, the verdict is "missing": it goes on the
+ * alert and in the ledger as a gap, so it is never mistaken for a verdict or silently dropped.
  */
 export interface CaseAgainst {
-  verdict: "ok" | "caution" | "veto";
+  verdict: "ok" | "caution" | "veto" | "missing";
   case: string;
 }
+
+/** A gap where Ivan's verdict should be, with the reason in plain words. */
+const missing = (why: string): CaseAgainst => ({ verdict: "missing", case: why });
 
 export interface IvanOptions {
   apiKey: string | undefined;
   model: string;
   /** For tests: stands in for the API call. */
   create?: (params: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message>;
-  /** The AI seats' monthly budget (agents/seats.ts): Ivan is one of the eight and spends from it. */
+  /** The AI seats' monthly budget (agents/seats.ts): Ivan is one of the ten and spends from it. */
   budget?: SeatBudget;
 }
 
@@ -74,26 +79,35 @@ export async function caseAgainst(
       model: opts.model,
       max_tokens: 2000,
       system: SYSTEM,
-      output_config: { format: { type: "json_schema", schema: SCHEMA } },
+      // A two-sentence JSON answer: low effort keeps it short and cheap.
+      output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
       messages: [{ role: "user", content: describePlan(p, bars, market) }],
     });
     opts.budget?.record(response.usage);
-    if (response.stop_reason === "refusal") return null;
+    if (response.stop_reason === "refusal") return missing("he declined to answer");
+    // Half a JSON answer can still parse into a verdict; never read it as one.
+    if (response.stop_reason === "max_tokens") return missing("his answer was cut off");
     const text = response.content.find((b) => b.type === "text");
-    if (text?.type !== "text") return null;
-    const parsed = JSON.parse(text.text) as Partial<CaseAgainst>;
+    if (text?.type !== "text") return missing("his answer was empty");
+    let parsed: Partial<CaseAgainst>;
+    try {
+      parsed = JSON.parse(text.text) as Partial<CaseAgainst>;
+    } catch {
+      return missing("his answer was not readable");
+    }
     if (!["ok", "caution", "veto"].includes(parsed.verdict ?? "") || typeof parsed.case !== "string")
-      return null;
+      return missing("his answer was not readable");
     return { verdict: parsed.verdict as CaseAgainst["verdict"], case: parsed.case.slice(0, 300).trim() };
   } catch (error) {
-    // A reply that wasn't JSON is Ivan's own slip; anything else (key, model, outage) is worth a warning.
-    if (!(error instanceof SyntaxError)) opts.budget?.failed?.(error);
+    // The call itself failed (key, model, outage): saved for the Chief's health check.
+    opts.budget?.failed?.(error);
     return null;
   }
 }
 
 /** One line for the alert. */
 export function caseLine(c: CaseAgainst): string {
+  if (c.verdict === "missing") return `CASE AGAINST (Ivan, advisory): no verdict this time (${c.case}).`;
   const word = { ok: "nothing material", caution: "caution", veto: "would pass on it" }[c.verdict];
   return `CASE AGAINST (Ivan, advisory): ${word}. ${c.case}`;
 }

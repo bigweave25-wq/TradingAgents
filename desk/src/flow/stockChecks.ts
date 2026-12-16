@@ -1,17 +1,23 @@
 // Answers the owner's /ask questions and checks the watch list, once per desk run (the morning scan,
 // the 15-minute scans and the tap check). A watched stock whose score moved WATCH.moveBy points since
-// its last check gets a ping, inside the daily alert limit. Paper only: nothing here can trade.
+// its last check gets a ping, inside the daily alert limit. No ping while the kill switch or the drawdown
+// halt is on; from 8:00 PM to 6:00 AM desk time a ping waits for the morning list. Paper only: nothing
+// here can trade.
+import { sessionTradedOn, wallClock } from "../core/calendar.ts";
 import { completedBars, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Recipe } from "../core/types.ts";
 import { loadCatalysts } from "../data/catalysts.ts";
 import { daysToReport } from "../data/earnings.ts";
 import { checkText, type StockCheck, stockCheck } from "../report/stockCheck.ts";
-import { deskState } from "./state.ts";
+import { shortsOff } from "../risk/riskDesk.ts";
+import { deskState, phoneStop } from "./state.ts";
 import {
   askQueue,
   clearAsk,
   countWatchPing,
+  holdQuietPing,
+  isQuietTime,
   lastScores,
   saveAnswer,
   setLastScore,
@@ -26,6 +32,10 @@ export interface CheckRun {
   pinged: string[];
   /** Watch moves held back by the daily limit. */
   held: string[];
+  /** Watch moves found in quiet hours, kept for the morning list. */
+  quiet: string[];
+  /** Watch moves not sent because the kill switch or the drawdown halt is on. */
+  stopped: string[];
 }
 
 export interface CheckOpts {
@@ -53,10 +63,17 @@ export async function checkOne(opts: CheckOpts, symbol: string): Promise<StockCh
   }
   const champions = opts.recipes.filter((r) => r.status === "champion" && r.agent === "rico");
   const catalysts = loadCatalysts(today, opts.catalystsPath);
-  const check = stockCheck(symbol, bars, champions, {
-    earningsInDays: daysToReport(opts.ledger, symbol, today, now),
-    insiders: catalysts?.symbols[symbol]?.insiders ?? null,
-  });
+  // With shorts off, a short champion's setup is not shown as a plan to act on.
+  const check = stockCheck(
+    symbol,
+    bars,
+    champions,
+    {
+      earningsInDays: daysToReport(opts.ledger, symbol, today, now),
+      insiders: catalysts?.symbols[symbol]?.insiders ?? null,
+    },
+    shortsOff(opts.config),
+  );
   return check ?? `${symbol} has too little price history to check (it needs about three months)`;
 }
 
@@ -64,7 +81,7 @@ export async function runStockChecks(opts: CheckOpts): Promise<CheckRun> {
   const { ledger, config } = opts;
   const now = opts.now ?? new Date();
   const today = newYorkNow(now).date;
-  const run: CheckRun = { answered: [], failed: [], pinged: [], held: [] };
+  const run: CheckRun = { answered: [], failed: [], pinged: [], held: [], quiet: [], stopped: [] };
   const asks = askQueue(ledger);
   const watched = watchList(ledger);
   if (asks.length === 0 && watched.length === 0) return run;
@@ -104,16 +121,26 @@ export async function runStockChecks(opts: CheckOpts): Promise<CheckRun> {
       if (before === undefined || !opts.send) setLastScore(ledger, symbol, c.score);
       continue;
     }
-    const used = deskState(ledger, config, "", now).alertsToday;
+    if (phoneStop(ledger)) {
+      // Not sent, and the score kept as it was: after "resume", a move that still stands pings then.
+      run.stopped.push(symbol);
+      continue;
+    }
+    const dir = moved > 0 ? "up" : "down";
+    const head = `👀 WATCH LIST: ${symbol} score ${dir} ${Math.abs(moved).toFixed(2)}, from ${(before as number).toFixed(2)} to ${c.score.toFixed(2)}`;
+    if (isQuietTime(wallClock(now, config.timezone))) {
+      holdQuietPing(ledger, symbol, head.replace(/^👀 WATCH LIST: /, ""));
+      setLastScore(ledger, symbol, c.score);
+      run.quiet.push(symbol);
+      continue;
+    }
+    // Today's real alerts count too: they are filed under the session they were planned from.
+    const used = deskState(ledger, config, sessionTradedOn(today), now).alertsToday;
     if (watchPingsOn(ledger, today) >= WATCH.maxPerDay || used >= config.risk.maxAlertsPerDay) {
       run.held.push(symbol);
       continue;
     }
-    const dir = moved > 0 ? "up" : "down";
-    const text = [
-      `👀 WATCH LIST: ${symbol} score ${dir} ${Math.abs(moved).toFixed(2)}, from ${(before as number).toFixed(2)} to ${c.score.toFixed(2)}`,
-      checkText(c),
-    ].join("\n");
+    const text = [head, checkText(c)].join("\n");
     try {
       await opts.send(text);
     } catch {

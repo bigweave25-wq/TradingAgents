@@ -1,7 +1,9 @@
 // The paper-only guard. The desk sends alerts and never trades: every network request it makes goes
 // through `dataFetch`, which allows only GET requests to market data hosts, or `alertFetch`, which
 // allows only the few Telegram bot calls phone alerts need. No broker trading host is on either
-// list, and test/guard.test.ts fails the build if order code appears anywhere in the desk.
+// list, and test/guard.test.ts (npm run test:desk) fails if order code appears anywhere in the desk.
+
+import { DataError } from "../data/provider.ts";
 
 /** Hosts the desk may read from. Market data only: no host here can take an order. */
 export const DATA_HOSTS: ReadonlySet<string> = new Set(["api.tauric.ai", "data.alpaca.markets"]);
@@ -28,10 +30,46 @@ export const REQUEST_TIMEOUT_MS = 60_000;
 export const ALERT_TIMEOUT_MS = 90_000;
 const limit = (ms = REQUEST_TIMEOUT_MS) => AbortSignal.timeout(ms);
 
+/**
+ * The run's whole data deadline. Each request has its own limit, but the data code retries, and over a
+ * long watch list a stalled server could still hold the job until GitHub kills it at 15 minutes. After
+ * this many timeouts in a row, every further data request this run fails at once, and the run ends red
+ * (dataStall, read by the CLI at the end).
+ */
+export const MAX_TIMEOUTS_IN_A_ROW = 3;
+let timeoutsInARow = 0;
+
+/**
+ * Thrown by dataFetch once the data server has timed out MAX_TIMEOUTS_IN_A_ROW times in a row. It is a
+ * DataError, so every caller records missing data and goes on, as for any other data failure.
+ */
+export class DataStalledError extends DataError {}
+
+/** Why this run stopped asking for data, or null. */
+export function dataStall(): string | null {
+  return timeoutsInARow >= MAX_TIMEOUTS_IN_A_ROW
+    ? `the data server timed out ${MAX_TIMEOUTS_IN_A_ROW} times in a row, so this run stopped asking it for data`
+    : null;
+}
+
+/** For tests: a fresh run. */
+export function resetDataStall(): void {
+  timeoutsInARow = 0;
+}
+
 /** `fetch` for the desk: GET only, data hosts only. */
-export function dataFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
+export async function dataFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
   checkRequest(url, "GET");
-  return fetch(url, { method: "GET", headers, signal: limit() });
+  const stalled = dataStall();
+  if (stalled) throw new DataStalledError(stalled);
+  try {
+    const response = await fetch(url, { method: "GET", headers, signal: limit() });
+    timeoutsInARow = 0;
+    return response;
+  } catch (error) {
+    if ((error as Error).name === "TimeoutError") timeoutsInARow++;
+    throw error;
+  }
 }
 
 /**
@@ -48,10 +86,13 @@ export const ALERT_METHODS: ReadonlySet<string> = new Set([
   "sendPhoto",
 ]);
 
-/** The one bot call that may POST: a chart card is a file upload, which GET can't carry. */
-export const ALERT_POST_METHODS: ReadonlySet<string> = new Set(["sendPhoto"]);
+/**
+ * The bot calls that may POST: a chart card is a file upload, which GET can't carry, and a long text
+ * message would make the URL too long.
+ */
+export const ALERT_POST_METHODS: ReadonlySet<string> = new Set(["sendPhoto", "sendMessage"]);
 
-/** Throws unless the request is one of the allowed Telegram bot calls: GET, or POST for sendPhoto. */
+/** Throws unless the request is one of the allowed Telegram bot calls: GET, or POST for those two. */
 export function checkAlertRequest(url: string, method = "GET"): URL {
   const parsed = new URL(url);
   const call = /^\/bot[^/]+\/([A-Za-z]+)$/.exec(parsed.pathname)?.[1];
@@ -65,12 +106,24 @@ export function checkAlertRequest(url: string, method = "GET"): URL {
   return parsed;
 }
 
-/** `fetch` for phone alerts: the Telegram bot calls above only, GET except a sendPhoto upload. */
-export function alertFetch(url: string, init: { method?: string; body?: FormData } = {}): Promise<Response> {
+/** What a bot call may carry: a photo upload, or a text message's fields as a form. */
+export interface AlertInit {
+  method?: string;
+  body?: FormData | string;
+  headers?: Record<string, string>;
+}
+
+/** `fetch` for phone alerts: the Telegram bot calls above only, GET except a text message or a photo. */
+export function alertFetch(url: string, init: AlertInit = {}): Promise<Response> {
   const method = init.method ?? "GET";
   checkAlertRequest(url, method);
   const signal = limit(ALERT_TIMEOUT_MS);
-  return fetch(url, init.body ? { method, body: init.body, signal } : { method, signal });
+  return fetch(
+    url,
+    init.body === undefined
+      ? { method, signal }
+      : { method, body: init.body, signal, ...(init.headers ? { headers: init.headers } : {}) },
+  );
 }
 
 /**

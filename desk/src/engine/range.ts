@@ -16,6 +16,8 @@ export const RANGE = {
   minSamples: 40,
   /** Past ranges checked for the hit rate. */
   checks: 12,
+  /** Fewer checks than this and no hit rate is shown: "held 1/2" says nothing. */
+  minChecks: 8,
 } as const;
 
 export interface LikelyRange {
@@ -77,9 +79,8 @@ export function rangeLine(p: Pick<Proposal, "target1" | "side">, bars: readonly 
     if (!r) continue;
     if (days === 5) five = r;
     const c = calibration(bars, days);
-    parts.push(
-      `${days}d $${r.low.toFixed(2)}-$${r.high.toFixed(2)}${c ? ` (held ${c.hits}/${c.tries} before)` : ""}`,
-    );
+    const held = c && c.tries >= RANGE.minChecks ? ` (held ${c.hits}/${c.tries} before)` : "";
+    parts.push(`${days}d $${r.low.toFixed(2)}-$${r.high.toFixed(2)}${held}`);
   }
   if (!parts.length) return null;
   const stretch =

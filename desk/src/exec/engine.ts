@@ -3,6 +3,7 @@ import { completedBars, newYorkNow } from "../core/clock.ts";
 import type { Ledger, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { minimumTopUp } from "../engine/grade.ts";
 import { bootstrapLowerMean } from "../lab/stats.ts";
 import { type ExecutionAdapter, requirePaper, type TicketResult } from "./adapter.ts";
 import { executionSettings, type OrderTicket } from "./ticket.ts";
@@ -109,9 +110,11 @@ export function gateScore(
   allRows: readonly TicketRow[],
   config: DeskConfig,
   spy: readonly Bar[] | null = null,
+  bucket: Bucket = "core",
 ): GateScore {
-  // Only the morning plans count: intraday ideas and moonshots keep their own records (bucketRecord).
-  const rows = allRows.filter((r) => bucketOf(r.ticket.proposalId) === "core");
+  // Only the morning plans count toward the money gate: intraday ideas and moonshots keep their own
+  // records (bucketRecord). The same test run on another bucket gives that bucket's own verdict.
+  const rows = allRows.filter((r) => bucketOf(r.ticket.proposalId) === bucket);
   const needed = executionSettings(config).gateTrades;
   const settled = rows
     .filter((r) => r.state === "settled" && r.result)
@@ -147,7 +150,9 @@ export function gateScore(
     const t = row.ticket;
     const far = t.side === "long" ? t.entry.high : t.entry.low;
     const risk = Math.abs(far - t.stop);
-    const cost = ((res.fill ?? 0) + (res.exit ?? res.fill ?? 0)) * slip + 2 * config.costs.commissionPerShare;
+    const minimum = t.quantity > 0 ? minimumTopUp(t.quantity, config.costs) / t.quantity : 0;
+    const cost =
+      ((res.fill ?? 0) + (res.exit ?? res.fill ?? 0)) * slip + 2 * config.costs.commissionPerShare + minimum;
     return risk > 0 ? res.r - cost / risk : res.r;
   });
   const avgRDoubleCost = trades ? doubled.reduce((a, b) => a + b, 0) / trades : null;
@@ -187,6 +192,67 @@ export function gateScore(
     passed: missing.length === 0,
     missing,
   };
+}
+
+export const GATE_BUCKETS: readonly Bucket[] = ["core", "intraday", "moonshot", "crypto", "futures"];
+
+/** The gate's verdict for one bucket, as saved in the ledger under `gate:<bucket>`. */
+export interface GateVerdict {
+  bucket: Bucket;
+  passed: boolean;
+  trades: number;
+  needed: number;
+  avgR: number | null;
+  avgRFloor: number | null;
+  /** The New York date the verdict was worked out. */
+  date: string;
+  missing: string[];
+}
+
+/** The ledger key holding a bucket's gate verdict. Other programs (the IBKR bridge) read it. */
+export const gateKey = (bucket: Bucket): string => `gate:${bucket}`;
+
+/**
+ * Works out the gate for every bucket and saves each verdict in the ledger, so the full test (not just
+ * the trade count) is what anything downstream reads. Returns the verdicts.
+ */
+export function saveGateVerdicts(
+  ledger: Pick<Ledger, "tickets" | "setState">,
+  config: DeskConfig,
+  spy: readonly Bar[] | null,
+  now = new Date(),
+): Record<Bucket, GateVerdict> {
+  const rows = ledger.tickets();
+  const date = newYorkNow(now).date;
+  const out = {} as Record<Bucket, GateVerdict>;
+  for (const bucket of GATE_BUCKETS) {
+    const g = gateScore(rows, config, spy, bucket);
+    const v: GateVerdict = {
+      bucket,
+      passed: g.passed,
+      trades: g.trades,
+      needed: g.needed,
+      avgR: g.avgR === null ? null : Math.round(g.avgR * 1000) / 1000,
+      avgRFloor: g.avgRFloor,
+      date,
+      missing: g.missing,
+    };
+    ledger.setState(gateKey(bucket), JSON.stringify(v));
+    out[bucket] = v;
+  }
+  return out;
+}
+
+/** A bucket's saved gate verdict, or null when none was saved or it cannot be read. */
+export function readGateVerdict(ledger: Pick<Ledger, "getState">, bucket: Bucket): GateVerdict | null {
+  const raw = ledger.getState(gateKey(bucket));
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as GateVerdict;
+    return typeof v.passed === "boolean" ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One bucket's paper record, from its settled tickets: shown beside the gate, never part of it. */

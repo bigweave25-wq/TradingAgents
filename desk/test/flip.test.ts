@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Proposal } from "../src/core/types.ts";
-import { flips } from "../src/risk/flip.ts";
+import { flips, moonshotFlips } from "../src/risk/flip.ts";
 import type { Regime } from "../src/risk/regime.ts";
-import { type DeskState, rule } from "../src/risk/riskDesk.ts";
+import { type DeskState, rule, ruleMoonshot } from "../src/risk/riskDesk.ts";
 import { CONFIG } from "./helpers.ts";
 
 // Long: worst fill 42.10, stop 41.30 (0.80 a share), target 1 at 43.70 (2x).
@@ -84,4 +84,43 @@ test("watch-only and the trend dial are named as what they are", () => {
     [],
     "the first long below the trend is allowed",
   );
+});
+
+test("'too small for one share' always names what would fit one, also after a size cut", () => {
+  const tooSmall = /too small for even one share/;
+  // $150: $0.75 of risk buys no share at $0.80 a share, and 25% of the account buys none at $42.10.
+  const tiny = fresh({ equity: 150, peakEquity: 150 });
+  assert.match(rule(P, tiny, CONFIG).vetoes.join("; "), tooSmall);
+  assert.deepEqual(flips(P, tiny, CONFIG), [
+    "Risk Desk: a stop within $0.75 of the entry (at $41.35), so one share fits the risk",
+    "Risk Desk: a price under $37.50, so one share fits the 25% position limit; nothing in the idea changes that",
+  ]);
+  // $300: one share fits, but probation halves it to none. Two would have to fit first.
+  const half = fresh({ equity: 300, peakEquity: 300, probation: new Set(["x@1"]) });
+  assert.match(rule(P, half, CONFIG).vetoes.join("; "), tooSmall);
+  assert.deepEqual(flips(P, half, CONFIG), [
+    "Risk Desk: a stop within $0.75 of the entry (at $41.35), so one share is left after the size is cut for probation",
+    "Risk Desk: a price under $37.50, so one share fits the 25% position limit after the size is cut for probation; nothing in the idea changes that",
+  ]);
+});
+
+test("a moonshot turned down is checked against its own limits", () => {
+  const config = {
+    ...CONFIG,
+    moonshot: {
+      riskPerTradePct: 0.25,
+      maxPerDay: 1,
+      minPrice: 1,
+      minAvgVolume: 5_000_000,
+      maxCandidates: 10,
+      minMentions: 5,
+      minDaysToCover: 3,
+    },
+  };
+  const state = fresh({ moonshotsToday: 0 });
+  assert.equal(ruleMoonshot(P, state, config).approved, false);
+  assert.deepEqual(moonshotFlips(P, state, config), [
+    "Risk Desk: 5,000,000+ shares a day on average; nothing in the idea changes that",
+  ]);
+  assert.deepEqual(moonshotFlips(P, state, CONFIG), [], "moonshots off: nothing to flip");
 });

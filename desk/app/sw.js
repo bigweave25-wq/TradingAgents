@@ -12,11 +12,13 @@ const SHELL = [
   "icon-512.png",
 ];
 
+// "reload" skips the browser's own HTTP cache (GitHub Pages keeps files 10 minutes), so a new cache
+// never fills up with the last build's files.
 self.addEventListener("install", (e) => {
   e.waitUntil(
     caches
       .open(CACHE)
-      .then((c) => c.addAll(SHELL))
+      .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" }))))
       .then(() => self.skipWaiting()),
   );
 });

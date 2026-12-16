@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the IBKR bridge watchdog each weekday after the out-by time
+
+[Timer]
+# Out-by is 13:45 Mountain = 15:45 New York. Change both together if desk.json's outBy changes.
+# 12:50 is for 1 PM early-close days (out-by 12:45 ET): on any other day the watchdog sees it is not yet
+# time and exits without looking. At 15:50 on an early-close day the market is shut, so it only warns.
+OnCalendar=Mon..Fri 12:50 America/New_York
+OnCalendar=Mon..Fri 15:50 America/New_York
+Persistent=false
+
+[Install]
+WantedBy=timers.target

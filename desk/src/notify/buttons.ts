@@ -1,11 +1,13 @@
 // The phone alert's buttons (blueprint.md step 2): Paper trade it, Pass and Kill switch. A tap is
 // logged against its alert in the ledger; after a pass the bot asks why, and your reply becomes the
-// note Coach reads. The kill switch stops all alerts until "resume" on the desk. Only taps and replies
+// note kept with the alert. The kill switch stops all alerts until /resume (confirmed with a tap) or
+// "resume" on the desk. Only taps and replies
 // from TELEGRAM_CHAT_ID count. Nothing here can trade: "Paper trade it" only records your choice.
 
 import type { Ledger } from "../core/db.ts";
 import type { Alert } from "../core/types.ts";
 import { queueRule, RULES, rulesText } from "../flow/rules.ts";
+import { killSwitchOn, RESUME_ASK, resumeDesk } from "../flow/state.ts";
 import { lastScores, parseTicker, queueAsk, unwatch, WATCH, watch, watchList } from "../flow/watchList.ts";
 import { realVsPaper, scorecardText } from "../report/scorecard.ts";
 import { alertButtons } from "./fancy.ts";
@@ -27,7 +29,22 @@ const ALERT_BUTTONS: Button[] = [
   ["Kill switch", "kill"],
 ];
 const KILL: [string, string] = ["Kill switch", "kill"];
+/**
+ * The desk's kill switch stops alerts, but it does not reach the IBKR bridge (a separate program with its
+ * own Telegram bot). Every kill reply says so.
+ */
+export const BRIDGE_KILL_LINE = "IBKR orders: send /stop to the bridge bot.";
 const KILLED: [string, string] = ["Kill switch is ON", "done"];
+/**
+ * What the kill switch stops, in plain words: new trade ideas, watch pings and the opening check. Exit
+ * cues for paper trades already open and the evening results still come, so an open trade is never left
+ * without its exit.
+ */
+const KILL_TEXT =
+  "KILL SWITCH ON. No new trade ideas until you send /resume and confirm it. Exit cues for paper trades already open, and the evening results, still come";
+
+/** The confirm button under the /resume question. */
+const RESUME_YES: Button = ["Yes, resume", "resume"];
 
 const OFFSET_KEY = "telegram_offset";
 
@@ -147,6 +164,13 @@ export async function sendAlerts(
   return { sent, errors };
 }
 
+/** How a tap or reply that failed starts its line in handleUpdates' log. */
+export const TAP_FAILED = "tap failed: ";
+
+/** How many of handleUpdates' lines are failures. */
+export const tapFailures = (lines: readonly string[]): string[] =>
+  lines.filter((l) => l.startsWith(TAP_FAILED));
+
 /**
  * Reads waiting taps and replies once, waiting up to `timeout` seconds for the first, and handles them.
  * Returns one line per thing that happened. The read position is saved after each update, so nothing
@@ -161,11 +185,23 @@ export async function handleUpdates(desk: ButtonDesk, timeout = 0): Promise<stri
       const line = await handleUpdate(desk, u);
       if (line) log.push(line);
     } catch (error) {
-      log.push(`telegram: ${(error as Error).message}`);
+      log.push(`${TAP_FAILED}${(error as Error).message}`);
     }
     desk.ledger.setState(OFFSET_KEY, String(u.update_id + 1));
   }
   return log;
+}
+
+/**
+ * handleUpdates for a run: never throws. When Telegram can't be read, `unread` says why. A Kill switch
+ * tap may then be waiting unseen, so the run must send no new ideas (it is watch-only).
+ */
+export async function readTaps(desk: ButtonDesk): Promise<{ lines: string[]; unread: string | null }> {
+  try {
+    return { lines: await handleUpdates(desk), unread: null };
+  } catch (error) {
+    return { lines: [], unread: (error as Error).message };
+  }
 }
 
 export async function handleUpdate(desk: ButtonDesk, u: TgUpdate): Promise<string | null> {
@@ -192,6 +228,7 @@ async function handleTap(
     return `ignored a tap from chat ${message?.chat.id ?? "unknown"}`;
   }
   const found = ledger.alertMessage(chatId, message.message_id);
+  if (found?.kind === "resume" && tap.data === "resume") return resumeTap(desk, tap.id, message.message_id);
   if (found?.kind !== "alert") {
     await bot.answerTap(tap.id, "That alert isn't in this desk's ledger.");
     return null;
@@ -214,13 +251,17 @@ async function handleTap(
         await bot.answerTap(tap.id, "Paper trade it works. On a real alert, this logs your paper trade.");
         return "test tap: Paper trade it";
       }
+      if (ledger.userAction(alertId)?.action === "paper_trade") {
+        await bot.answerTap(tap.id, `Already logged: you paper traded ${symbol}. Nothing is ordered.`);
+        return `${symbol} already logged`;
+      }
       ledger.addUserAction(alertId, "paper_trade");
       await bot.setButtons(
         chatId,
         message.message_id,
         withLinks(message, [["✓ Paper traded", "done"], KILL]),
       );
-      await bot.answerTap(tap.id, `Logged: you paper traded ${symbol}. Nothing is ordered.`);
+      await bot.answerTap(tap.id, `Logged: you paper traded ${symbol}. Your tap places no order.`);
       {
         const ask = await bot.send(
           chatId,
@@ -235,12 +276,16 @@ async function handleTap(
         await bot.answerTap(tap.id, "Pass works. On a real alert, this logs your pass and asks why.");
         return "test tap: Pass";
       }
+      if (ledger.userAction(alertId)?.action === "pass") {
+        await bot.answerTap(tap.id, `Already logged: you passed on ${symbol}.`);
+        return `${symbol} already logged`;
+      }
       ledger.addUserAction(alertId, "pass");
       await bot.setButtons(chatId, message.message_id, withLinks(message, [["✓ Passed", "done"], KILL]));
       await bot.answerTap(tap.id, `Logged: you passed on ${symbol}.`);
       const ask = await bot.send(
         chatId,
-        `Passed on ${symbol}. Reply to this message with a few words why, like "in a meeting" or "already ran". Optional; Coach reads them.`,
+        `Passed on ${symbol}. Reply to this message with a few words why, like "in a meeting" or "already ran". Optional; it is kept with the alert.`,
         { askReply: "Why you passed" },
       );
       ledger.addAlertMessage(chatId, ask, alertId, "why");
@@ -254,14 +299,16 @@ async function handleTap(
         );
         return "test tap: Kill switch";
       }
-      ledger.setState("kill_switch", "on");
+      // A second tap (or a tap after /kill) changes nothing: the switch is already on.
+      if (ledger.getState("kill_switch") === "on") {
+        await bot.answerTap(tap.id, "Already logged: the kill switch is on.");
+        return `kill switch already on (alert ${symbol})`;
+      }
+      killSwitchOn(ledger, "phone");
       ledger.addUserAction(alertId, "kill");
       await bot.setButtons(chatId, message.message_id, withLinks(message, [KILLED]));
-      await bot.answerTap(tap.id, "Kill switch ON. No more alerts.");
-      await bot.send(
-        chatId,
-        'KILL SWITCH ON. The desk sends no alerts until you run "npm run desk -- resume" on the desk, after a look at what went wrong.',
-      );
+      await bot.answerTap(tap.id, "Kill switch ON. No new trade ideas.");
+      await bot.send(chatId, `${KILL_TEXT}, after a look at what went wrong.\n${BRIDGE_KILL_LINE}`);
       return `KILL SWITCH ON from your phone (alert ${symbol})`;
     default:
       await bot.answerTap(tap.id, "");
@@ -274,10 +321,11 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
   if (String(m.chat.id) !== chatId) return null;
   const text = (m.text ?? "").trim();
   if (/^\/kill(@\w+)?$/i.test(text)) {
-    ledger.setState("kill_switch", "on");
-    await bot.send(chatId, 'KILL SWITCH ON. No alerts until you run "npm run desk -- resume" on the desk.');
+    killSwitchOn(ledger, "phone");
+    await bot.send(chatId, `${KILL_TEXT}.\n${BRIDGE_KILL_LINE}`);
     return "KILL SWITCH ON from your phone (/kill)";
   }
+  if (/^\/resume(@\w+)?$/i.test(text)) return askResume(desk);
   const command = /^\/(ask|watch|unwatch|watchlist|help)(?:@\w+)?(?:\s+(.*))?$/i.exec(text);
   if (command) return stockCommand(desk, (command[1] as string).toLowerCase(), command[2] ?? "");
   const rule = /^\/(rules?)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text);
@@ -312,6 +360,47 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
   return null;
 }
 
+/**
+ * /resume: asks first, with a Yes button, so a stray message can't turn the kill switch off. Only the
+ * latest question counts, and a new kill voids it. It never clears the drawdown halt.
+ */
+async function askResume(desk: ButtonDesk): Promise<string> {
+  const { ledger, bot, chatId } = desk;
+  if (ledger.getState("kill_switch") !== "on") {
+    const halted = ledger.getState("halted") === "on";
+    await bot.send(
+      chatId,
+      halted
+        ? "The kill switch is already off. The desk is still halted after a drawdown: /resume never clears that, only a review on the desk does."
+        : "The kill switch is already off.",
+    );
+    return "/resume: the kill switch was already off";
+  }
+  const halted = ledger.getState("halted") === "on";
+  const id = await bot.send(
+    chatId,
+    `Turn the kill switch off? New trade ideas start again at the desk's next run.${halted ? " The drawdown halt stays on: only a review on the desk clears it." : ""} Tap Yes to confirm.`,
+    { buttons: [RESUME_YES] },
+  );
+  ledger.addAlertMessage(chatId, id, RESUME_ASK, "resume");
+  ledger.setState(RESUME_ASK, String(id));
+  return "asked to confirm /resume";
+}
+
+/** The Yes tap under the /resume question. */
+async function resumeTap(desk: ButtonDesk, tapId: string, messageId: number): Promise<string> {
+  const { ledger, bot, chatId } = desk;
+  if (ledger.getState(RESUME_ASK) !== String(messageId)) {
+    await bot.answerTap(tapId, "This question has expired. Send /resume again.").catch(() => undefined);
+    return "an old /resume tap, ignored";
+  }
+  const said = resumeDesk(ledger, "phone");
+  await bot.setButtons(chatId, messageId, [["✓ Resumed", "done"]]);
+  await bot.answerTap(tapId, "Kill switch off.").catch(() => undefined);
+  await bot.send(chatId, said);
+  return "kill switch off from your phone (/resume)";
+}
+
 const HELP = [
   "What I understand:",
   "/ask TSLA: a score out of 10, why, and whether a setup exists now",
@@ -322,6 +411,7 @@ const HELP = [
   "/rule buy when ...: a trading rule in plain words, tested by the lab tonight",
   "/rules: the rules you've sent and how each did",
   "/kill: stop all alerts",
+  "/resume: turn the kill switch off again (asks you to confirm)",
   "Answers come on the desk's next run: within 15 minutes in market hours, else the next morning scan.",
 ].join("\n");
 

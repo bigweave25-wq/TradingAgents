@@ -53,7 +53,10 @@ export interface Genes {
    * next session on (a break-even stop). Within one day the order is unknown, so it never acts the same day.
    */
   breakEvenR?: number;
-  /** Half size when the stock opens past the entry range (a gapper): half the risk, half the R. */
+  /**
+   * Half size when the stock opens inside the entry range, past its near end (a gapper): half the risk,
+   * half the R. An open past the far end still skips the trade.
+   */
   gapHalf?: true;
   /** Strategy-library settings (lab/library.ts), by name, e.g. { rsiBelow: 10 }. */
   params?: Record<string, number>;
@@ -208,6 +211,11 @@ export interface RiskLimits {
   weeklyStopPct: number;
   maxAlertsPerDay: number;
   maxOpenTrades: number;
+  /**
+   * Day trades (morning plans and intraday ideas) open at once: alerted today and not yet finished.
+   * Missing means DEFAULT_MAX_OPEN_DAY_TRADES (2, blueprint.md). Moonshots keep their own budget.
+   */
+  maxOpenDayTrades?: number;
   /** Linked trades (risk/linked.ts): refuse a new trade that moves this closely with an open one (default 0.8). */
   maxCorrelation?: number;
   maxPositionPct: number;
@@ -233,7 +241,16 @@ export interface DeskConfig {
   outBy: string;
   account: { size: number };
   risk: RiskLimits;
-  costs: { slippageBps: number; commissionPerShare: number; borrowPctPerYear?: number };
+  /**
+   * Trading costs for grading and backtests. `commissionMinPerOrder`: the broker's minimum per order in
+   * dollars (engine/grade.ts Costs); a ticket pays it on up to four orders. Crypto pays none.
+   */
+  costs: {
+    slippageBps: number;
+    commissionPerShare: number;
+    borrowPctPerYear?: number;
+    commissionMinPerOrder?: number;
+  };
   watchlist: string[];
   /** How paper tickets are sized and how many settled trades the money gate needs. Optional. */
   execution?: ExecutionSettings;
@@ -242,7 +259,7 @@ export interface DeskConfig {
   /** Ivan's case against, an AI second opinion on each alert. Runs only when ANTHROPIC_API_KEY is set. */
   caseAgainst?: { model: string };
   /**
-   * The eight AI seats (agents/seats.ts): model, prices and a monthly cap. All off without
+   * The ten AI seats (agents/seats.ts): model, prices and a monthly cap. All off without
    * ANTHROPIC_API_KEY. Optional; defaults apply when absent.
    */
   ai?: AiSettings;
@@ -260,6 +277,41 @@ export interface DeskConfig {
   futures?: FuturesSettings;
   /** Cooldown after a stop and a pause after a losing streak (see risk/protections.ts). Optional. */
   protections?: { cooldownDays: number; streakPause: number };
+  /**
+   * Short ideas. With `enabled` false the Risk Desk turns every short down (recorded and graded, never
+   * alerted, never a ticket), in the stock, crypto and futures scans. Research and shadow grading (the
+   * lab, backtests, the league, the council) ignore it (risk/riskDesk.ts withoutShortsSwitch). `minAccount` is the real-money balance
+   * to reach before switching them back on; it is shown in the reason. Optional; shorts are on when absent.
+   */
+  shorts?: { enabled: boolean; minAccount?: number };
+  /** Quinn, the quant desk (desk/quant, agents/quinn.ts): its daily picks, in shadow by default. Optional. */
+  quant?: QuantSettings;
+  /**
+   * The mood gate (lab/moodGate.ts): a champion is held back in a market mood only when the lab proves it
+   * loses there. On when absent; `enabled: false` turns it off.
+   */
+  moodGate?: { enabled: boolean };
+  /**
+   * The scoreboard (lab/scoreboardRound.ts): ranks every strategy by how much evidence it has and records
+   * what size it would get. Shadow only: `shadow` must be true, since nothing built lets it change a size,
+   * veto, alert or ticket, and a config with `shadow: false` is refused. Off when absent.
+   */
+  scoreboard?: { enabled: boolean; shadow: boolean };
+}
+
+export interface QuantSettings {
+  /** Read the quant desk's picks file at the morning scan. */
+  enabled: boolean;
+  /** Where the desk job restores the picks (`python -m quant score --out`), relative to desk/ or absolute. */
+  picksPath: string;
+  /**
+   * false (the default): every pick is recorded and graded in shadow, never alerted, never ticketed.
+   * true: picks go through the Risk Desk and the same alert path as Rico's ideas, but only while the quant
+   * champion's status is proven (never unproven or benched).
+   */
+  alerts: boolean;
+  /** At most this many picks a session, strongest first. */
+  maxPerDay: number;
 }
 
 export interface FuturesSettings {
@@ -290,6 +342,12 @@ export interface IntradaySettings {
   startAfterOpenMinutes: number;
   /** No new intraday idea this many minutes before the out-by time: too little day left. */
   stopBeforeOutByMinutes: number;
+  /**
+   * Intraday alerts a day, pre-market and in-session together: their share of `risk.maxAlertsPerDay`
+   * (never above it), so the pre-market run never uses up the morning plans' alerts. Morning and intraday
+   * alerts together stay within `risk.maxAlertsPerDay`. Default 2 (flow/state.ts).
+   */
+  maxAlertsPerDay?: number;
   /**
    * When pre-market scans start, "HH:MM" in the desk's time zone. Pre-market ideas are for the regular
    * session and are labeled as such: pre-market prices are thin. Absent: no pre-market scans.
@@ -336,6 +394,8 @@ export interface AiSettings {
   model: string;
   /** The seats go quiet for the rest of the month once this much is spent. */
   monthlyBudgetUsd: number;
+  /** The seats go quiet for the rest of the day (UTC) once this much is spent that day. Default 20. */
+  dailyBudgetUsd?: number;
   /** Dollars per million tokens, for the spend record and the estimate. */
   prices: { inputPerMTok: number; outputPerMTok: number };
   /** Switch single seats off (true or absent means on, once the key is set). */

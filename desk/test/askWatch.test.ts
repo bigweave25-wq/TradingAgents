@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sessionTradedOn } from "../src/core/calendar.ts";
 import { Ledger } from "../src/core/db.ts";
-import { checkAlertRequest } from "../src/core/guard.ts";
-import type { Bar } from "../src/core/types.ts";
+import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
+import type { Alert, Bar, Proposal } from "../src/core/types.ts";
 import { deskState } from "../src/flow/state.ts";
 import { runStockChecks } from "../src/flow/stockChecks.ts";
 import {
@@ -20,12 +21,40 @@ import { type ButtonDesk, handleUpdates } from "../src/notify/buttons.ts";
 import { Telegram, type TgUpdate } from "../src/notify/telegram.ts";
 import { appFeed } from "../src/report/app.ts";
 import { checkText, stockCheck } from "../src/report/stockCheck.ts";
-import { CONFIG, series } from "./helpers.ts";
+import { botParams, CONFIG, series } from "./helpers.ts";
 
 const NOW = new Date("2024-07-15T20:00:00Z");
 const UP = series(250, (i) => 50 + i * 0.2);
 const DOWN = series(250, (i) => 120 - i * 0.2);
 const NOWHERE = "/nonexistent/catalysts.json";
+const PLAN: Proposal = {
+  id: "x",
+  runId: "r",
+  recipeId: "rico",
+  agent: "rico",
+  symbol: "X",
+  side: "long",
+  basedOn: "2024-07-12",
+  entryLow: 10,
+  entryHigh: 10.2,
+  stop: 9.5,
+  target1: 11.6,
+  target2: 13,
+  atr: 0.5,
+  lastClose: 10,
+  avgVolume: 2e6,
+  score: 1,
+  why: "",
+};
+const ALERT0: Alert = {
+  id: "a",
+  proposalId: "x",
+  shares: 10,
+  riskDollars: 50,
+  outBy: "13:45",
+  text: "DAY TRADE",
+  createdAt: "2024-07-15T12:00:00Z",
+};
 
 function opts(ledger: Ledger, data: Map<string, Bar[]>, sent: string[] | null, config = CONFIG) {
   return {
@@ -134,6 +163,25 @@ test("watch pings are held back once the daily alert limit is used", async () =>
   assert.equal(sent.length, 0);
 });
 
+test("watch pings count the real alerts already sent today toward the daily limit", async () => {
+  const ledger = new Ledger(":memory:");
+  watch(ledger, ["SWING"]);
+  const sent: string[] = [];
+  await runStockChecks(opts(ledger, new Map([["SWING", UP]]), sent));
+  // NOW is Monday 2024-07-15: the morning's alerts were planned from Friday 2024-07-12's close.
+  assert.equal(sessionTradedOn("2024-07-15"), "2024-07-12");
+  assert.equal(sessionTradedOn("2024-07-13"), "2024-07-12", "a Saturday looks at Monday's plans");
+  for (let i = 0; i < CONFIG.risk.maxAlertsPerDay; i++) {
+    const p = { ...PLAN, id: `2024-07-12:S${i}:rico@x`, symbol: `S${i}` };
+    ledger.addProposal(p, 10, "alerted");
+    ledger.addAlert({ ...ALERT0, id: `alert:${p.id}`, proposalId: p.id });
+  }
+  const run = await runStockChecks(opts(ledger, new Map([["SWING", DOWN]]), sent));
+  assert.deepEqual(run.held, ["SWING"], "the limit is already used by real alerts");
+  assert.deepEqual(run.pinged, []);
+  assert.equal(sent.length, 0);
+});
+
 test("the watch list has a size limit, no repeats, and unwatch", () => {
   const ledger = new Ledger(":memory:");
   watch(ledger, ["AAA", "BBB"]);
@@ -186,12 +234,12 @@ function fakeDesk() {
   const texts: string[] = [];
   const queue: TgUpdate[] = [];
   let id = 1;
-  const fetcher = async (url: string): Promise<Response> => {
-    const parsed = checkAlertRequest(url);
+  const fetcher = async (url: string, init?: AlertInit): Promise<Response> => {
+    const parsed = checkAlertRequest(url, init?.method);
     const method = parsed.pathname.split("/").at(-1);
     let result: unknown = true;
     if (method === "sendMessage") {
-      texts.push(parsed.searchParams.get("text") ?? "");
+      texts.push(botParams(url, init).get("text") ?? "");
       result = { message_id: 500 + texts.length };
     }
     if (method === "getUpdates") {

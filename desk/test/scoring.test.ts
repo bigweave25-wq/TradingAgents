@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { Outcome, Proposal } from "../src/core/types.ts";
-import { preFor, scoreGraded } from "../src/flow/scoring.ts";
+import {
+  currentWeights,
+  preFor,
+  previewPre,
+  refitIfDue,
+  scoreGraded,
+  scoreIsRough,
+} from "../src/flow/scoring.ts";
 import { plainLine } from "../src/notify/plain.ts";
 import { journalFeed } from "../src/report/journal.ts";
-import { DEFAULT_WEIGHTS } from "../src/report/tradeScore.ts";
+import { DEFAULT_WEIGHTS, SCORE } from "../src/report/tradeScore.ts";
 import { CONFIG } from "./helpers.ts";
 
 const prop = (id: string, symbol: string): Proposal => ({
@@ -76,6 +84,20 @@ test("an idea keeps the score it was first given", () => {
   assert.equal(ledger.scoreOf("a")?.backfilled, false);
 });
 
+test("the top pick is ranked with a score that is not kept, so the debate's votes still count", () => {
+  const ledger = seeded();
+  const p = ledger.proposal("a");
+  assert.ok(p);
+  const peek = previewPre(ledger, CONFIG, p, null);
+  assert.equal(ledger.scoreOf("a"), null, "ranking keeps nothing");
+  assert.equal(preFor(ledger, CONFIG, p, null), peek);
+  assert.equal(ledger.scoreOf("a")?.pre, peek);
+  // The morning list ranks with the preview; the score is kept only after the debate.
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.match(cli, /const scoreOf = \(p: ProposalRow\) => previewPre\(/);
+  assert.match(cli, /withDebate\([\s\S]{0,200}?preFor\(ledger, config, p, spy\)/);
+});
+
 test("grading adds post scores, reviews each outlier once, and feeds the journal", async () => {
   const ledger = seeded();
   // A high score that lost: the kind of miss Ryan wants explained.
@@ -108,4 +130,32 @@ test("grading adds post scores, reviews each outlier once, and feeds the journal
 test("the plain alert line shows a fractional score to two places", () => {
   const line = plainLine(prop("x", "XYZ"), 9.5);
   assert.match(line, /9\.50\/10/);
+});
+
+test("no refit, and no 'refitted' date, until enough filled trades are graded", () => {
+  const ledger = seeded();
+  for (const id of ["a", "b", "c"]) {
+    const p = ledger.proposal(id);
+    assert.ok(p);
+    preFor(ledger, CONFIG, p, null);
+  }
+  assert.equal(refitIfDue(ledger, "2026-03-20"), null);
+  assert.equal(currentWeights(ledger).fittedOn, "");
+  // The app's wording matches the real threshold.
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(app, new RegExp(`once ${SCORE.minFit} filled trades are graded`));
+});
+
+test("the rough label and the journal's Waiting filter leave never-filled ideas out", () => {
+  const ledger = new Ledger(":memory:");
+  for (let i = 0; i < SCORE.roughUntil; i++) {
+    const id = `n${i}`;
+    ledger.addProposal(prop(id, `N${i}`), 10, "alerted");
+    ledger.saveOutcome({ ...out(id, 0, 0, 0), status: "no_fill", fill: null, exit: null } as Outcome);
+  }
+  // Fifty graded, none filled: still rough.
+  assert.equal(scoreIsRough(ledger), true);
+  assert.equal(journalFeed(ledger, DEFAULT_WEIGHTS, null).rough, true);
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(app, /f === "waiting"\) return e\.status === "Waiting"/);
 });

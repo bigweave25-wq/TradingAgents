@@ -207,3 +207,28 @@ test("a minute that opens past the stop exits at that open, not at the stop", ()
   assert.equal(o?.status, "stop");
   assert.equal(o?.exit, 96);
 });
+
+test("a short closed out at its fill price is a flat 0, never -0", () => {
+  const short: GradePlan = {
+    ...LONG,
+    side: "short",
+    entryLow: 99.5,
+    entryHigh: 100,
+    stop: 101.5,
+    target1: 95.5,
+    target2: 93.5,
+  };
+  const o = gradeMinutes(
+    "p",
+    short,
+    minutes([
+      [99.8, 99.9, 99.6, 99.7],
+      [99.7, 99.9, 99.5, 99.8],
+    ]),
+    OUT_BY,
+    NO_COST,
+  );
+  assert.equal(o?.status, "close");
+  assert.equal(o?.exit, o?.fill);
+  assert.ok(Object.is(o?.r, 0) && Object.is(o?.pnl, 0), `r ${o?.r} and pnl ${o?.pnl} must be +0`);
+});

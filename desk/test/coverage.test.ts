@@ -151,7 +151,11 @@ test("alert: the phone format names the trade, size, out-by time and paper-only"
   assert.match(text, /STOP: sell everything if it trades at \$97\.00/);
   assert.match(text, /OUT BY: 1:45 PM MT/);
   assert.match(text, /SIZE: 10 shares = \$40\.00 at risk/);
-  assert.match(text, /Paper only: nothing is ordered\./);
+  // A morning plan is what the IBKR bridge trades, on its paper account, when it runs.
+  assert.match(
+    text,
+    /Paper only: the desk places no order\. If the IBKR bridge is running, it places this plan on an IBKR paper account\./,
+  );
   assert.match(text, new RegExp(`NOT YET CHECKED: ${NOT_YET_CHECKED.join(", ").replace(/[()]/g, "\\$&")}`));
   const checked = formatAlert(
     { ...prop("y"), side: "short" },

@@ -105,7 +105,8 @@ export async function writeRule(
       model: opts.model,
       max_tokens: 4000,
       system: SYSTEM,
-      output_config: { format: { type: "json_schema", schema: SCHEMA } },
+      // Reading one rule into a checked form: medium, the model's default, set so it stays put.
+      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
       messages: [{ role: "user", content: text.slice(0, 1000) }],
     });
   } catch (error) {

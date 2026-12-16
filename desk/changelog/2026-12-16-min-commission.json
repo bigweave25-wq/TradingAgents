@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "A minimum commission of $0.35 an order (IBKR Pro tiered) in desk.json, charged on up to four orders a filled ticket by paper grading, the lab and backtests; the backtest prints what costs take from a trade in R.",
+  "why": "Commission was modeled as $0, which flattered every result."
+}

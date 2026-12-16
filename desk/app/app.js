@@ -155,7 +155,7 @@ function journalRows() {
     if (f === "wins") return e.r !== null && e.r > 0;
     if (f === "losses") return e.r !== null && e.r <= 0;
     if (f === "outliers") return e.outlier !== null;
-    if (f === "waiting") return e.r === null;
+    if (f === "waiting") return e.status === "Waiting";
     return true;
   });
 }
@@ -168,7 +168,7 @@ function journalList() {
       (
         e,
       ) => `<details class="card jentry"><summary><span><span class="side-${e.side}">${e.side === "long" ? "Buy" : "Short"}</span> <b>${esc(e.symbol)}</b> <span class="muted">${esc(e.date)}</span></span>
-<span class="jnums">${e.r === null ? `${fmtScore(e.pre)} · waiting` : `${fmtScore(e.pre)} → ${fmtScore(e.post)} · ${signedR(e.r)}`}${e.outlier ? ` <span class="flag flag-${e.outlier}">${e.outlier === "missed" ? "missed" : "beat"}</span>` : ""}</span></summary>
+<span class="jnums">${e.r === null ? `${fmtScore(e.pre)} · ${e.status === "Waiting" ? "waiting" : esc(e.status.toLowerCase())}` : `${fmtScore(e.pre)} → ${fmtScore(e.post)} · ${signedR(e.r)}`}${e.outlier ? ` <span class="flag flag-${e.outlier}">${e.outlier === "missed" ? "missed" : "beat"}</span>` : ""}</span></summary>
 <div>${esc(e.status)} · ${esc(e.agent)} · ${esc(e.strategy)}</div>
 ${e.mfeR !== null && e.maeR !== null ? `<div class="muted">Best ${signedR(e.mfeR)}, worst ${signedR(e.maeR)}</div>` : ""}
 <div>${esc(e.lesson)}</div>
@@ -270,7 +270,7 @@ function deskCheck() {
     p.length
       ? `<ul>${p.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
       : `<div>All scheduled runs fired. No problems found.</div>`
-  }<div class="muted">From the Chief after each run. Next run due by ${esc(
+  }<div class="muted">From Helm, the Captain, after each run. Next run due by ${esc(
     feed.health
       ? new Date(feed.health.nextUpdateBy).toLocaleString([], {
           weekday: "short",
@@ -288,8 +288,8 @@ function weightsCard() {
     .map((w) => `<tr><td>${esc(w.name)}</td><td>${Math.round(w.weight * 100)}%</td></tr>`)
     .join("")}</table><div class="muted">${
     j.weightsFittedOn
-      ? `Refitted ${esc(j.weightsFittedOn)} from graded trades, once a week.`
-      : "Starting weights; they refit weekly once 30 trades are graded."
+      ? `Refitted ${esc(j.weightsFittedOn)} from graded trades, once a month.`
+      : "Starting weights; they refit monthly once 60 filled trades are graded."
   }</div></div>`;
 }
 
@@ -491,9 +491,44 @@ function doing() {
   const deeper = j
     ? `<a class="card linkcard" href="#journal"><h3>Journal →</h3><div class="muted">Every idea with its score before and after, searchable.</div></a>${calibrationCard()}${lessonsCard()}${statsTable("By strategy", j.stats.strategies)}${statsTable("By desk member", j.stats.agents)}`
     : "";
+  // The market mood: today's, and where each champion and desk member does best and worst (15+ trades a mood).
+  const m = feed.moods;
+  const moods = m
+    ? `<h2>Market mood</h2><div class="card"><h3>Today: ${esc(m.today ?? "unknown")}</h3>${
+        m.lines.length
+          ? m.lines.map((l) => `<div class="muted">${esc(l)}</div>`).join("")
+          : `<div class="muted">No graded trades by mood yet.</div>`
+      }</div>`
+    : "";
   return `${lesson}${deeper}<h2>The desk</h2>${agents}<h2>Strategies</h2>${top.map(strat).join("") || `<p class="muted">None graded yet.</p>`}${
     rest.length ? `<details><summary>${rest.length} more</summary>${rest.map(strat).join("")}</details>` : ""
-  }`;
+  }${moods}${scoreboardCard()}`;
+}
+
+// The strategy scoreboard (report/scoreboard.ts): how much evidence each strategy has, ranked in shadow.
+// Aggregates only; no money is moved by this score.
+function scoreboardCard() {
+  const b = feed.scoreboard;
+  if (!b) return "";
+  const t = b.tiers;
+  const rows = b.top.length
+    ? b.top
+        .map(
+          (r) =>
+            `<div class="row"><div style="flex:1"><b>${esc(r.name)}</b><div class="muted">${esc(r.assetClass)} · ${esc(r.confidence)}</div></div><div style="text-align:right"><div>${esc(r.tier)}</div><div class="muted">score ${esc(String(Math.round(r.score)))} · ${esc(String(r.n))} trades</div></div></div>`,
+        )
+        .join("")
+    : `<div class="muted">No strategy has enough graded trades to score yet.</div>`;
+  const losers = b.losers.length
+    ? `<div class="muted">Clear losers on file: ${b.losers.map(esc).join(", ")}.</div>`
+    : "";
+  const next = b.nextStepDate
+    ? `<div class="muted">A tier can next move up on ${esc(b.nextStepDate)}.</div>`
+    : "";
+  return `<h2>Strategy scoreboard</h2><div class="card"><h3>${esc(b.headline)}</h3>
+<div class="muted">${t.championCandidate} champion-candidate · ${t.promising} promising · ${t.unproven} unproven · ${t.reject} reject${b.strategiesTooFew ? ` · ${b.strategiesTooFew} too few trades` : ""}</div>
+${rows}${losers}${next}
+<div class="muted">Ranked in shadow; no money is moved by this score.</div></div>`;
 }
 
 // The paper account against holding SPY over the same days, as two lines in percent.

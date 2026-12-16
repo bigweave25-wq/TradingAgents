@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TicketResult } from "../exec/adapter.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
+import { type Mood, type MoodLabel, moodAt, moodSeries } from "../risk/mood.ts";
 import type { Alert, Bar, GradeOrder, Outcome, Proposal, Recipe, Verdict } from "./types.ts";
 
 /**
@@ -54,6 +55,10 @@ CREATE TABLE IF NOT EXISTS alert_messages (
   chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, alert_id TEXT NOT NULL, kind TEXT NOT NULL,
   created_at TEXT NOT NULL, PRIMARY KEY (chat_id, message_id)
 );
+-- alerts that must never reach the phone: held while the kill switch was on, or too late to enter
+CREATE TABLE IF NOT EXISTS suppressed_alerts (
+  alert_id TEXT PRIMARY KEY, reason TEXT NOT NULL, created_at TEXT NOT NULL
+);
 -- order tickets, broker-neutral, and what the paper engine made of each
 CREATE TABLE IF NOT EXISTS tickets (
   id TEXT PRIMARY KEY, alert_id TEXT NOT NULL UNIQUE, proposal_id TEXT NOT NULL, symbol TEXT NOT NULL,
@@ -72,16 +77,96 @@ CREATE TABLE IF NOT EXISTS reviews (
   proposal_id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
--- your own fills, replied from your phone: private, never on the public dashboard
+-- every change to the kill switch or the drawdown halt: when, from where (phone, menu, cli or the desk
+-- itself) and what changed, so a resume can always be traced later
+CREATE TABLE IF NOT EXISTS safety_log (at TEXT NOT NULL, source TEXT NOT NULL, change TEXT NOT NULL);
+-- your own fills, replied from your phone: private, never on the public dashboard. source says where a
+-- fill came from: telegram (your reply), ibkr-paper or ibkr-live (the IBKR bridge)
 CREATE TABLE IF NOT EXISTS my_fills (
-  alert_id TEXT PRIMARY KEY, entry REAL NOT NULL, exit REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  alert_id TEXT PRIMARY KEY, entry REAL NOT NULL, exit REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'telegram'
 );
 `;
 
-/** A Telegram message the desk sent: the alert itself, or a question you can reply to. */
-export type MessageKind = "alert" | "why" | "fill";
+/**
+ * The market mood each idea was made in (risk/mood.ts): the trend dial crossed with how wild SPY is.
+ * Added after the first ledgers, so it is created in migrate(); label "unknown" when the bars didn't
+ * cover the idea's signal day.
+ */
+const MOODS = `
+CREATE TABLE IF NOT EXISTS moods (
+  proposal_id TEXT PRIMARY KEY, trend TEXT, vol TEXT, label TEXT NOT NULL, spy_atr_pct REAL,
+  created_at TEXT NOT NULL
+);
+`;
 
-/** Your own fill on an alert, as you replied it. */
+/**
+ * The scoreboard (lab/scoreboardRound.ts), one row per strategy x asset class x market mood cell each week
+ * it ran. Shadow only: nothing reads it to size, veto or alert. asset_class and mood are "all" on the
+ * roll-ups; would_size and the tier in force are kept on the strategy roll-up only. Created in migrate().
+ */
+const SCOREBOARD = `
+CREATE TABLE IF NOT EXISTS scoreboard (
+  as_of TEXT NOT NULL,
+  strategy TEXT NOT NULL,
+  asset_class TEXT NOT NULL,
+  mood TEXT NOT NULL,
+  name TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  avg_r REAL, win_rate REAL, floor_r REAL, t REAL, cum_r REAL,
+  too_few INTEGER NOT NULL,
+  score REAL, score_raw REAL,
+  tier TEXT NOT NULL,
+  tier_in_force TEXT,
+  confidence TEXT,
+  parts TEXT,
+  would_size REAL,
+  size_reason TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (as_of, strategy, asset_class, mood)
+);
+`;
+
+/** One cell of the scoreboard as saved. avgR, score and the rest are null where the cell has too few trades. */
+export interface ScoreboardRow {
+  asOf: string;
+  strategy: string;
+  assetClass: string;
+  mood: string;
+  name: string;
+  n: number;
+  avgR: number | null;
+  winRate: number | null;
+  floor: number | null;
+  t: number | null;
+  cumR: number;
+  tooFew: boolean;
+  score: number | null;
+  scoreRaw: number | null;
+  tier: string;
+  tierInForce: string | null;
+  confidence: string | null;
+  parts: Record<string, number> | null;
+  /** What the allocation rule would size this strategy at (shadow: never applied). Roll-up rows only. */
+  wouldSize: number | null;
+  sizeReason: string | null;
+}
+
+/** An idea's stored mood. trend and vol are null when it is unknown. */
+export interface StoredMood {
+  trend: Mood["trend"] | null;
+  vol: Mood["vol"] | null;
+  label: MoodLabel | "unknown";
+  atrPct: number | null;
+}
+
+/** A Telegram message the desk sent: the alert itself, or a question you can reply to. */
+export type MessageKind = "alert" | "why" | "fill" | "resume";
+
+/** Where a fill came from: your Telegram reply, or the IBKR bridge on its paper or live account. */
+export type FillSource = "telegram" | "ibkr-paper" | "ibkr-live";
+
+/** Your own fill on an alert, as you replied it (or as the IBKR bridge recorded it). */
 export interface MyFill {
   alertId: string;
   entry: number;
@@ -89,6 +174,16 @@ export interface MyFill {
   createdAt: string;
   /** When the fill was last changed: for a logged exit, about when you sold. */
   updatedAt?: string;
+  /** Missing means "telegram": every fill before the column existed was a reply. */
+  source?: FillSource;
+}
+
+/**
+ * A fill with real money behind it. IBKR paper fills are a simulation, like the desk's own paper
+ * tickets: they stay out of the wash-sale warning, the real-vs-paper scorecard and the money gate.
+ */
+export function isRealFill(f: Pick<MyFill, "source">): boolean {
+  return (f.source ?? "telegram") !== "ibkr-paper";
 }
 
 export type TicketState = "working" | "settled" | "cancelled";
@@ -103,6 +198,18 @@ export interface TicketRow {
 
 /** Your answer to an alert: you paper traded it, passed on it, or hit the kill switch from it. */
 export type UserActionKind = "paper_trade" | "pass" | "kill";
+
+/**
+ * Where a kill switch or halt change came from: your phone (a tap or a command to the bot), the Run
+ * workflow menu on GitHub, the command line, or the desk itself (the drawdown halt).
+ */
+export type SafetySource = "phone" | "menu" | "cli" | "desk";
+
+export interface SafetyEntry {
+  at: string;
+  source: SafetySource;
+  change: string;
+}
 
 export interface UserAction {
   alertId: string;
@@ -142,6 +249,11 @@ const now = () => new Date().toISOString();
 
 export class Ledger {
   readonly db: DatabaseSync;
+  /**
+   * SPY's bars for the run, set by each scan (setMarketBars), so every idea recorded through addProposal is
+   * tagged with its mood whatever path made it. Without them an idea is tagged unknown until a back-fill.
+   */
+  private market: { series: Map<string, Mood>; dates: string[] } | null = null;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -162,6 +274,89 @@ export class Ledger {
     if (!has("outcomes", "mae_r")) this.db.exec("ALTER TABLE outcomes ADD COLUMN mae_r REAL");
     if (!has("proposals", "break_even_r")) this.db.exec("ALTER TABLE proposals ADD COLUMN break_even_r REAL");
     if (!has("proposals", "gap_half")) this.db.exec("ALTER TABLE proposals ADD COLUMN gap_half INTEGER");
+    if (!has("my_fills", "source"))
+      this.db.exec("ALTER TABLE my_fills ADD COLUMN source TEXT NOT NULL DEFAULT 'telegram'");
+    // New table, nothing to rewrite: ideas from before it are tagged by backfillMoods (risk/mood.ts).
+    this.db.exec(MOODS);
+    this.db.exec(SCOREBOARD);
+  }
+
+  /** The market's bars for this run (SPY's), and the trend dial's length. Null switches tagging off. */
+  setMarketBars(bars: readonly Bar[] | null, trendDays: number): void {
+    if (!bars || bars.length === 0) {
+      this.market = null;
+      return;
+    }
+    const series = moodSeries(bars, trendDays);
+    this.market = { series, dates: [...series.keys()] };
+  }
+
+  /** The mood on a signal day from the run's market bars, or null (no bars, or too little history). */
+  marketMood(date: string): Mood | null {
+    return this.market ? moodAt(this.market.series, this.market.dates, date) : null;
+  }
+
+  /** Stores an idea's mood (null: unknown). A known mood replaces an unknown one; a known one stands. */
+  saveMood(proposalId: string, mood: Mood | null): void {
+    const known = this.moodOf(proposalId);
+    if (known && (known.label !== "unknown" || mood === null)) return;
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO moods (proposal_id, trend, vol, label, spy_atr_pct, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        proposalId,
+        mood?.trend ?? null,
+        mood?.vol ?? null,
+        mood?.label ?? "unknown",
+        mood?.atrPct ?? null,
+        now(),
+      );
+  }
+
+  moodOf(proposalId: string): StoredMood | null {
+    const row = this.db.prepare("SELECT * FROM moods WHERE proposal_id = ?").get(proposalId) as
+      | Row
+      | undefined;
+    return row ? moodRow(row) : null;
+  }
+
+  /** Every stored mood, by idea. */
+  moods(): Map<string, StoredMood> {
+    return new Map(
+      this.db
+        .prepare("SELECT * FROM moods")
+        .all()
+        .map((row) => [String(row.proposal_id), moodRow(row as Row)]),
+    );
+  }
+
+  /** Ideas with no mood yet, or an unknown one, for the back-fill. */
+  untaggedProposals(): { id: string; basedOn: string }[] {
+    return this.db
+      .prepare(
+        `SELECT p.id, p.based_on FROM proposals p LEFT JOIN moods m ON m.proposal_id = p.id
+         WHERE m.proposal_id IS NULL OR m.label = 'unknown'`,
+      )
+      .all()
+      .map((row) => ({ id: String(row.id), basedOn: String(row.based_on) }));
+  }
+
+  /** Every bar of `symbol` kept in replay snapshots, one per date (for the mood back-fill). */
+  snapshotBars(symbol: string): Bar[] {
+    const byDate = new Map<string, Bar>();
+    for (const row of this.db
+      .prepare(
+        "SELECT s.bars FROM snapshots s JOIN proposals p ON p.id = s.proposal_id WHERE p.symbol = ? ORDER BY s.created_at",
+      )
+      .all(symbol)) {
+      try {
+        for (const b of JSON.parse(String(row.bars)) as Bar[]) byDate.set(b.date, b);
+      } catch {
+        // A damaged snapshot adds nothing.
+      }
+    }
+    return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   }
 
   close(): void {
@@ -262,6 +457,8 @@ export class Ledger {
         p.breakEvenR ?? null,
         p.gapHalf ? 1 : null,
       );
+    // Every path records ideas here, so every idea gets its mood as it is made.
+    this.saveMood(p.id, this.marketMood(p.basedOn));
   }
 
   /** Keeps the exact bars and recipe an idea was drawn from. The first copy stands. */
@@ -322,16 +519,34 @@ export class Ledger {
       .run(a.id, a.proposalId, a.shares, a.riskDollars, a.outBy, a.text, a.createdAt);
   }
 
-  /** Alerts made in [from, to) that no Telegram message carries yet: the ones held for the morning list. */
+  /**
+   * Alerts made in [from, to) that no Telegram message carries yet and that were not suppressed: the
+   * ones held for the morning list, or left behind by a failed send.
+   */
   unsentAlerts(from: string, to: string): Alert[] {
     return this.db
       .prepare(
         `SELECT a.* FROM alerts a WHERE a.created_at >= ? AND a.created_at < ?
            AND NOT EXISTS (SELECT 1 FROM alert_messages m WHERE m.alert_id = a.id AND m.kind = 'alert')
+           AND NOT EXISTS (SELECT 1 FROM suppressed_alerts s WHERE s.alert_id = a.id)
          ORDER BY a.created_at`,
       )
       .all(from, to)
       .map(toAlert);
+  }
+
+  /** Marks alerts so they never go to the phone, with the reason (kept the first time). */
+  suppressAlerts(ids: readonly string[], reason: string): void {
+    const insert = this.db.prepare(
+      "INSERT OR IGNORE INTO suppressed_alerts (alert_id, reason, created_at) VALUES (?, ?, ?)",
+    );
+    for (const id of ids) insert.run(id, reason, now());
+  }
+
+  /** Why an alert was kept off the phone, or null. */
+  suppressedReason(alertId: string): string | null {
+    const row = this.db.prepare("SELECT reason FROM suppressed_alerts WHERE alert_id = ?").get(alertId);
+    return row ? String(row.reason) : null;
   }
 
   /** Every alert made at or after this instant, oldest first. */
@@ -485,15 +700,19 @@ export class Ledger {
     return row ? { alertId: String(row.alert_id), kind: row.kind as MessageKind } : null;
   }
 
-  /** Saves your fill on an alert. A later reply replaces it, e.g. to add the exit. */
-  saveMyFill(alertId: string, entry: number, exit: number | null): void {
+  /**
+   * Saves your fill on an alert. A later reply replaces it, e.g. to add the exit. A paper fill from the
+   * IBKR bridge never replaces a real one.
+   */
+  saveMyFill(alertId: string, entry: number, exit: number | null, source: FillSource = "telegram"): void {
     this.db
       .prepare(
-        `INSERT INTO my_fills (alert_id, entry, exit, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO my_fills (alert_id, entry, exit, created_at, updated_at, source) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (alert_id) DO UPDATE SET entry = excluded.entry, exit = excluded.exit,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at, source = excluded.source
+         WHERE excluded.source <> 'ibkr-paper' OR my_fills.source = 'ibkr-paper'`,
       )
-      .run(alertId, entry, exit, now(), now());
+      .run(alertId, entry, exit, now(), now(), source);
   }
 
   myFills(): MyFill[] {
@@ -506,6 +725,7 @@ export class Ledger {
         exit: r.exit == null ? null : Number(r.exit),
         createdAt: String(r.created_at),
         updatedAt: String(r.updated_at),
+        source: (r.source == null ? "telegram" : String(r.source)) as FillSource,
       }));
   }
 
@@ -513,6 +733,21 @@ export class Ledger {
     this.db
       .prepare("INSERT INTO user_actions (alert_id, action, note, created_at) VALUES (?, ?, ?, ?)")
       .run(alertId, action, note, now());
+  }
+
+  /** Records a change to the kill switch or the drawdown halt. Never deleted. */
+  logSafety(source: SafetySource, change: string): void {
+    this.db
+      .prepare("INSERT INTO safety_log (at, source, change) VALUES (?, ?, ?)")
+      .run(now(), source, change);
+  }
+
+  /** Every kill switch and halt change, oldest first. */
+  safetyLog(): SafetyEntry[] {
+    return this.db
+      .prepare("SELECT * FROM safety_log ORDER BY rowid")
+      .all()
+      .map((r) => ({ at: String(r.at), source: r.source as SafetySource, change: String(r.change) }));
   }
 
   /** Adds your few words to the latest pass on an alert. False if you never passed on it. */
@@ -592,6 +827,88 @@ export class Ledger {
       .run(note, now(), id);
   }
 
+  /**
+   * Saves a week's scoreboard. A rerun of the same day replaces that day's rows, so the weekly job can be
+   * run twice without doubling anything. `writes` and `deletes` are state keys set and removed in the same
+   * transaction, so the rows, the tiers in force and their pacing dates are saved together or not at all.
+   */
+  saveScoreboard(
+    asOf: string,
+    rows: readonly ScoreboardRow[],
+    writes: Readonly<Record<string, string>> = {},
+    deletes: readonly string[] = [],
+  ): void {
+    this.db.exec("BEGIN");
+    try {
+      for (const [key, value] of Object.entries(writes)) this.setState(key, value);
+      for (const key of deletes) this.deleteState(key);
+      this.db.prepare("DELETE FROM scoreboard WHERE as_of = ?").run(asOf);
+      const insert = this.db.prepare(
+        `INSERT INTO scoreboard (as_of, strategy, asset_class, mood, name, n, avg_r, win_rate, floor_r, t, cum_r,
+           too_few, score, score_raw, tier, tier_in_force, confidence, parts, would_size, size_reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const r of rows)
+        insert.run(
+          asOf,
+          r.strategy,
+          r.assetClass,
+          r.mood,
+          r.name,
+          r.n,
+          r.avgR,
+          r.winRate,
+          r.floor,
+          r.t,
+          r.cumR,
+          r.tooFew ? 1 : 0,
+          r.score,
+          r.scoreRaw,
+          r.tier,
+          r.tierInForce,
+          r.confidence,
+          r.parts ? JSON.stringify(r.parts) : null,
+          r.wouldSize,
+          r.sizeReason,
+          now(),
+        );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** How many distinct days the scoreboard was saved before `day`: the weekly looks already taken. */
+  scoreboardLooksBefore(day: string): number {
+    const row = this.db.prepare("SELECT COUNT(DISTINCT as_of) AS n FROM scoreboard WHERE as_of < ?").get(day);
+    return Number(row?.n ?? 0);
+  }
+
+  /** The newest saved scoreboard, every cell, strategy roll-ups first. */
+  scoreboardLatest(): ScoreboardRow[] {
+    const row = this.db.prepare("SELECT MAX(as_of) AS d FROM scoreboard").get();
+    if (!row || row.d == null) return [];
+    return this.db
+      .prepare(
+        `SELECT * FROM scoreboard WHERE as_of = ?
+         ORDER BY strategy, (asset_class != 'all'), asset_class, (mood != 'all'), mood`,
+      )
+      .all(String(row.d))
+      .map(scoreboardRow);
+  }
+
+  /** A strategy's roll-up row from each week it ran, the newest `limit`, oldest first. */
+  scoreboardHistory(strategy: string, limit = 12): ScoreboardRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM (SELECT * FROM scoreboard WHERE strategy = ? AND asset_class = 'all' AND mood = 'all'
+           ORDER BY as_of DESC LIMIT ?) ORDER BY as_of`,
+      )
+      .all(strategy, limit)
+      .map(scoreboardRow);
+  }
+
   /** When a state key was last set, as an ISO time. */
   stateSince(key: string): string | null {
     const row = this.db.prepare("SELECT updated_at FROM state WHERE key = ?").get(key);
@@ -661,9 +978,64 @@ export class Ledger {
       .prepare("INSERT OR REPLACE INTO state (key, value, updated_at) VALUES (?, ?, ?)")
       .run(key, value, now());
   }
+
+  deleteState(key: string): void {
+    this.db.prepare("DELETE FROM state WHERE key = ?").run(key);
+  }
+
+  /** The state keys that start with `prefix`, sorted. */
+  stateKeys(prefix: string): string[] {
+    return this.db
+      .prepare("SELECT key FROM state WHERE substr(key, 1, ?) = ? ORDER BY key")
+      .all(prefix.length, prefix)
+      .map((row) => String(row.key));
+  }
+
+  /** Deletes state keys that start with `prefix` and were last written before `before` (ISO time). */
+  pruneState(prefix: string, before: string): void {
+    this.db
+      .prepare("DELETE FROM state WHERE substr(key, 1, ?) = ? AND updated_at < ?")
+      .run(prefix.length, prefix, before);
+  }
 }
 
 type Row = Record<string, unknown>;
+
+function scoreboardRow(row: Row): ScoreboardRow {
+  const num = (x: unknown) => (x == null ? null : Number(x));
+  const str = (x: unknown) => (x == null ? null : String(x));
+  return {
+    asOf: String(row.as_of),
+    strategy: String(row.strategy),
+    assetClass: String(row.asset_class),
+    mood: String(row.mood),
+    name: String(row.name),
+    n: Number(row.n),
+    avgR: num(row.avg_r),
+    winRate: num(row.win_rate),
+    floor: num(row.floor_r),
+    t: num(row.t),
+    cumR: Number(row.cum_r),
+    tooFew: Number(row.too_few) === 1,
+    score: num(row.score),
+    scoreRaw: num(row.score_raw),
+    tier: String(row.tier),
+    tierInForce: str(row.tier_in_force),
+    confidence: str(row.confidence),
+    parts: row.parts == null ? null : (JSON.parse(String(row.parts)) as Record<string, number>),
+    wouldSize: num(row.would_size),
+    sizeReason: str(row.size_reason),
+  };
+}
+
+function moodRow(row: Row): StoredMood {
+  return {
+    trend: row.trend == null ? null : (String(row.trend) as StoredMood["trend"]),
+    vol: row.vol == null ? null : (String(row.vol) as StoredMood["vol"]),
+    label: String(row.label) as StoredMood["label"],
+    atrPct: row.spy_atr_pct == null ? null : Number(row.spy_atr_pct),
+  };
+}
 
 /** An idea's stored trade score. */
 export interface ScoreRow {

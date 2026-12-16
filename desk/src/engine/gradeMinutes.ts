@@ -1,5 +1,5 @@
 import type { Outcome, OutcomeStatus } from "../core/types.ts";
-import type { Costs, GradePlan } from "./grade.ts";
+import { type Costs, type GradePlan, minimumTopUp } from "./grade.ts";
 
 /** One minute of trading. `t` is the minute's start, as an ISO instant. */
 export interface MinuteBar {
@@ -24,6 +24,28 @@ export function gradeMinutes(
   outBy: Date,
   costs: Costs,
 ): Outcome | null {
+  return settleMinutes(proposalId, plan, minutes, outBy, costs)?.outcome ?? null;
+}
+
+/** A trade graded on the minutes so far, and whether it is over before `outBy`. */
+export interface MinuteSettle {
+  outcome: Outcome;
+  /**
+   * True when nothing more can happen before `outBy`: the whole position is out (a stop, or the rest at
+   * target 2, after target 1 or not), or the entry can never fill (it expired at the open, or the plan
+   * has no risk). False while a position or a working entry order is still on.
+   */
+  finished: boolean;
+}
+
+/** gradeMinutes, saying also whether the trade is over (flow/today.ts reads it during the session). */
+export function settleMinutes(
+  proposalId: string,
+  plan: GradePlan,
+  minutes: readonly MinuteBar[],
+  outBy: Date,
+  costs: Costs,
+): MinuteSettle | null {
   const day = minutes.filter((m) => new Date(m.t).getTime() < outBy.getTime());
   const first = day[0];
   if (!first) return null;
@@ -68,15 +90,17 @@ export function gradeMinutes(
   const through = (m: MinuteBar, level: number) =>
     !noTargets && (plan.side === "long" ? m.high > level : m.low < level);
 
-  if (risk <= 0) return none("no_fill");
+  if (risk <= 0) return { outcome: none("no_fill"), finished: true };
   // A pullback is a resting limit: opening through its stop cancels it. A range entry expires past its far end.
-  if (pullback ? past(first.open, stop) <= 0 : past(first.open, far) > 0) return none("expired");
+  if (pullback ? past(first.open, stop) <= 0 : past(first.open, far) > 0)
+    return { outcome: none("expired"), finished: true };
 
   const slip = costs.slippageBps / 10_000;
   let fill: number | null = null;
   let firstExit: number | null = null; // the first half
   let restExit: number | null = null; // the rest
   let status: OutcomeStatus = "close";
+  let outAll = false; // the whole position is out
   for (let i = 0; i < day.length; i++) {
     const m = day[i] as MinuteBar;
     // Filled at a pullback limit this minute: the minute's favourable extreme may have come first.
@@ -101,6 +125,7 @@ export function gradeMinutes(
         status = "stop";
       }
       restExit = out;
+      outAll = true;
       break;
     }
     if (limitFillNow) continue;
@@ -111,10 +136,12 @@ export function gradeMinutes(
     if (firstExit !== null && through(m, target2)) {
       restExit = target2;
       status = "target2";
+      outAll = true;
       break;
     }
   }
-  if (fill === null) return none("no_fill");
+  // Not filled yet: the entry order keeps working until the out-by time.
+  if (fill === null) return { outcome: none("no_fill"), finished: false };
   const last = day[day.length - 1] as MinuteBar;
   const closeOut = last.close * (1 - dir * slip);
   const a = firstExit ?? closeOut;
@@ -126,16 +153,22 @@ export function gradeMinutes(
     half * (dir * (a - fill)) +
     (plan.shares - half) * (dir * (b - fill)) -
     2 * costs.commissionPerShare * plan.shares;
-  const perShare = dir * (exit - fill) - 2 * costs.commissionPerShare;
+  const topUp = minimumTopUp(plan.shares, costs);
+  const perShare =
+    dir * (exit - fill) - 2 * costs.commissionPerShare - (plan.shares > 0 ? topUp / plan.shares : 0);
   return {
-    proposalId,
-    order: "worst",
-    tradeDate,
-    status,
-    fill: round4(fill),
-    exit: round4(exit),
-    r: Math.round((perShare / risk) * 1000) / 1000,
-    pnl: Math.round(pnl * 100) / 100,
+    outcome: {
+      proposalId,
+      order: "worst",
+      tradeDate,
+      status,
+      fill: round4(fill),
+      exit: round4(exit),
+      // `|| 0`: a short out at its fill price is a flat 0, never -0.
+      r: Math.round((perShare / risk) * 1000) / 1000 || 0,
+      pnl: Math.round((pnl - topUp) * 100) / 100 || 0,
+    },
+    finished: outAll,
   };
 }
 

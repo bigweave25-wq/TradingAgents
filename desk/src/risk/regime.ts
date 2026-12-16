@@ -105,6 +105,15 @@ export function regimeVeto(side: "long" | "short", regime: Regime, longsToday = 
   return `${regime.symbol} closed $${regime.close.toFixed(2)}, in a downtrend under its ${regime.days}-day average $${regime.average.toFixed(2)}: ${LONGS_BELOW_TREND} long a day at most, and today's is out`;
 }
 
+/**
+ * The swing rule: no swing long at all unless the trend is up. A position held overnight against the
+ * market's trend has no day-trade budget to cap it, so unlike day trades none is allowed.
+ */
+export function swingRegimeVeto(side: "long" | "short", regime: Regime): string | null {
+  if (side !== "long" || regime.trend === "up") return null;
+  return `${regime.symbol} closed $${regime.close.toFixed(2)}, ${regime.trend === "down" ? "in a downtrend under" : "near"} its ${regime.days}-day average $${regime.average.toFixed(2)}: no swing longs until the trend is up`;
+}
+
 /** The share of normal size for this side: a long against a downtrend is cut. */
 export function trendSize(side: "long" | "short", regime: Regime | null): number {
   return regime && regime.trend === "down" && side === "long" ? LONG_SIZE_BELOW_TREND : 1;

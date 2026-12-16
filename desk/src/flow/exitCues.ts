@@ -1,5 +1,7 @@
+import { nextTradingDay } from "../core/calendar.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Proposal } from "../core/types.ts";
+import { html } from "../notify/fancy.ts";
 
 /**
  * Exit cues for the ideas you marked as taken (Paper trade it): one Telegram line each time the price
@@ -10,6 +12,15 @@ export type Cue = "breakeven" | "target1" | "stop" | "outby";
 
 /** Minutes before the out-by time that the "get out" cue goes. */
 export const OUT_BY_WARN_MINUTES = 15;
+
+/**
+ * Whether a taken idea trades in the session on `nyDate` (New York): planned from the session before it,
+ * so a plan sent the evening before counts as well as a morning or intraday one. Its out-by cue is for
+ * this session only.
+ */
+export function tradesOn(p: Pick<Proposal, "basedOn">, nyDate: string): boolean {
+  return nextTradingDay(p.basedOn) === nyDate;
+}
 
 export interface CueInput {
   p: Pick<Proposal, "symbol" | "side" | "entryLow" | "entryHigh" | "stop" | "target1" | "breakEvenR">;
@@ -42,7 +53,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 export function cueText(cue: Cue, p: CueInput["p"], last: number, sent: ReadonlySet<Cue>): string {
   const long = p.side === "long";
   const entry = long ? p.entryHigh : p.entryLow;
-  const head = `If you're in <b>${p.symbol}</b> (${long ? "BUY" : "SHORT"}), now ${usd(last)}:`;
+  const head = `If you're in <b>${html(p.symbol)}</b> (${long ? "BUY" : "SHORT"}), now ${usd(last)}:`;
   switch (cue) {
     case "breakeven":
       return `🔒 ${head} move your stop to breakeven, ${usd(entry)}.`;

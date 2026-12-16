@@ -21,7 +21,10 @@ nightly swarm pauses. Rules you send are still tested, up to 8 per 30 days.
    - 50 Monte Carlo reshuffles of the price history;
    - its forward paper record.
 
-   A challenger replaces the champion only if it wins on all three. Weak challengers are retired. This
+   A challenger replaces the champion only if it wins on all three. Its forward record has to be its
+   own: 20 or more graded shadow ideas, an average no worse than the champion's, and a cautious floor
+   above zero. The league is the only thing that promotes, and every new champion starts on probation
+   (half size for 10 ideas), with a note on Telegram. Weak challengers are retired. This
    is the A/B test, and the trial ledger counts every variant ever tried, so the deflated Sharpe ratio
    can discount the edge that shows up by luck when you try many things.
 
@@ -33,7 +36,7 @@ nightly swarm pauses. Rules you send are still tested, up to 8 per 30 days.
    - The Doctor replays its recent trades with one change at a time.
    - The School breeds the best change as a challenger, which has to win on 20 or more new forward
      ideas.
-   - Anything that comes back runs at half size for 10 ideas.
+   - Anything that comes back, and every new champion, runs at half size for 10 ideas.
 5. **The Chief.** It checks that every run happened, keeps the record and reports the desk's health.
    Its weekly AI memo says what changed and what needs you.
 6. **The AI specialists.** Six agents each own a book (day longs, day shorts, 2-day, 3-day,

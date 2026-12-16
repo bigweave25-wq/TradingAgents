@@ -1,0 +1,70 @@
+[
+  {
+    "id": "ticket:2026-12-15:AAPL:rico-breakout-long@abc",
+    "alertId": "alert:2026-12-15:AAPL:rico-breakout-long@abc",
+    "proposalId": "2026-12-15:AAPL:rico-breakout-long@abc",
+    "symbol": "AAPL",
+    "side": "long",
+    "action": "buy",
+    "quantity": 25,
+    "sizing": "the Risk Desk's size",
+    "riskDollars": 57.5,
+    "entry": {
+      "at": "open",
+      "low": 100.1,
+      "high": 100.5
+    },
+    "stop": 98.2,
+    "targets": [
+      {
+        "price": 104.9,
+        "quantity": 12
+      },
+      {
+        "price": 107.3,
+        "quantity": 13
+      }
+    ],
+    "timeLimit": {
+      "after": "2026-12-15",
+      "session": "2026-12-16",
+      "outBy": "13:45",
+      "timezone": "MT"
+    },
+    "createdAt": "2026-12-15T22:00:00Z"
+  },
+  {
+    "id": "ticket:2026-12-15:TSLA:rico-breakdown-short@def",
+    "alertId": "alert:2026-12-15:TSLA:rico-breakdown-short@def",
+    "proposalId": "2026-12-15:TSLA:rico-breakdown-short@def",
+    "symbol": "TSLA",
+    "side": "short",
+    "action": "sell_short",
+    "quantity": 10,
+    "sizing": "the Risk Desk's size",
+    "riskDollars": 23,
+    "entry": {
+      "at": "open",
+      "low": 100.1,
+      "high": 100.5
+    },
+    "stop": 102.4,
+    "targets": [
+      {
+        "price": 96,
+        "quantity": 5
+      },
+      {
+        "price": 94,
+        "quantity": 5
+      }
+    ],
+    "timeLimit": {
+      "after": "2026-12-15",
+      "session": "2026-12-16",
+      "outBy": "13:45",
+      "timezone": "MT"
+    },
+    "createdAt": "2026-12-15T22:00:00Z"
+  }
+]

@@ -1,0 +1,73 @@
+# Copyright 2026 Tauric Research
+# SPDX-License-Identifier: Apache-2.0
+#
+# The desk's own tests, the IBKR bridge's tests and the quant desk's tests, on every pull request and
+# every push to main, so "the tests pass" is checked by CI and not only claimed. The paper-only guard
+# test runs first.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request supersedes a run still going.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desk:
+    name: Desk tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      # The packages the desk needs; no install scripts run.
+      - run: npm ci --ignore-scripts
+      - name: Paper-only guard test
+        run: node --disable-warning=ExperimentalWarning --test desk/test/guard.test.ts
+      - name: All desk tests
+        run: npm run -s test:desk
+
+  bridge:
+    name: IBKR bridge tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A virtual environment, so pip never touches the runner's own Python.
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m pip install -r desk/broker/requirements.txt pytest
+      - run: python3 -m pytest -q desk/broker/tests
+
+  quant:
+    name: Quant desk tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m pip install -q -r desk/quant/requirements.txt
+      # Synthetic bars only (desk/quant/tests): no market data, no keys.
+      - run: python3 -m pytest -q quant/tests
+        working-directory: desk
