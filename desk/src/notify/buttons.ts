@@ -304,7 +304,7 @@ async function handleTap(
         await bot.answerTap(tap.id, "Already logged: the kill switch is on.");
         return `kill switch already on (alert ${symbol})`;
       }
-      killSwitchOn(ledger);
+      killSwitchOn(ledger, "phone");
       ledger.addUserAction(alertId, "kill");
       await bot.setButtons(chatId, message.message_id, withLinks(message, [KILLED]));
       await bot.answerTap(tap.id, "Kill switch ON. No new trade ideas.");
@@ -321,7 +321,7 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
   if (String(m.chat.id) !== chatId) return null;
   const text = (m.text ?? "").trim();
   if (/^\/kill(@\w+)?$/i.test(text)) {
-    killSwitchOn(ledger);
+    killSwitchOn(ledger, "phone");
     await bot.send(chatId, `${KILL_TEXT}.\n${BRIDGE_KILL_LINE}`);
     return "KILL SWITCH ON from your phone (/kill)";
   }
@@ -367,7 +367,13 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
 async function askResume(desk: ButtonDesk): Promise<string> {
   const { ledger, bot, chatId } = desk;
   if (ledger.getState("kill_switch") !== "on") {
-    await bot.send(chatId, "The kill switch is already off.");
+    const halted = ledger.getState("halted") === "on";
+    await bot.send(
+      chatId,
+      halted
+        ? "The kill switch is already off. The desk is still halted after a drawdown: /resume never clears that, only a review on the desk does."
+        : "The kill switch is already off.",
+    );
     return "/resume: the kill switch was already off";
   }
   const halted = ledger.getState("halted") === "on";
@@ -388,7 +394,7 @@ async function resumeTap(desk: ButtonDesk, tapId: string, messageId: number): Pr
     await bot.answerTap(tapId, "This question has expired. Send /resume again.").catch(() => undefined);
     return "an old /resume tap, ignored";
   }
-  const said = resumeDesk(ledger);
+  const said = resumeDesk(ledger, "phone");
   await bot.setButtons(chatId, messageId, [["✓ Resumed", "done"]]);
   await bot.answerTap(tapId, "Kill switch off.").catch(() => undefined);
   await bot.send(chatId, said);

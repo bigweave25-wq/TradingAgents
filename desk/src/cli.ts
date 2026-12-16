@@ -559,13 +559,15 @@ async function main(): Promise<number> {
       case "telegram":
         return await telegram(positionals[1], ledger, config);
       case "kill":
-        killSwitchOn(ledger);
+        killSwitchOn(ledger, process.env.GITHUB_ACTIONS ? "menu" : "cli");
         console.log('Kill switch on: no alerts until you run "resume".');
         console.log("IBKR orders: send /stop to the bridge bot.");
         return 0;
       case "resume":
         // The kill switch only; the drawdown halt needs --halt, by hand after a review (flow/state.ts).
-        console.log(resumeDesk(ledger, values.halt ?? false));
+        console.log(
+          resumeDesk(ledger, process.env.GITHUB_ACTIONS ? "menu" : "cli", values.halt ?? false, config),
+        );
         return 0;
       default:
         throw new ConfigError(`unknown command "${command}"\n\n${USAGE}`);
@@ -2588,6 +2590,12 @@ function status(ledger: Ledger, config: DeskConfig, spy: Bar[] | null): void {
       `${r.maxAlertsPerDay} alerts a day, ${r.drawdownHaltPct}% drawdown halt`,
   );
   console.log(stop ? `Desk is WATCH-ONLY: ${stop}` : "Desk is live (paper alerts only).");
+  const changes = ledger.safetyLog().slice(-5);
+  if (changes.length) {
+    console.log("Kill switch and halt changes (latest 5):");
+    for (const e of changes)
+      console.log(`  ${e.at.slice(0, 16).replace("T", " ")} UTC, from ${e.source}: ${e.change}`);
+  }
   console.log(gateLine(gateScore(ledger.tickets(), config, spy)));
 }
 
