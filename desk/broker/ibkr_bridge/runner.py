@@ -118,7 +118,8 @@ class Day:
         local = self.clock().astimezone(ZoneInfo(self.settings.desk_timezone()))
         last = hhmm(self.last_out_by())
         past = datetime.combine(local.date(), last, tzinfo=local.tzinfo)
-        open_rows = self.open_rows()
+        # Trades held from earlier days count too: the day is not "flat" while one of them is open.
+        open_rows = self.open_rows() + [dict(r) for r in self.state.earlier_unfinished(self.session)]
         if local < past:
             return None
         if not open_rows:
@@ -160,18 +161,20 @@ class Day:
 
     def flatten_request(self) -> None:
         """A FLATTEN file (left by `flatten --send` or the watchdog while the bridge runs): close everything
-        today, turn the kill switch on, and remove the file."""
+        today (or, when the file says "all", earlier days' tickets too), turn the kill switch on, and remove
+        the file. A ticket that could not be closed is named; the bridge keeps managing it."""
         from .flatten import flatten_session
         from .watchdog import FLATTEN_FILE
 
         request = self.settings.root / FLATTEN_FILE
         if not request.exists():
             return
+        everything = request.read_text().strip() == "all"
         (self.settings.root / "STOP").touch()
-        n = flatten_session(self.broker, self.state, self.settings, self.account, self.session,
-                            send=self.send, notify=self.notify, why="on request")
+        done = flatten_session(self.broker, self.state, self.settings, self.account, self.session,
+                               send=self.send, notify=self.notify, why="on request", all_sessions=everything)
         request.unlink(missing_ok=True)
-        self.notify(f"[{self.mode} IBKR] flattened {n} ticket(s) on request and turned the kill switch ON.")
+        self.notify(f"[{self.mode} IBKR] {done.summary()} The kill switch is ON.")
 
     def phone_commands(self) -> None:
         from .flatten import flatten_session
@@ -187,9 +190,9 @@ class Day:
                 self.phone.reply("Kill switch off." + still)
             elif cmd == "/flatten":
                 stop_file.touch()
-                n = flatten_session(self.broker, self.state, self.settings, self.account, self.session,
-                                    send=True, notify=self.notify, why="from Telegram")
-                self.phone.reply(f"Flattened {n} ticket(s) and turned the kill switch ON.")
+                done = flatten_session(self.broker, self.state, self.settings, self.account, self.session,
+                                       send=True, notify=self.notify, why="from Telegram")
+                self.phone.reply(f"{done.summary()} The kill switch is ON.")
             elif cmd == "/status":
                 pos = ", ".join(self.broker.positions_text(self.account)) or "none"
                 self.phone.reply(f"{self.mode} {self.account}, kill switch {'ON' if self.kill() else 'off'}\n"

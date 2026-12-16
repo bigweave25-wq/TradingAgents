@@ -21,7 +21,7 @@ What it does, in order:
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Callable
 from zoneinfo import ZoneInfo
@@ -91,6 +91,8 @@ class Pass:
     notify: Callable[[str], None]
     alert: Alerts
     report: list[str]
+    # Today's tickets: id -> entry dollars, for the day's caps as IBKR sees them.
+    todays: dict[str, float] = field(default_factory=dict)
 
     @property
     def session(self) -> str:
@@ -122,7 +124,9 @@ class Pass:
             self.state.log("error", text, ticket_id)
         except Exception:  # noqa: BLE001  (the ledger itself may be the problem)
             pass
-        self.alert(f"{what.split(' ')[0]}:{error_kind(e)}", f"ERROR {what}: {e}. The bridge keeps running.")
+        # Once per kind of error and ticket: a second ticket failing the same way is still named.
+        kind = f"{what.split(' ')[0]}:{error_kind(e)}" + (f":{ticket_id}" if ticket_id else "")
+        self.alert(kind, f"ERROR {what}: {e}. The bridge keeps running.")
 
 
 def run_cycle(
@@ -144,6 +148,7 @@ def run_cycle(
     p = Pass(
         broker, state, settings, account, Clock.at(when, settings.desk_timezone()), send, notify,
         alert or Alerts(notify, f"[{settings['mode'].upper()} IBKR]"), [],
+        {t.id: t.quantity * t.far for t in tickets},
     )
     by_id = {t.id: t for t in tickets}
     if send:
@@ -275,8 +280,8 @@ def paused(p: Pass) -> bool:
 
 
 def adopt(p: Pass, t: Ticket) -> None:
-    """IBKR already has this ticket's orders or fills, but the bridge's ledger does not (it was lost, or a
-    crash came before it was written). Record it and manage it; never send it again."""
+    """IBKR already has this ticket's orders or fills (live or finished), but the bridge's ledger does not
+    (it was lost, or a crash came before it was written). Record it and manage it; never send it again."""
     if p.send:
         p.state.record_sent(t, p.account, p.settings["mode"], json.dumps(t.raw), note="found at IBKR, not sent again")
     p.act(f"{t.symbol}: its orders are already at IBKR; not sending it again, managing what is there", t.id)
@@ -286,7 +291,7 @@ def day_totals(p: Pass, at_ibkr: AtIbkr) -> tuple[int, float]:
     """Tickets and entry dollars sent today: the larger of the bridge's ledger and what IBKR shows, so a lost
     ledger cannot reset the day's caps."""
     count, notional = p.state.day_totals(p.session)
-    b_count, b_notional = at_ibkr.day_totals()
+    b_count, b_notional = at_ibkr.day_totals(p.todays)
     return max(count, b_count), max(notional, b_notional)
 
 
@@ -382,6 +387,9 @@ def watch(p: Pass, row, t: Ticket | None) -> None:
     if now_desk >= out_by_of(row, t, p.cutoff):
         out_by_close(p, row, tl, own)
         return
+    if status == "flat" and own != 0 and not any(o.leg == "flat" for o in orders):
+        close_again(p, row, own)
+        return
     entries = [o for o in orders if o.leg.startswith("e")]
     reason = entry_too_late(p, t, tl, long) if entries else None
     if reason:
@@ -409,8 +417,43 @@ def protect(p: Pass, row, brackets: list[str]) -> None:
         p.alert(f"refused:{tid}", f"{what}, and {closing.describe(symbol)}")
         return
     p.state.update(tid, status="flat", close_tries=(row["close_tries"] or 0) + 1, note="stop not live: closed early")
-    p.act(f"WARNING {what}. Closed the ticket at once: {closing.describe(symbol)}", tid)
-    p.alert(f"unprotected:{tid}", f"WARNING {what}. The bridge closed it at once.")
+    p.act(f"WARNING {what}. Closing the ticket at once: {closing.describe(symbol)}", tid)
+    p.alert(f"unprotected:{tid}", f"WARNING {what}. The bridge is closing it at once.")
+    close_rejected(p, tid, symbol, closing)
+
+
+def close_rejected(p: Pass, tid: str, symbol: str, closing) -> None:
+    """IBKR rejected a close: alert once per ticket. The next pass sends it again."""
+    if closing.rejected:
+        p.alert(f"close-rejected:{tid}", closing.describe(symbol) + " The bridge tries again on its next pass.")
+
+
+def close_again(p: Pass, row, own: float) -> None:
+    """A ticket closed before its out-by time (a missing stop, /flatten) still holds shares, and no close is
+    working at IBKR: IBKR rejected or cancelled it. Send it again now, not only at the out-by time."""
+    tid, symbol = row["ticket_id"], row["symbol"]
+    tries = (row["close_tries"] or 0) + 1
+    what = f"{symbol}: the close was not filled and is no longer at IBKR ({own:+g} shares still held)"
+    if not p.send:
+        p.act(f"{what}; would send it again", tid)
+        return
+    closing = close_ticket(p.broker, tid, symbol, p.account)
+    if closing.status == "refused":
+        p.say(closing.describe(symbol))
+        p.alert(f"refused:{tid}", f"{what}, and {closing.describe(symbol)}")
+        return
+    if closing.status == "flat":
+        return  # it filled after all: the next pass finishes the ticket
+    p.state.update(tid, close_tries=tries)
+    text = f"{what}; sent again: {closing.describe(symbol)} (try {tries})"
+    if tries <= 3:
+        p.act(text, tid)
+    else:
+        p.say(text)
+        p.state.log("action", text, tid)
+    if tries >= 3:
+        p.alert(f"not-flat:{tid}", f"WARNING: {symbol} is still not flat after {tries} closes. Check IBKR Mobile.")
+    close_rejected(p, tid, symbol, closing)
 
 
 def entry_too_late(p: Pass, t: Ticket | None, tl: Tally, long: bool) -> str | None:
@@ -484,6 +527,7 @@ def out_by_close(p: Pass, row, tl: Tally, own: float) -> None:
           + (f" (try {tries})" if tries > 1 else ""), tid)
     if tries >= 3:
         p.alert(f"not-flat:{tid}", f"WARNING: {symbol} is still not flat after {tries} closes. Check IBKR Mobile.")
+    close_rejected(p, tid, symbol, closing)
 
 
 def settle_earlier(p: Pass) -> None:
@@ -536,3 +580,4 @@ def settle_one_earlier(p: Pass, row) -> None:
     if closing.status == "sent":
         p.state.update(tid, status="flat", close_tries=(row["close_tries"] or 0) + 1)
         p.act(f"{symbol} was held from {row['session']}: {closing.describe(symbol)}", tid)
+        close_rejected(p, tid, symbol, closing)

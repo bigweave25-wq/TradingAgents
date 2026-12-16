@@ -139,3 +139,48 @@ def test_account_value_and_quote_from_real_ib_async_objects():
 
     q = IbBroker.attach(NoData()).quote("AAPL")
     assert (q.price, q.prior_close, q.halted) == (None, None, False)
+
+
+def test_holdings_count_only_us_stock_shares():
+    from ib_async import Option
+
+    aapl = Stock("AAPL", "SMART", "USD")
+    aapl.secType = "STK"
+    call = Option("AAPL", "20270115", 200, "C", "SMART", currency="USD")
+    foreign = Stock("AAPL", "SMART", "EUR")
+    broker = IbBroker.attach(StubIB(positions=[Position("DU1", aapl, Decimal("15"), Decimal("100")),
+                                               Position("DU1", call, Decimal("10"), Decimal("3")),
+                                               Position("DU1", foreign, Decimal("7"), Decimal("90"))]))
+    assert broker.position("AAPL", "DU1") == 15.0
+
+
+def test_close_reports_ibkrs_answer():
+    from ib_async import OrderStatus, Trade, TradeLogEntry
+
+    class ClosingIB(StubIB):
+        def qualifyContracts(self, c):
+            return [c]
+
+        def placeOrder(self, contract, order):
+            log = [TradeLogEntry(datetime.now(timezone.utc), "Inactive", "No trading permissions", 201)]
+            return Trade(contract, order, OrderStatus(orderId=1, status="Inactive"), [], log)
+
+    leg = IbBroker.attach(ClosingIB()).close(TID, "AAPL", "SELL", 12, "DU1")
+    assert leg.rejected and leg.ref == f"{TID}|flat" and "code 201" in leg.message
+
+
+def test_completed_orders_are_read_for_the_bridges_tickets():
+    from ib_async import LimitOrder, OrderStatus, Trade
+
+    entry = LimitOrder("BUY", Decimal("12"), 100.5, orderRef=f"{TID}|e1")
+    other = LimitOrder("BUY", Decimal("1"), 1.0, orderRef="by hand")
+
+    class Completed(StubIB):
+        def reqCompletedOrders(self, apiOnly):
+            assert apiOnly
+            aapl = Stock("AAPL", "SMART", "USD")
+            return [Trade(aapl, entry, OrderStatus(status="Cancelled"), [], []),
+                    Trade(aapl, other, OrderStatus(status="Filled"), [], [])]
+
+    done = IbBroker.attach(Completed()).completed_orders()
+    assert [(o.ref, o.status, o.quantity, o.limit) for o in done] == [(f"{TID}|e1", "Cancelled", 12.0, 100.5)]

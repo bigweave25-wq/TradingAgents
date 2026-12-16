@@ -118,12 +118,22 @@ def paper_record_problems(rows, live: dict, mismatch_times: list[str] = ()) -> l
     stuck = [r for r in paper if r["status"] in ("sending", "sent", "working", "flat")]
     if stuck:
         out.append(f"{len(stuck)} paper ticket(s) never finished cleanly; see `python -m ibkr_bridge report`")
-    out += exit_problems([r for r in paper if r["status"] == "done"], live)
+    out += exit_problems([r for r in paper if r["status"] == "done" and filled(r)], live)
     since = sessions[-need] if len(sessions) >= need else (sessions[0] if sessions else "")
     recent = [t for t in mismatch_times if t[:10] >= since]
     if recent:
         out.append(f"{len(recent)} mismatch(es) between IBKR and the bridge in the last {need} paper sessions")
     return out
+
+
+def filled(row) -> bool:
+    """A finished row that really traded: shares filled, or an exit recorded. A ticket settled on a later
+    day without its fills ("found flat later") proves nothing about the plumbing."""
+    try:
+        shares = row["filled"]
+    except (KeyError, IndexError):
+        shares = None
+    return bool((shares or 0) > 0 or (row["exits"] or ""))
 
 
 def exit_problems(done, live: dict) -> list[str]:

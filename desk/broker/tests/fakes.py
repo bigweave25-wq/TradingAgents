@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ibkr_bridge.model import FillRow, LegResult, OpenOrder, Quote, UnknownStock, of_ticket, parse_ref
+
+
+def done(order: OpenOrder, status: str) -> OpenOrder:
+    return replace(order, status=status)
 
 
 class FakeBroker:
@@ -10,6 +16,7 @@ class FakeBroker:
         self.placed, self.cancelled, self.closed = [], [], []
         self.fill_rows: dict[str, list[FillRow]] = {}
         self.orders: list[OpenOrder] = []
+        self.completed: list[OpenOrder] = []  # orders IBKR finished today: filled, cancelled or rejected
         self.positions: dict[str, float] = {}
         self.opens: dict[str, float] = {}
         self.unknown: set[str] = set()
@@ -22,6 +29,7 @@ class FakeBroker:
         self.netliq: float | None = 100_000.0
         self.quotes: dict[str, Quote] = {}
         self.disconnected = False
+        self.close_status = "Submitted"  # what IBKR says to a close order ("Inactive" rejects it)
 
     def _maybe_fail(self, name):
         if name in self.fail:
@@ -46,6 +54,8 @@ class FakeBroker:
                 order = OpenOrder(f"{t.id}|{name}", t.symbol, leg.action, leg.quantity, status, leg.order_type, leg.limit)
                 if status != "Inactive":
                     self.orders.append(order)
+                else:
+                    self.completed.append(order)
                 out.append(LegResult(order.ref, status, self.reject.get(name, "")))
         return out
 
@@ -66,6 +76,7 @@ class FakeBroker:
         else:
             gone = mine
         self.orders = [o for o in self.orders if o not in gone]
+        self.completed += [done(o, "Cancelled") for o in gone]
         return len(gone)
 
     def fills(self, ticket_id):
@@ -78,11 +89,15 @@ class FakeBroker:
     def open_orders(self):
         return list(self.orders)
 
+    def completed_orders(self):
+        return list(self.completed)
+
     def fill(self, ticket_id, leg, action, shares, price, commission=0.0):
         """A fill at IBKR: the fill row, and the filled order leaves the open orders."""
         parsed = parse_ref(f"{ticket_id}|{leg}")
         assert parsed
         self.fill_rows.setdefault(ticket_id, []).append(FillRow(f"{ticket_id}|{leg}", action, shares, price, commission))
+        self.completed += [done(o, "Filled") for o in self.orders if o.ref == f"{ticket_id}|{leg}"]
         self.orders = [o for o in self.orders if o.ref != f"{ticket_id}|{leg}"]
 
     def position(self, symbol, account):
@@ -99,6 +114,8 @@ class FakeBroker:
 
     def close(self, ticket_id, symbol, action, quantity, account, limit=None):
         self.closed.append((symbol, action, quantity) if limit is None else (symbol, action, quantity, limit))
+        message = "Order rejected (code 201)" if self.close_status == "Inactive" else ""
+        return LegResult(f"{ticket_id}|flat", self.close_status, message)
 
     def net_liquidation(self, account):
         return self.netliq

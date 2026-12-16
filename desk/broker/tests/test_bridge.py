@@ -755,9 +755,9 @@ def test_flatten_all_sessions_closes_earlier_tickets_too(settings, tickets):
     earlier_row(settings, aapl, 25)
     b.positions["AAPL"] = 25
     state = State(settings.path("state_db"))
-    assert flatten_session(b, state, settings, "DU1", SESSION, send=True, notify=print, why="by hand") == 0
+    assert flatten_session(b, state, settings, "DU1", SESSION, send=True, notify=print, why="by hand").tickets == 0
     assert flatten_session(b, state, settings, "DU1", SESSION, send=True, notify=print, why="by hand",
-                           all_sessions=True) == 1
+                           all_sessions=True).tickets == 1
     assert b.closed == [("AAPL", "SELL", 25)]
     state.close()
 
@@ -1243,3 +1243,351 @@ def test_the_shrunk_size_is_what_goes_out_and_is_noted(settings, tickets):
     assert sum(br.entry.quantity for br in brackets) == 20
     row = rows(settings)["AAPL"]
     assert row["quantity"] == 20 and "shrunk from 25 to 20" in row["note"]
+
+
+# --- second review: keep protection on a refused close, earlier days, partial failures -------------------
+
+
+def filled_aapl(settings, tickets, b, held=25):
+    """Today's AAPL ticket with both brackets filled (12 + 13) and its two stops and targets live."""
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.fill(aapl.id, "e2", "BUY", 13, 100.3)
+    b.positions["AAPL"] = held
+    return aapl
+
+
+def test_a_refused_close_leaves_the_stops_and_targets_at_ibkr(settings, tickets):
+    b = FakeBroker()
+    aapl = filled_aapl(settings, tickets, b, held=20)  # you sold 5 by hand
+    sent = []
+    state = State(settings.path("state_db"))
+    lines = run_cycle(b, state, settings, tickets[:1], "DU1", at(15, 46), send=True, kill=False, notify=sent.append)
+    state.close()
+    assert b.closed == [] and b.cancelled == []
+    assert sorted(o.leg for o in b.orders if o.ticket_id == aapl.id) == ["s1", "s2", "t1", "t2"]
+    assert any("NOT closed" in x and "still at IBKR" in x for x in lines)
+    assert any("NOT closed" in m for m in sent)
+
+
+def test_an_account_that_changes_during_the_cancel_gets_only_the_shares_both_agree_on(settings, tickets):
+    b = FakeBroker()
+    filled_aapl(settings, tickets, b, held=25)
+
+    def sold_by_hand_while_cancelling(_tid):
+        b.positions["AAPL"] = 20
+
+    b.on_cancel = sold_by_hand_while_cancelling
+    lines = cycle(b, settings, tickets[:1], at(15, 46))
+    assert b.closed[0][:3] == ("AAPL", "SELL", 20)  # never more than the account holds: no short is opened
+    assert any("held only" in x for x in lines)
+
+
+def test_a_refused_close_of_an_earlier_days_trade_keeps_its_stop(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    earlier_row(settings, aapl, 25)
+    b.positions["AAPL"] = 20
+    b.orders.append(OpenOrder(aapl.id + "|s1", "AAPL", "SELL", 12, "PreSubmitted", "STP"))
+    b.orders.append(OpenOrder(aapl.id + "|s2", "AAPL", "SELL", 13, "PreSubmitted", "STP"))
+    cycle(b, settings, [], at(9, 35))
+    assert b.closed == [] and b.cancelled == [] and len(b.orders) == 2
+
+
+def earlier_with_gtc_stops(settings, tickets, own):
+    """A trade held from yesterday (25 AAPL) with its GTC stops at IBKR, and no fills today."""
+    b = FakeBroker()
+    aapl = tickets[0]
+    earlier_row(settings, aapl, own)
+    b.positions["AAPL"] = 25
+    b.orders.append(OpenOrder(aapl.id + "|s1", "AAPL", "SELL", 12, "PreSubmitted", "STP"))
+    b.orders.append(OpenOrder(aapl.id + "|s2", "AAPL", "SELL", 13, "PreSubmitted", "STP"))
+    return b, aapl
+
+
+def test_the_watchdog_closes_an_earlier_days_trade_from_its_own_share_count(settings, tickets):
+    b, aapl = earlier_with_gtc_stops(settings, tickets, 25)
+    _, _, sent = run_the_watchdog(settings, b)
+    assert b.closed == [("AAPL", "SELL", 25)]
+    assert rows(settings)["AAPL"]["status"] == "flat"
+
+
+def test_the_watchdog_leaves_an_earlier_trade_alone_when_it_cannot_tell_the_shares(settings, tickets):
+    b, aapl = earlier_with_gtc_stops(settings, tickets, None)
+    _, _, sent = run_the_watchdog(settings, b)
+    assert b.closed == [] and b.cancelled == [] and len(b.orders) == 2  # the stops stay
+    assert rows(settings)["AAPL"]["status"] == "working"
+    assert any("cannot tell" in m for m in sent)
+
+
+def test_the_watchdog_marks_a_ticket_flat_only_when_it_sent_a_close(settings, tickets):
+    b = watchdog_world(settings, tickets)
+    b.fill_rows = {}  # the ticket's own fills hold nothing: the 25 shares are not the bridge's
+    state = State(settings.path("state_db"))
+    state.update(tickets[0].id, status="working")
+    state.close()
+    _, _, sent = run_the_watchdog(settings, b)
+    assert b.closed == [] and rows(settings)["AAPL"]["status"] == "working"
+    assert any("did not close" in m for m in sent)
+
+
+def two_open_tickets(settings, tickets):
+    b = FakeBroker()
+    aapl, tsla = tickets
+    cycle(b, settings, tickets, at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.fill(tsla.id, "e1", "SELL", 5, 100.3)
+    b.positions.update({"AAPL": 12, "TSLA": -5})
+
+    def aapl_stuck(tid):
+        if tid == aapl.id:
+            from ibkr_bridge.model import CancelNotConfirmed
+
+            raise CancelNotConfirmed(f"IBKR has not confirmed the cancel of {aapl.id}|s1")
+
+    b.on_cancel = aapl_stuck
+    return b
+
+
+def test_flatten_goes_on_past_a_ticket_that_fails(settings, tickets):
+    from ibkr_bridge.flatten import flatten_session
+
+    b = two_open_tickets(settings, tickets)
+    sent = []
+    state = State(settings.path("state_db"))
+    done = flatten_session(b, state, settings, "DU1", SESSION, send=True, notify=sent.append, why="by hand")
+    state.close()
+    assert b.closed == [("TSLA", "BUY", 5)]
+    assert done.not_flattened == ["AAPL"]
+    assert any("NOT flattened" in m and "AAPL" in m for m in sent)
+
+
+def test_a_flatten_request_goes_on_past_a_failing_ticket_and_says_which(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+    from ibkr_bridge.runner import Day
+
+    b = two_open_tickets(settings, tickets)
+    (settings.root / "FLATTEN").touch()
+    state = State(settings.path("state_db"))
+    sent = []
+    day = Day(b, state, settings, "DU1", SESSION, list(tickets), True, sent.append, Alerts(sent.append, "[P]"),
+              kill=lambda: False, load_tickets=lambda: list(tickets), clock=lambda: at(11, 0))
+    day.flatten_request()
+    state.close()
+    assert b.closed == [("TSLA", "BUY", 5)]
+    assert not (settings.root / "FLATTEN").exists()
+    assert any("AAPL" in m and "NOT flattened" in m for m in sent)
+
+
+def test_the_watchdog_goes_on_past_a_ticket_that_fails(settings, tickets):
+    b = two_open_tickets(settings, tickets)
+    b.fill_rows = {k: [replace_symbol(f, s) for f in v] for (k, v), s in zip(b.fill_rows.items(), ("AAPL", "TSLA"))}
+    code, _, sent = run_the_watchdog(settings, b)
+    assert code == 0 and b.closed == [("TSLA", "BUY", 5)]
+    assert any("could not close AAPL" in m for m in sent)
+    assert not any("could not check IBKR" in m for m in sent)
+
+
+def replace_symbol(f, symbol):
+    from dataclasses import replace
+
+    return replace(f, symbol=symbol)
+
+
+def test_flatten_all_sessions_while_the_bridge_runs_is_passed_on(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+    from ibkr_bridge.runner import Day
+    from ibkr_bridge.watchdog import ask_bridge_to_flatten
+
+    b, aapl = earlier_with_gtc_stops(settings, tickets, 25)
+    ask_bridge_to_flatten(settings, all_sessions=True)
+    state = State(settings.path("state_db"))
+    day = Day(b, state, settings, "DU1", SESSION, [], True, print, Alerts(print, "[P]"),
+              kill=lambda: False, load_tickets=lambda: [], clock=lambda: at(11, 0))
+    day.flatten_request()
+    state.close()
+    assert b.closed == [("AAPL", "SELL", 25)]
+
+
+def test_a_close_after_a_missing_stop_that_does_not_fill_is_sent_again(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.positions["AAPL"] = 12
+    b.orders = [o for o in b.orders if o.leg != "s1"]  # the stop leg is gone
+    cycle(b, settings, tickets[:1], at(10, 0))
+    assert b.closed == [("AAPL", "SELL", 12)] and rows(settings)["AAPL"]["status"] == "flat"
+    lines = cycle(b, settings, tickets[:1], at(10, 1))  # IBKR cancelled the close: no fill, no live order
+    assert b.closed == [("AAPL", "SELL", 12)] * 2 and any("not filled" in x for x in lines)
+    b.orders.append(OpenOrder(aapl.id + "|flat", "AAPL", "SELL", 12, "Submitted", "MKT"))  # this one is working
+    cycle(b, settings, tickets[:1], at(10, 2))
+    assert len(b.closed) == 2  # a close that is still working is left alone
+
+
+def test_a_rejected_close_is_said_out_loud(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.positions["AAPL"] = 12
+    b.close_status = "Inactive"
+    sent = []
+    state = State(settings.path("state_db"))
+    run_cycle(b, state, settings, tickets[:1], "DU1", at(15, 46), send=True, kill=False, notify=sent.append)
+    state.close()
+    assert any("REJECTED the close" in m and "code 201" in m for m in sent)
+
+
+def test_a_lost_ledger_does_not_resend_a_ticket_whose_entry_was_cancelled(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.opens["AAPL"] = 101.2  # gapped past the range: the entries are cancelled
+    cycle(b, settings, tickets[:1], at(9, 35))
+    assert not [o for o in b.orders if o.ticket_id == aapl.id]
+    settings.path("state_db").unlink()  # broker.db is lost, and the bridge starts again
+    cycle(b, settings, tickets[:1], at(10, 0))
+    assert [p[0] for p in b.placed] == [aapl.id]
+
+
+def test_the_day_caps_count_cancelled_tickets_after_a_lost_ledger(settings, tickets):
+    from ibkr_bridge.cycle import day_totals
+    from ibkr_bridge.model import AtIbkr
+
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.cancel(aapl.id, entries_only=False)  # killed, then /resume
+    settings.path("state_db").unlink()
+    state = State(settings.path("state_db"))
+    from ibkr_bridge.cycle import Clock, Pass
+
+    p = Pass(b, state, settings, "DU1", Clock.at(at(10, 0), settings.desk_timezone()), True, print, print, [],
+             todays={aapl.id: aapl.quantity * aapl.far})
+    count, notional = day_totals(p, AtIbkr.read(b))
+    state.close()
+    assert count == 1 and notional == pytest.approx(25 * 100.5)
+
+
+def test_an_earlier_ticket_that_never_filled_does_not_count_as_a_trade(settings, tickets):
+    from ibkr_bridge.safety import paper_record_problems
+
+    b = FakeBroker()
+    earlier_row(settings, tickets[0], None, status="sent")  # its entry expired the day before
+    cycle(b, settings, [], at(9, 35))
+    state = State(settings.path("state_db"))
+    found = paper_record_problems(state.rows(), settings["live"])
+    state.close()
+    assert rows(settings)["AAPL"]["status"] == "done"
+    assert any("0 paper trade(s) filled" in p for p in found)
+
+
+def test_one_ticket_failing_the_same_way_as_another_is_still_named(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+
+    b = FakeBroker()
+    aapl, tsla = tickets
+    cycle(b, settings, tickets, at(9, 0))
+    b.fail["fills:" + aapl.id] = ConnectionError("socket dropped")
+    b.fail["fills:" + tsla.id] = ConnectionError("socket dropped")
+    sent = []
+    state = State(settings.path("state_db"))
+    run_cycle(b, state, settings, tickets, "DU1", at(10, 0), send=True, kill=False, notify=sent.append,
+              alert=Alerts(sent.append, "[P]"))
+    state.close()
+    assert any("AAPL" in m for m in sent) and any("TSLA" in m for m in sent)
+
+
+def test_a_network_error_in_the_pull_is_retried_not_a_crash(monkeypatch):
+    import socket
+    import urllib.error
+
+    from ibkr_bridge import pull as P
+
+    for err in (urllib.error.URLError("Name or service not known"), socket.timeout("timed out"),
+                ConnectionResetError("reset")):
+        def broken(*_a, err=err, **_k):
+            raise err
+
+        monkeypatch.setattr(P.urllib.request, "urlopen", broken)
+        with pytest.raises(P.PullError):
+            P._get("https://api.github.com/x", "token")
+
+
+def test_a_failed_pull_names_the_trades_still_open_from_earlier_days(settings, tickets, monkeypatch):
+    from ibkr_bridge import __main__ as M
+    from ibkr_bridge import notify as N
+    from ibkr_bridge import pull as P
+
+    def broken(*a, **k):
+        raise P.PullError("no ledger yet")
+
+    sent = []
+    monkeypatch.setattr(P, "pull", broken)
+    monkeypatch.setattr(N, "telegram", lambda env: sent.append)
+    settings.data["telegram"] = True
+    earlier_row(settings, tickets[0], 25)
+    assert M._pull(settings, {}, SESSION, None) == M.EXIT_NO_LEDGER
+    assert any("AAPL" in m and "2026-12-15" in m for m in sent)
+
+
+def test_a_manage_only_day_closes_earlier_trades_and_sends_nothing(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+    from ibkr_bridge.runner import EXIT_OK, Day
+
+    b, aapl = earlier_with_gtc_stops(settings, tickets, 25)
+    state = State(settings.path("state_db"))
+    clock = Steps([at(9, 35), at(9, 36), at(15, 31)])
+    sent = []
+    day = Day(b, state, settings, "DU1", SESSION, [], True, sent.append, Alerts(sent.append, "[P]"),
+              kill=lambda: False, load_tickets=lambda: [], clock=clock, hold="no morning ledger today")
+
+    def sleep(_):
+        if clock.i == 0:
+            b.fill(aapl.id, "flat", "SELL", 25, 99.0)
+            b.positions["AAPL"] = 0
+        clock.step()
+
+    assert day.run(sleep) == EXIT_OK
+    state.close()
+    assert b.placed == [] and b.closed == [("AAPL", "SELL", 25)]
+    assert rows(settings)["AAPL"]["status"] == "done"
+
+
+def test_the_day_is_not_called_flat_while_an_earlier_trade_is_still_open(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+    from ibkr_bridge.runner import Day
+
+    b, _ = earlier_with_gtc_stops(settings, tickets, None)
+    state = State(settings.path("state_db"))
+    sent = []
+    day = Day(b, state, settings, "DU1", SESSION, [], True, sent.append, Alerts(sent.append, "[P]"),
+              kill=lambda: False, load_tickets=lambda: [], clock=lambda: at(15, 40))
+    assert day.end_of_day() is None
+    state.close()
+    assert any("still open" in m and "AAPL" in m for m in sent)
+    assert not any("flat" in m for m in sent)
+
+
+def test_manage_only_with_nothing_left_open_stops_without_connecting(settings, tickets, monkeypatch):
+    from ibkr_bridge import __main__ as M
+    from ibkr_bridge import ib as I
+
+    def no_connection(*_a, **_k):
+        raise AssertionError("connected to IBKR with nothing to manage")
+
+    monkeypatch.setattr(I, "IbBroker", no_connection)
+    settings_file = str(settings.root / "settings.json")
+    assert M.main(["run", "--manage-only", "--settings", settings_file]) == M.EXIT_NO_LEDGER
+    assert M.main(["cycle", "--manage-only", "--settings", settings_file]) == M.EXIT_REFUSED
+    earlier_row(settings, tickets[0], 25)
+    assert M._left_open(settings, SESSION) == "AAPL from 2026-12-15"
+
+
+def test_the_watchdog_closes_todays_ticket_missing_from_a_lost_ledger(settings, tickets):
+    b = watchdog_world(settings, tickets)
+    settings.path("state_db").unlink()  # broker.db lost: the entry filled today tells the watchdog it is today's
+    run_the_watchdog(settings, b)
+    assert b.closed == [("AAPL", "SELL", 25)]

@@ -81,6 +81,18 @@ about anything still open and, with `--send`, close it; the cloud server runs it
 `status` (what was sent and how it ended), `report` (the go-live scorecard: plumbing, win rate, average R,
 P&L and entry slippage vs the trigger). `check` and `flatten` work while `run` is running. If TWS or the
 Gateway drops the connection, `run` reconnects on its next pass; stops and targets stay at IBKR meanwhile.
+`run --manage-only` sends nothing new and only closes trades left open from earlier days (the cloud server
+uses it on a day with no morning ledger).
+
+When the bridge closes a trade (out-by time, `/flatten`, the watchdog), it first checks the account still
+holds the ticket's shares. If it holds fewer (you sold some by hand, say), it closes nothing, leaves the
+stop and target at IBKR, and tells you in Telegram. If a close is rejected or cancelled at IBKR, the bridge
+sends it again on its next pass. If one ticket cannot be flattened, the others still are, and the message
+names the one left open.
+
+Without market data the opening price cannot be read, so every entry still unfilled at 9:32 is cancelled.
+A paper account uses the live account's market-data subscriptions. If `run` keeps saying "today's open
+could not be read", most tickets will never fill: check your market-data subscriptions first.
 
 Why the entry is a stop-limit: it fills the way the paper engine grades the ticket. Stop at the near end of
 the range, limit at the far end: it fills at the open if the stock opens inside the range, fills when

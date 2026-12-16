@@ -9,8 +9,10 @@ bridge traded today). If any of those stocks is still held, or a bridge order is
 - with `"watchdog": {"flatten": true}` (the default) and --send, it gets the ticket's own shares closed.
   IBKR lets only the client id that placed an order cancel it, so: when the bridge is still running, the
   watchdog leaves a FLATTEN file that the bridge acts on within a minute; when the bridge is not running,
-  the watchdog takes the bridge's lock and client id and closes each ticket itself (cancel, wait, close
-  exactly the shares the ticket's own fills hold, never other shares in the same stock).
+  the watchdog takes the bridge's lock and client id and closes each ticket itself (check the account holds
+  the ticket's shares, cancel, wait, close exactly the shares the ticket's own fills hold, never other
+  shares in the same stock). A trade held from an earlier day is closed from the share count in the
+  bridge's ledger; when the ledger has none, the watchdog only warns and leaves its stop alone.
 """
 
 from __future__ import annotations
@@ -79,34 +81,68 @@ def run_watchdog(settings, state, session, account_of, connect, notify, *, send:
         notify(f"[{mode} IBKR] WATCHDOG: the bridge is still running; asked it to close everything now.")
         return 0
     try:
-        close_all(settings, state, open_now, connect(ids["run"], False), account_of, notify)
+        close_all(settings, state, session, open_now, connect(ids["run"], False), account_of, notify)
     finally:
         lock.close()
     return 0
 
 
-def ask_bridge_to_flatten(settings) -> None:
-    """The running bridge sees this file on its next pass and flattens (see runner.Day.flatten_request)."""
-    (settings.root / FLATTEN_FILE).touch()
+def ask_bridge_to_flatten(settings, *, all_sessions: bool = False) -> None:
+    """The running bridge sees this file on its next pass and flattens (see runner.Day.flatten_request).
+    The file says which tickets: "today", or "all" for earlier days' too."""
+    (settings.root / FLATTEN_FILE).write_text("all\n" if all_sessions else "today\n")
 
 
-def close_all(settings, state, open_now: list[StillOpen], broker, account_of, notify) -> None:
+def share_base(state, session: str, ticket_id: str) -> float | None:
+    """The shares a ticket held before today (0 for today's tickets), or None when the bridge's ledger cannot
+    tell: an earlier day's row without a share count, or a ticket the ledger does not know (IBKR only shows
+    today's fills, so the watchdog cannot work out that ticket's own shares)."""
+    row = state.row(ticket_id)
+    if row is None:
+        return None
+    if row["session"] >= session:
+        return 0.0
+    return row["own_shares"]
+
+
+def close_all(settings, state, session: str, open_now: list[StillOpen], broker, account_of, notify) -> None:
     """The bridge is not running: close each ticket on the bridge's own client id (only it may cancel the
-    bridge's orders), and mark the bridge's ledger so its next start knows."""
+    bridge's orders), and mark the bridge's ledger so its next start knows. One ticket's error never stops
+    the others."""
     mode = settings["mode"].upper()
     try:
         account = account_of(broker)
         for x in open_now:
-            closing = close_ticket(broker, x.ticket_id, x.symbol, account)
-            said = closing.describe(x.symbol)
-            if closing.status == "flat" and x.held:
-                said = (f"{x.symbol}: the bridge's own fills hold none of the {x.held:+g} shares in the account,"
-                        " so the watchdog did not close them. Check IBKR.")
-            print(f"  {said}")
-            notify(f"[{mode} IBKR] WATCHDOG: {said}")
-            if closing.status == "refused":
-                state.log("mismatch", closing.describe(x.symbol), x.ticket_id)
-            elif state.row(x.ticket_id) is not None:
-                state.update(x.ticket_id, status="flat", note="closed by the watchdog")
+            try:
+                close_one(state, session, x, broker, account, notify, mode)
+            except Exception as e:  # noqa: BLE001  (one ticket's trouble must not stop the others)
+                print(f"  {x.symbol}: ERROR {type(e).__name__}: {e}")
+                notify(f"[{mode} IBKR] WATCHDOG: could not close {x.symbol} ({e}). Its stop and target may be"
+                       " partly cancelled. Check IBKR now.")
     finally:
         broker.close_connection()
+
+
+def close_one(state, session: str, x: StillOpen, broker, account: str, notify, mode: str) -> None:
+    base = share_base(state, session, x.ticket_id)
+    if base is None and state.row(x.ticket_id) is None:
+        # Entries are DAY orders: an entry filled today makes it one of today's tickets.
+        if any(f.leg.startswith("e") for f in broker.fills(x.ticket_id)):
+            base = 0.0
+    if base is None:
+        said = (f"{x.symbol}: ticket {x.ticket_id} is not one of today's, and the bridge cannot tell how many"
+                " shares are its own, so the watchdog left it and its stop alone. Check IBKR.")
+        print(f"  {said}")
+        notify(f"[{mode} IBKR] WATCHDOG: {said}")
+        return
+    closing = close_ticket(broker, x.ticket_id, x.symbol, account, base=base)
+    said = closing.describe(x.symbol)
+    if closing.status == "flat" and x.held:
+        said = (f"{x.symbol}: the bridge's own fills hold none of the {x.held:+g} shares in the account,"
+                " so the watchdog did not close them. Check IBKR.")
+    print(f"  {said}")
+    notify(f"[{mode} IBKR] WATCHDOG: {said}")
+    if closing.status == "refused":
+        state.log("mismatch", closing.describe(x.symbol), x.ticket_id)
+    elif closing.status == "sent" and state.row(x.ticket_id) is not None:
+        state.update(x.ticket_id, status="flat", note="closed by the watchdog")

@@ -3,7 +3,9 @@
   check     connect, show the account, cash, positions and open orders, and say whether it may trade
   tickets   today's desk tickets and what the bridge would send (no connection needed)
   cycle     one pass: send new tickets, watch sent ones, flatten at the out-by time
-  run       cycle every --every seconds until the last ticket's out-by time has passed
+  run       cycle every --every seconds until the last ticket's out-by time has passed; --manage-only sends
+            no new tickets and only manages trades left from earlier days (the server uses it when the
+            morning pull fails)
   flatten   now: cancel every order the bridge sent today and close the shares it holds;
             --all-sessions also closes tickets from earlier days that never finished. While `run` is
             running, --send asks it to do this (a FLATTEN file) instead of connecting
@@ -68,6 +70,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repull", action="store_true",
                     help="`run`: fetch a newer morning ledger from GitHub if one appears before place_from_ny")
     ap.add_argument("--wait-until", default=None, help="`pull`: keep retrying until this New York time, e.g. 09:25")
+    ap.add_argument("--manage-only", action="store_true",
+                    help="`run`: no new tickets; only manage and close trades left from earlier days")
     args = ap.parse_args(argv)
 
     settings = load_settings(args.settings)
@@ -103,8 +107,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "watchdog":
         return _watchdog(settings, env, session, args.send)
 
+    if args.manage_only and args.command != "run":
+        print("REFUSED: --manage-only is for `run`")
+        return EXIT_REFUSED
     try:
-        tickets, problems = _tickets(settings, session)
+        tickets, problems = ([], []) if args.manage_only else _tickets(settings, session)
     except Refusal as e:
         print(f"REFUSED: {e}")
         return EXIT_REFUSED
@@ -132,11 +139,15 @@ def main(argv: list[str] | None = None) -> int:
             lock = single_bridge(settings.path("state_db").with_suffix(".lock"))  # noqa: F841  (held until exit)
         except AlreadyRunning as e:
             if args.command == "flatten":
-                ask_bridge_to_flatten(settings)
-                print("The bridge is running: asked it to flatten on its next pass (within a minute).")
+                ask_bridge_to_flatten(settings, all_sessions=args.all_sessions)
+                which = "today's and earlier days' tickets" if args.all_sessions else "today's tickets"
+                print(f"The bridge is running: asked it to flatten {which} on its next pass (within a minute).")
                 return 0
             print(f"REFUSED: {e}")
             return EXIT_ALREADY_RUNNING
+    if args.manage_only and not _left_open(settings, session, today=True):
+        print(f"Nothing to manage for {session}: no new tickets and nothing left open from earlier days.")
+        return EXIT_NO_LEDGER
 
     from .ib import IbBroker  # imported here so `tickets` and `status` work without ib_async installed
 
@@ -157,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     state = State(settings.path("state_db"))
     # Only the commands that open trades are locked: check and flatten always work, so a live position can
     # always be closed.
-    if settings.live and args.command in ("cycle", "run"):
+    if settings.live and args.command in ("cycle", "run") and not args.manage_only:
         problems = paper_record_problems(state.rows(), settings["live"], state.mismatch_times())
         if problems:
             print("REFUSED: live trading is locked: " + "; ".join(problems))
@@ -177,17 +188,19 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "flatten":
-            n = flatten_session(broker, state, settings, account, session, send=args.send, notify=notify,
-                                why="by hand", all_sessions=args.all_sessions)
-            print(f"{n} ticket(s) {'flattened' if args.send else 'would be flattened (dry run)'}.")
+            done = flatten_session(broker, state, settings, account, session, send=args.send, notify=notify,
+                                   why="by hand", all_sessions=args.all_sessions)
+            print(done.summary() if args.send else f"{done.tickets} ticket(s) would be flattened (dry run).")
             return 0
 
         def load() -> list:
-            return _tickets(settings, session)[0]
+            return [] if args.manage_only else _tickets(settings, session)[0]
 
         day = Day(broker, state, settings, account, session, tickets, args.send, notify, alert,
                   kill=lambda: _kill(settings), load_tickets=load, every=args.every)
         day.hold = startup_check(broker, state, settings, account, session, tickets, send=args.send, notify=notify)
+        if args.manage_only:
+            day.hold = day.hold or "no morning ledger today: only trades left from earlier days are managed"
         if args.command == "cycle":
             day.one_pass()
             return 0
@@ -200,8 +213,11 @@ def main(argv: list[str] | None = None) -> int:
             day.repull = _repull(settings, env, session)
         if day.phone:
             day.phone.skip_backlog()
-        notify(f"[{settings['mode'].upper()} IBKR] bridge started for {session}: {len(tickets)} ticket(s),"
-               f" account {account}." + (" Commands: /status /stop /resume /flatten" if day.phone else ""))
+        started = f"{len(tickets)} ticket(s)"
+        if args.manage_only:
+            started = f"no new tickets today, only closing trades left from earlier days ({_left_open(settings, session)})"
+        notify(f"[{settings['mode'].upper()} IBKR] bridge started for {session}: {started}, account {account}."
+               + (" Commands: /status /stop /resume /flatten" if day.phone else ""))
         return day.run(broker.ib.sleep)
     finally:
         state.close()
@@ -283,9 +299,28 @@ def _pull(settings, env, session, wait_until) -> int:
                 print(f"Could not pull again ({e}); using today's morning ledger already on disk.")
                 return 0
             print(f"PULL FAILED: {e}")
+            left = _left_open(settings, session)
+            if left:
+                print(f"Still open from earlier days: {left}")
             if settings["telegram"]:
-                telegram(env)(f"[{settings['mode'].upper()} IBKR] no trading today: could not get today's desk ledger ({e}).")
+                telegram(env)(f"[{settings['mode'].upper()} IBKR] no new trades today: could not get today's desk"
+                              f" ledger ({e})." + (f" Still open from earlier days: {left}. The bridge still"
+                                                   " manages and closes these." if left else ""))
             return EXIT_NO_LEDGER
+
+
+def _left_open(settings, session: str, *, today: bool = False) -> str:
+    """Unfinished tickets from earlier days (and today's too, with `today`), as "AAPL from 2026-12-15, ...";
+    "" when there are none or the bridge has no ledger yet."""
+    path = settings.path("state_db")
+    if not path.exists():
+        return ""
+    state = State(path)
+    try:
+        rows = state.earlier_unfinished(session) + (state.rows(session, unfinished=True) if today else [])
+    finally:
+        state.close()
+    return ", ".join(f"{r['symbol']} from {r['session']}" for r in rows)
 
 
 def _repull(settings, env, session):

@@ -8,7 +8,7 @@ bridge finds its own orders and fills again after a restart, even without its le
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 LEG = re.compile(r"^(?:[ets]\d+|flat)$")
@@ -173,24 +173,32 @@ def of_ticket(items, ticket_id: str) -> list:
 
 @dataclass
 class AtIbkr:
-    """One look at IBKR: the bridge's open orders, and its fills since midnight New York time."""
+    """One look at IBKR: the bridge's open orders, its fills since midnight New York time, and the orders
+    IBKR finished (filled, cancelled, expired or rejected), so a ticket whose entry was cancelled still
+    counts as sent when the bridge's ledger is lost."""
 
     orders: list[OpenOrder]
     fills: list[FillRow]
+    completed: list[OpenOrder] = field(default_factory=list)
 
     @classmethod
     def read(cls, broker: "Broker") -> "AtIbkr":
-        return cls(broker.open_orders(), broker.executions())
+        completed = getattr(broker, "completed_orders", None)
+        return cls(broker.open_orders(), broker.executions(), completed() if completed else [])
 
     def ticket_ids(self) -> set[str]:
+        """Tickets with live orders or today's fills (not finished orders: those may be from other days)."""
         return {p[0] for x in [*self.orders, *self.fills] if (p := parse_ref(x.ref))}
 
     def knows(self, ticket_id: str) -> bool:
-        """IBKR has orders or fills for this ticket: it was sent already, whatever the bridge's ledger says."""
-        return bool(of_ticket(self.fills, ticket_id) or [o for o in of_ticket(self.orders, ticket_id) if o.live])
+        """IBKR has orders or fills for this ticket, in any state: it was sent already, whatever the bridge's
+        ledger says."""
+        return bool(of_ticket(self.fills, ticket_id) or [o for o in of_ticket(self.orders, ticket_id) if o.live]
+                    or of_ticket(self.completed, ticket_id))
 
-    def day_totals(self) -> tuple[int, float]:
-        """Tickets sent today and their entry dollars, as IBKR sees them: entry fills plus live entry orders."""
+    def day_totals(self, todays: dict[str, float] | None = None) -> tuple[int, float]:
+        """Tickets sent today and their entry dollars, as IBKR sees them: entry fills plus live entry orders,
+        plus any of today's tickets (`todays`: ticket id -> its entry dollars) that IBKR finished."""
         entries = {}
         for f in self.fills:
             if f.leg.startswith("e"):
@@ -199,6 +207,9 @@ class AtIbkr:
         for o in self.orders:
             if o.leg.startswith("e") and o.live:
                 entries[o.ticket_id] = entries.get(o.ticket_id, 0.0) + o.quantity * (o.limit or 0.0)
+        for tid, dollars in (todays or {}).items():
+            if of_ticket(self.completed, tid):
+                entries[tid] = max(entries.get(tid, 0.0), dollars)
         return len(entries), sum(entries.values())
 
 
@@ -218,10 +229,11 @@ class Broker(Protocol):
     def fills(self, ticket_id: str) -> list[FillRow]: ...
     def executions(self) -> list[FillRow]: ...  # every bridge fill IBKR reports for today
     def open_orders(self) -> list[OpenOrder]: ...  # every open bridge order
+    def completed_orders(self) -> list[OpenOrder]: ...  # bridge orders IBKR finished (filled, cancelled, ...)
     def position(self, symbol: str, account: str) -> float: ...
     def holdings(self, account: str) -> dict[str, float]: ...  # symbol -> shares, signed, non-zero only
     def session_open(self, symbol: str, session: str) -> float | None: ...
     def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str,
-              limit: float | None = None) -> None: ...  # a market order, or a limit order at `limit`
+              limit: float | None = None) -> LegResult: ...  # a market order, or a limit order at `limit`
     def net_liquidation(self, account: str) -> float | None: ...
     def quote(self, symbol: str) -> Quote: ...

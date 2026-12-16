@@ -26,6 +26,7 @@ import sqlite3
 import subprocess
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from datetime import datetime
@@ -53,6 +54,9 @@ def _get(url: str, token: str, accept: str = "application/vnd.github+json") -> b
     except urllib.error.HTTPError as e:
         hint = " (check GITHUB_TOKEN: it needs read access to Actions on this repository)" if e.code in (401, 403, 404) else ""
         raise PullError(f"GitHub answered {e.code} for {url.split('?')[0]}{hint}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        # No network, a DNS failure or a timeout: a PullError, so `pull --wait-until` tries again.
+        raise PullError(f"could not reach GitHub ({e})") from e
 
 
 def backups(repo: str, token: str) -> list[dict]:

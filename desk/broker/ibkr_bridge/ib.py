@@ -161,8 +161,17 @@ class IbBroker:
 
     def open_orders(self) -> list[OpenOrder]:
         """Every bridge order IBKR still holds, from any client id."""
+        return self._bridge_orders(self.ib.reqAllOpenOrders())
+
+    def completed_orders(self) -> list[OpenOrder]:
+        """Bridge orders IBKR has finished: filled, cancelled, expired or rejected. A ticket found here was
+        sent, even when its entry never filled and the bridge's ledger is lost."""
+        return self._bridge_orders(self.ib.reqCompletedOrders(apiOnly=True))
+
+    @staticmethod
+    def _bridge_orders(trades) -> list[OpenOrder]:
         out = []
-        for t in self.ib.reqAllOpenOrders():
+        for t in trades:
             r = t.order.orderRef or ""
             if parse_ref(r) is None:
                 continue
@@ -174,10 +183,14 @@ class IbBroker:
         return self.holdings(account).get(symbol, 0.0)
 
     def holdings(self, account: str) -> dict[str, float]:
-        """Every stock the account holds, signed shares (+ long, - short)."""
+        """Every US stock the account holds, signed shares (+ long, - short). Options and other contracts on
+        the same symbol are not shares, so they are left out."""
         out: dict[str, float] = {}
         for p in self.ib.positions(account):
-            out[p.contract.symbol] = out.get(p.contract.symbol, 0.0) + num(p.position)
+            c = p.contract
+            if c.secType != "STK" or c.currency != "USD":
+                continue
+            out[c.symbol] = out.get(c.symbol, 0.0) + num(p.position)
         return {k: v for k, v in out.items() if v}
 
     def net_liquidation(self, account: str) -> float | None:
@@ -275,9 +288,15 @@ class IbBroker:
         return len(trades)
 
     def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str,
-              limit: float | None = None) -> None:
-        """Closes at market, or with a marketable limit order when `limit` is given."""
+              limit: float | None = None) -> LegResult:
+        """Closes at market, or with a marketable limit order when `limit` is given. Reports IBKR's answer
+        once it has one (or after 5 seconds), so a rejected close is noticed."""
         order = MarketOrder(action, quantity) if limit is None else LimitOrder(action, quantity, limit)
         self._common(order, account, ref(ticket_id, "flat"), TIME_IN_FORCE["close"])
-        self.ib.placeOrder(self.contract(symbol), order)
+        trade = self.ib.placeOrder(self.contract(symbol), order)
         self.ib.sleep(1)
+        waited = 1.0
+        while waited < 5 and trade.orderStatus.status in ON_ITS_WAY:
+            self.ib.sleep(0.5)
+            waited += 0.5
+        return LegResult(order.orderRef, trade.orderStatus.status, last_message(trade))
