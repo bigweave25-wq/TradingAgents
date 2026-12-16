@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "A morning scan that starts after the day's last entry time (1:15 PM MT) still grades and settles, but makes no ideas for that day's session.",
+  "why": "GitHub delivered the 6:08 AM scan at 10:51 PM and 11:28 PM MT on Dec 15. Overnight that is harmless, but one delivered mid-afternoon would have sent plans for a session that is nearly over."
+}

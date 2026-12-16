@@ -303,7 +303,7 @@ MT is one or the other, by season) it runs `scan`. At 3 and 33 minutes past each
 UTC (the thin early pre-market), at 12:30, 12:45, 13:30 and 13:45, then at 3, 18, 33 and 48 minutes past
 each hour from 14:03 to 20:48 UTC it runs `intraday`, which logs your taps and,
 from 2:30 AM MT and while the market is open, scans again (below); at 21:17 and 22:17 UTC, after the
-close, it runs `review`, which grades the day's ideas, settles their paper tickets and logs your taps. A merge to main that changes the desk runs `status` once, which rebuilds the
+close, it runs `review`, which grades the day's ideas, settles their paper tickets and logs your taps. GitHub can start a timed run hours late; a `scan` that starts after the day's last entry time (1:15 PM MT) still grades and settles, but makes no ideas for a session that is nearly over. A merge to main that changes the desk runs `status` once, which rebuilds the
 dashboard at once. GitHub starts a fork with scheduled runs switched off; every run on main (a merge,
 a run by hand, the morning scan) switches this workflow's schedule back on through the API, and if
 the Actions tab still shows scheduled runs as disabled, its Enable button does the same. It also checks taps at 02:47 UTC every night and 14:47 UTC at weekends, so no tap
