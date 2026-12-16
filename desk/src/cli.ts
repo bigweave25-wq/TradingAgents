@@ -85,6 +85,7 @@ import {
   type MorningContext,
   morningContextLines,
   morningDelivery,
+  morningListSent,
   sendMorningList,
 } from "./flow/digest.ts";
 import {
@@ -1991,7 +1992,7 @@ async function stockChecks(ledger: Ledger, config: DeskConfig, desk: ButtonDesk 
 /**
  * A run that started too late sends no ideas. It still logs your taps (a kill switch above all). A late
  * morning scan also tells you on the phone, since no morning list will come, unless today's other scan
- * slot already ran (then nothing is lost, and the run is not marked late). In quiet hours the note
+ * slot already ran, or today's morning list already went out (then nothing is lost, and the run is not marked late). In quiet hours the note
  * waits for the next morning list instead of waking you.
  */
 async function refuseLate(
@@ -2008,6 +2009,12 @@ async function refuseLate(
     console.log(
       `Late copy, nothing lost: ${why} The ${ran.toISOString().slice(11, 16)} UTC scan already ran today.`,
     );
+    return;
+  }
+  // A scan run by hand (or by anything else) may have sent today's morning list already: then this late
+  // copy loses nothing, and a warning on the phone would only be noise.
+  if (command === "scan" && morningListSent(ledger, trigger)) {
+    console.log(`Late copy, nothing lost: ${why} Today's morning list already went to the phone.`);
     return;
   }
   console.log(`Late run: ${why}`);

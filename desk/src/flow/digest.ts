@@ -229,3 +229,14 @@ export function morningContextLines(ctx: MorningContext): string[] {
     );
   return lines;
 }
+
+/**
+ * Whether the morning list for the day this scan stands for already went to the phone (a run by hand
+ * counts: it is not one of the two scan slots). The list is marked in the ledger as `digest:<New York
+ * date>` when it is sent. A scan whose slot is from an earlier day does not match today's list.
+ */
+export function morningListSent(ledger: Ledger, t: { slot: Date | null }, now: Date = new Date()): boolean {
+  const today = newYorkNow(now).date;
+  const scanDay = t.slot ? newYorkNow(t.slot).date : today;
+  return scanDay === today && Boolean(ledger.getState(`digest:${today}`));
+}
