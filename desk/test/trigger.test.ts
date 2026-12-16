@@ -306,3 +306,19 @@ test("the gate script runs from a checkout of just itself and trigger.ts, and fa
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the weekly league, the lab and the tap check also run once per slot", () => {
+  const ledger = new Ledger(":memory:");
+  const slot = at("2026-12-19T09:23:00Z");
+  const clock = { how: "dispatch" as const, cron: null, slot, lateMinutes: 0 };
+  const github = { how: "schedule" as const, cron: "23 9 * * 6", slot, lateMinutes: 40 };
+  for (const command of ["weekly", "lab", "telegram"]) {
+    assert.equal(claimSlot(ledger, command, clock, at("2026-12-19T09:23:30Z")), null, command);
+    assert.match(
+      claimSlot(ledger, command, github, at("2026-12-19T10:03:00Z")) ?? "",
+      /already ran/,
+      command,
+    );
+  }
+  ledger.close();
+});

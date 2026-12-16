@@ -239,3 +239,14 @@ test("a gate job keeps GitHub's late or duplicate 15-minute scans out of the des
   assert.match(command, /needs\.gate\.outputs\.command/);
   assert.doesNotMatch(command, /github\.event\.schedule ==/, "one mapping, in the gate");
 });
+
+test("the clock can start every timed command, and the lab gets its long timeout either way", () => {
+  const desk = workflow("desk.yml") as {
+    on: { workflow_dispatch: { inputs: { command: { options: string[] } } } };
+    jobs: { desk: { "timeout-minutes": string } };
+  };
+  const options = desk.on.workflow_dispatch.inputs.command.options;
+  for (const c of ["scan", "intraday", "review", "futures", "crypto", "telegram check", "weekly", "lab"])
+    assert.ok(options.includes(c), c);
+  assert.match(desk.jobs.desk["timeout-minutes"], /inputs\.command == 'lab' \|\|/);
+});

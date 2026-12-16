@@ -14,7 +14,17 @@ import { parse } from "yaml";
  */
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const cloud = join(root, "desk/broker/cloud");
-const CLOCKED = ["scan", "intraday", "review", "futures", "crypto"];
+/** Each timer's name and the desk.yml command it starts. */
+const CLOCKED: Record<string, string> = {
+  scan: "scan",
+  intraday: "intraday",
+  review: "review",
+  futures: "futures",
+  crypto: "crypto",
+  check: "telegram check",
+  weekly: "weekly",
+  lab: "lab",
+};
 
 const range = (field: string, lo: number, hi: number, sep: string): number[] => {
   if (field === "*") return Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
@@ -34,9 +44,14 @@ function cronTimes(cron: string): string[] {
 }
 /** The same for a timer's OnCalendar line, in the forms the desk clock uses. */
 function calendarTimes(spec: string): string[] {
-  const match = /^(Mon\.\.Fri|\*-\*-\*) ([\d.,]+):([\d.,]+) UTC$/.exec(spec);
-  assert.ok(match, `OnCalendar "${spec}" is "Mon..Fri H:M UTC" or "*-*-* H:M UTC"`);
-  const days = match[1] === "Mon..Fri" ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6];
+  const match = /^(Mon\.\.Fri|\*-\*-\*|Sat|Sat,Sun) ([\d.,]+):([\d.,]+) UTC$/.exec(spec);
+  assert.ok(match, `OnCalendar "${spec}" is "Mon..Fri", "Sat", "Sat,Sun" or "*-*-*", then "H:M UTC"`);
+  const days = {
+    "Mon..Fri": [1, 2, 3, 4, 5],
+    Sat: [6],
+    "Sat,Sun": [6, 0],
+    "*-*-*": [0, 1, 2, 3, 4, 5, 6],
+  }[match[1] ?? ""] as number[];
   return days.flatMap((d) =>
     range(match[2] ?? "", 0, 23, "..").flatMap((hh) =>
       range(match[3] ?? "", 0, 59, "..").map((mm) => `${d} ${hh}:${mm}`),
@@ -64,9 +79,9 @@ function scheduleByCommand(): Map<string, string[]> {
 
 test("the clock's timers fire on exactly desk.yml's minutes, command by command", () => {
   const crons = scheduleByCommand();
-  for (const command of CLOCKED) {
-    const timer = readFileSync(join(cloud, `desk-clock-${command}.timer`), "utf8");
-    assert.match(timer, new RegExp(`^Unit=desk-clock@${command}\\.service$`, "m"));
+  for (const [name, command] of Object.entries(CLOCKED)) {
+    const timer = readFileSync(join(cloud, `desk-clock-${name}.timer`), "utf8");
+    assert.match(timer, new RegExp(`^Unit=desk-clock@${name}\\.service$`, "m"));
     assert.match(timer, /^Persistent=false$/m, "a missed slot is not run late");
     assert.match(timer, /^AccuracySec=1s$/m);
     const fromTimer = [...timer.matchAll(/^OnCalendar=(.+)$/gm)].flatMap((m) => calendarTimes(m[1] ?? ""));
@@ -75,7 +90,14 @@ test("the clock's timers fire on exactly desk.yml's minutes, command by command"
     assert.deepEqual([...new Set(fromTimer)].sort(), [...new Set(fromCron)].sort(), command);
   }
   const timers = readdirSync(cloud).filter((f) => f.startsWith("desk-clock-") && f.endsWith(".timer"));
-  assert.deepEqual(timers.sort(), CLOCKED.map((c) => `desk-clock-${c}.timer`).sort());
+  assert.deepEqual(
+    timers.sort(),
+    Object.keys(CLOCKED)
+      .map((c) => `desk-clock-${c}.timer`)
+      .sort(),
+  );
+  // Every command desk.yml's schedule runs has a timer: none depends on GitHub's schedule alone.
+  assert.deepEqual([...crons.keys()].sort(), Object.values(CLOCKED).sort());
   const service = readFileSync(join(cloud, "desk-clock@.service"), "utf8");
   assert.match(service, /^ExecStart=\/home\/trader\/TradingAgents\/desk\/broker\/cloud\/desk-clock\.sh %i$/m);
 });
@@ -162,8 +184,20 @@ test("the clock retries 3 times, then tells you on Telegram; a bad token is not 
   assert.match(expired.log, /the dispatch token is wrong or expired/);
 });
 
+test("the clock starts the tap check, the weekly league and the lab by their desk.yml commands", () => {
+  for (const [name, command] of [
+    ["check", "telegram check"],
+    ["weekly", "weekly"],
+    ["lab", "lab"],
+  ]) {
+    const run = runClock(name ?? "", ["204"]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.github[0] ?? "", new RegExp(`"inputs":\\{"command":"${command}","slot":`));
+  }
+});
+
 test("the clock refuses a command it doesn't start", () => {
-  const run = spawnSync("bash", [join(cloud, "desk-clock.sh"), "weekly"], { encoding: "utf8" });
+  const run = spawnSync("bash", [join(cloud, "desk-clock.sh"), "status"], { encoding: "utf8" });
   assert.equal(run.status, 2);
   const syntax = spawnSync("bash", ["-n", join(cloud, "desk-clock.sh")], { encoding: "utf8" });
   assert.equal(syntax.status, 0, syntax.stderr);

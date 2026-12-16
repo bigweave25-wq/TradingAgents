@@ -97,6 +97,7 @@ on:
           - weekly
           - crypto
           - futures
+          - lab
           - lab --force
 
 permissions:
@@ -175,7 +176,7 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     # The strategy lab replays years of prices for every rule: it gets two and a half hours.
-    timeout-minutes: ${{ (github.event.schedule == '23 3 * * 6' || inputs.command == 'lab --force') && 150 || 15 }}
+    timeout-minutes: ${{ (github.event.schedule == '23 3 * * 6' || inputs.command == 'lab' || inputs.command == 'lab --force') && 150 || 15 }}
     permissions:
       contents: read
       # To find the last ledger backup if the cache is ever lost.

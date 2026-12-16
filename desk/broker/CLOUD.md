@@ -105,13 +105,16 @@ main now, command scan, for the 12:08 UTC slot". The desk then runs on GitHub ex
 
 What runs when (UTC, the same minutes as `.github/workflows/desk.yml`; weekdays unless noted):
 
-| Timer                       | Command    | Times (UTC)                                                                                       |
-| --------------------------- | ---------- | ------------------------------------------------------------------------------------------------- |
-| `desk-clock-scan.timer`     | `scan`     | 12:08 and 13:08 (6:08 AM MT in summer and in winter)                                              |
-| `desk-clock-intraday.timer` | `intraday` | :03 and :33 from 08 to 11; 12:30, 12:45, 13:26, 13:30, 13:45; :03, :18, :33 and :48 from 14 to 20 |
-| `desk-clock-review.timer`   | `review`   | 21:17 and 22:17                                                                                   |
-| `desk-clock-futures.timer`  | `futures`  | 21:53                                                                                             |
-| `desk-clock-crypto.timer`   | `crypto`   | 00:38 every day                                                                                   |
+| Timer                       | Command          | Times (UTC)                                                                                       |
+| --------------------------- | ---------------- | ------------------------------------------------------------------------------------------------- |
+| `desk-clock-scan.timer`     | `scan`           | 12:08 and 13:08 (6:08 AM MT in summer and in winter)                                              |
+| `desk-clock-intraday.timer` | `intraday`       | :03 and :33 from 08 to 11; 12:30, 12:45, 13:26, 13:30, 13:45; :03, :18, :33 and :48 from 14 to 20 |
+| `desk-clock-review.timer`   | `review`         | 21:17 and 22:17                                                                                   |
+| `desk-clock-futures.timer`  | `futures`        | 21:53                                                                                             |
+| `desk-clock-crypto.timer`   | `crypto`         | 00:38 every day                                                                                   |
+| `desk-clock-check.timer`    | `telegram check` | 02:47 every day; 14:47 Saturday and Sunday (no tap waits past Telegram's one-day limit)           |
+| `desk-clock-weekly.timer`   | `weekly`         | 09:23 Saturday (the strategy league and the research scout)                                       |
+| `desk-clock-lab.timer`      | `lab`            | 03:23 Saturday (the strategy lab; it rebuilds only when the last one is a quarter old)            |
 
 The times are in UTC on purpose. Daylight saving time is handled the way `desk.yml` handles it: both the
 summer and the winter time run, and the desk itself decides by Mountain time what each run does (a test
@@ -135,7 +138,8 @@ cd ~/TradingAgents/desk/broker/cloud
 sudo cp desk-clock@.service desk-clock-*.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now desk-clock-scan.timer desk-clock-intraday.timer desk-clock-review.timer \
-  desk-clock-futures.timer desk-clock-crypto.timer
+  desk-clock-futures.timer desk-clock-crypto.timer desk-clock-check.timer desk-clock-weekly.timer \
+  desk-clock-lab.timer
 systemctl list-timers 'desk-clock-*'              # the next start of each
 ```
 

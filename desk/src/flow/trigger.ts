@@ -24,8 +24,20 @@ export interface Trigger {
 /** The most a run may be late and still send ideas. Other commands only log how late they are. */
 export const LATE_LIMIT_MINUTES = { scan: 90, intraday: 30 } as const;
 
-/** The commands a slot belongs to: a second trigger for the same slot does nothing. */
-export const SLOTTED = new Set(["scan", "intraday", "review", "futures", "crypto"]);
+/**
+ * The commands a slot belongs to: a second trigger for the same slot does nothing. "telegram" is the
+ * overnight and weekend tap check ("telegram check"); by hand, with no slot, every command runs.
+ */
+export const SLOTTED = new Set([
+  "scan",
+  "intraday",
+  "review",
+  "futures",
+  "crypto",
+  "weekly",
+  "lab",
+  "telegram",
+]);
 
 /** How far in the future a slot may be: a server clock a little ahead of GitHub's. */
 const FUTURE_SLOT_MINUTES = 5;

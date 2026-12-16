@@ -382,8 +382,9 @@ reads a tap first logs it in its own ledger.
 
 GitHub's own schedule can start a run hours late, or not at all. The fix is a clock on the same small
 cloud server that runs the IBKR bridge (`desk/broker/CLOUD.md`, "The desk's clock"). Systemd timers
-there start `scan`, `intraday`, `review`, `futures` and `crypto` on the minute, at the same UTC times as
-the schedule in `desk.yml`, by asking GitHub to run the workflow ("workflow_dispatch") with the command
+there start every timed run on the minute (`scan`, `intraday`, `review`, `futures`, `crypto`, the
+overnight and weekend `telegram check`, Saturday's `weekly` league and the Saturday `lab`), at the same
+UTC times as the schedule in `desk.yml`, by asking GitHub to run the workflow ("workflow_dispatch") with the command
 and the slot it stands for. It needs one token in the server's `.env`: `GITHUB_TOKEN_DISPATCH`, a
 fine-grained token for this repository only, with Actions: read and write. If GitHub won't start a run
 after three retries, the clock tells you on Telegram.
@@ -395,8 +396,7 @@ cancels it, so a small gate job keeps GitHub's spare runs out of it: a 15-minute
 minutes late, and, once the repository variable `DESK_CLOCK` is `on` (set it when the clock is
 installed), every GitHub copy of a 15-minute scan. GitHub's copies of the other runs still queue as the
 backup, so a late one can still push out a waiting clock run; the slot then runs from GitHub's copy if
-it is in time, or the health check for it alarms. The weekly league, the Saturday lab and the overnight tap
-check stay on GitHub's schedule only.
+it is in time, or the health check for it alarms.
 
 ### Ask about a stock, and a watch list
 

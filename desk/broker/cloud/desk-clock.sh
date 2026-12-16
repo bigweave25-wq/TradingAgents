@@ -4,7 +4,9 @@
 # command and the slot it stands for. The desk logs how late the run is, and a second start for the same
 # slot (GitHub's schedule, kept as a backup) does nothing. Run by the desk-clock-*.timer units (CLOUD.md).
 #
-#   desk-clock.sh scan|intraday|review|futures|crypto
+#   desk-clock.sh scan|intraday|review|futures|crypto|check|weekly|lab
+#
+# "check" starts desk.yml's "telegram check" (the overnight and weekend tap check).
 #
 # Reads from the repository's .env: GITHUB_TOKEN_DISPATCH (a fine-grained token, this repository only,
 # Actions: read and write), GITHUB_REPOSITORY, and for the warning if it fails, BRIDGE_TELEGRAM_BOT_TOKEN
@@ -14,9 +16,10 @@ set -uo pipefail
 
 command="${1:-}"
 case "$command" in
-  scan | intraday | review | futures | crypto) ;;
+  scan | intraday | review | futures | crypto | weekly | lab) ;;
+  check) command="telegram check" ;;
   *)
-    echo "usage: desk-clock.sh scan|intraday|review|futures|crypto" >&2
+    echo "usage: desk-clock.sh scan|intraday|review|futures|crypto|check|weekly|lab" >&2
     exit 2
     ;;
 esac
