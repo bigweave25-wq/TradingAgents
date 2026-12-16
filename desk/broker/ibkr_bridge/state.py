@@ -42,6 +42,12 @@ ADDED_COLUMNS = {
     "filled": "REAL",
 }
 
+# Columns added to the events table after the first version.
+ADDED_EVENT_COLUMNS = {
+    # "paper" or "live": the mode the bridge ran in when it logged the event (blank on older rows).
+    "mode": "TEXT",
+}
+
 OPEN = ("sent", "working")
 # Rows the bridge still has to finish: orders may be live or shares held.
 UNFINISHED = ("sending", "sent", "working", "flat")
@@ -53,16 +59,27 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def open_state(settings, *, paper: bool = False) -> "State":
+    """The ledger for the settings' mode (live keeps its own file, see Settings.state_path), or with `paper`
+    the paper ledger, which the live unlock reads."""
+    if paper:
+        return State(settings.path("state_db"), mode="paper")
+    return State(settings.state_path(), mode=settings["mode"])
+
+
 class State:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, mode: str | None = None):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
+        # The mode written with each event, so a check can count one mode's events only.
+        self.mode = mode
         self.db = sqlite3.connect(str(path))
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
-        have = {r[1] for r in self.db.execute("PRAGMA table_info(sent)")}
-        for name, kind in ADDED_COLUMNS.items():
-            if name not in have:
-                self.db.execute(f"ALTER TABLE sent ADD COLUMN {name} {kind}")
+        for table, added in (("sent", ADDED_COLUMNS), ("events", ADDED_EVENT_COLUMNS)):
+            have = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            for name, kind in added.items():
+                if name not in have:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self.db.commit()
 
     def close(self) -> None:
@@ -110,10 +127,13 @@ class State:
             q += f" AND status IN ({', '.join('?' * len(statuses))})"
         return self.db.execute(q + " ORDER BY created_at", (session, session, *(statuses or ()))).fetchall()
 
-    def day_totals(self, session: str) -> tuple[int, float]:
+    def day_totals(self, session: str, mode: str | None = None, account: str | None = None) -> tuple[int, float]:
+        """Tickets and entry dollars sent in `session`; with `mode` and `account`, only that mode's and that
+        account's, so one account's sends never count against another's caps."""
         row = self.db.execute(
-            "SELECT COUNT(*), COALESCE(SUM(notional), 0) FROM sent WHERE session = ? AND status != 'skipped'",
-            (session,),
+            "SELECT COUNT(*), COALESCE(SUM(notional), 0) FROM sent WHERE session = ? AND status != 'skipped'"
+            " AND (? IS NULL OR mode = ?) AND (? IS NULL OR account = ?)",
+            (session, mode, mode, account, account),
         ).fetchone()
         return int(row[0]), float(row[1])
 
@@ -132,17 +152,41 @@ class State:
         self.db.commit()
         return float(self.db.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()[0])
 
+    def stored_value(self, key: str) -> float | None:
+        row = self.db.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        return None if row is None else float(row[0])
+
+    def high_value(self, key: str, value: float) -> float:
+        """The highest value seen under `key`, raised to `value` if `value` is higher (stored)."""
+        high = max(self.stored_value(key) or float(value), float(value))
+        self.db.execute("INSERT OR REPLACE INTO kv VALUES (?, ?)", (key, repr(high)))
+        self.db.commit()
+        return high
+
+    def forget(self, key: str) -> None:
+        self.db.execute("DELETE FROM kv WHERE key = ?", (key,))
+        self.db.commit()
+
+    def forget_prefix(self, prefix: str) -> int:
+        """Drop every kv entry whose key starts with `prefix`; returns how many went."""
+        cur = self.db.execute("DELETE FROM kv WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+        self.db.commit()
+        return cur.rowcount
+
     def orders_sent_since(self, since: str) -> int:
         """Order legs the bridge sent to IBKR since `since` (UTC, ISO): each "sent" event lists its legs."""
         rows = self.db.execute("SELECT text FROM events WHERE kind = 'sent' AND at >= ?", (since,)).fetchall()
         return sum(len(r[0].split("; ")) for r in rows if r[0])
 
-    def mismatch_times(self) -> list[str]:
-        """When each mismatch between IBKR and this ledger was found (UTC, ISO)."""
-        return [r[0] for r in self.db.execute("SELECT at FROM events WHERE kind = 'mismatch' ORDER BY at")]
+    def mismatch_times(self, mode: str | None = None) -> list[str]:
+        """When each mismatch between IBKR and this ledger was found (UTC, ISO). With `mode`, only that mode's,
+        plus older events logged before the mode was recorded (counted, to be safe)."""
+        q = "SELECT at FROM events WHERE kind = 'mismatch' AND (? IS NULL OR mode = ? OR mode IS NULL) ORDER BY at"
+        return [r[0] for r in self.db.execute(q, (mode, mode))]
 
     def log(self, kind: str, text: str, ticket_id: str | None = None) -> None:
-        self.db.execute("INSERT INTO events VALUES (?, ?, ?, ?)", (now(), ticket_id, kind, text))
+        self.db.execute("INSERT INTO events (at, ticket_id, kind, text, mode) VALUES (?, ?, ?, ?, ?)",
+                        (now(), ticket_id, kind, text, self.mode))
         self.db.commit()
 
 

@@ -31,6 +31,8 @@ def report_text(rows) -> str:
         return "Nothing sent yet."
     sessions = sorted({r["session"] for r in rows})
     stuck = [r for r in rows if r["status"] in ("sent", "working", "flat")]
+    # Entries cancelled because IBKR could not give today's open (no market data): see cycle.open_problem.
+    open_unknown = sum(1 for r in rows if (r["note"] or "").startswith("today's open could not be read"))
     trades = [r for r in rows if r["status"] == "done" and r["entry_avg"] is not None and r["pnl"] is not None]
     rs, slips, slip_r = [], [], []
     for r in trades:
@@ -54,6 +56,7 @@ def report_text(rows) -> str:
         "PLUMBING",
         f"  Tickets not finished cleanly: {len(stuck)}"
         + ("" if not stuck else " -> " + ", ".join(f"{r['session']} {r['symbol']} ({r['status']})" for r in stuck)),
+        f"  Entries cancelled because today's open could not be read (market data?): {open_unknown}",
         "",
         "RESULTS",
         f"  Win rate: {wins}/{len(trades)}" if trades else "  Win rate: no filled trades yet",

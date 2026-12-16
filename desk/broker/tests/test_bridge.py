@@ -979,7 +979,7 @@ def test_an_entry_is_cancelled_when_todays_open_cannot_be_read(settings, tickets
     assert b.cancelled == []  # a minute for the data to arrive
     lines = cycle(b, settings, tickets[:1], at(9, 33))
     assert b.cancelled == [(aapl.id, True)]
-    assert any("open could not be read" in line for line in lines)
+    assert any("open could not be read by 2 minutes" in line for line in lines)
 
 
 def test_a_known_open_inside_the_range_keeps_the_entry(settings, tickets):
@@ -1066,6 +1066,67 @@ def test_the_floor(settings, tickets):
     b.netliq = 1_500.0
     lines = cycle(b, settings, tickets, at(9, 0))
     assert b.placed == [] and any("under the $2,000 floor" in line for line in lines)
+
+
+def _money(settings, state, netliq, send=True):
+    from types import SimpleNamespace
+
+    from ibkr_bridge.guards import money_hold
+
+    b = FakeBroker()
+    b.netliq = netliq
+    p = SimpleNamespace(broker=b, account="U1", state=state, settings=settings, send=send, session="2026-12-17")
+    return money_hold(p)
+
+
+def test_live_floor_is_75pct_of_the_accounts_high(settings):
+    settings.data["mode"] = "live"
+    state = State(settings.path("state_db"))
+    # A $1,500 live account trades: no fixed $2,000 floor live.
+    assert _money(settings, state, 1_500.0) is None
+    # A 20% drop still trades; past 25% under its $1,500 high, close-only.
+    state.forget_prefix("netliq:")
+    assert _money(settings, state, 1_200.0) is None
+    state.forget_prefix("netliq:")
+    held = _money(settings, state, 1_120.0)
+    assert held and "under the $1,125 floor (75% of its $1,500 high)" in held
+    # A deposit raises the high, and the floor with it.
+    state.forget_prefix("netliq:")  # a new day, so the day-loss brake is not what stops it
+    assert _money(settings, state, 5_000.0) is None
+    state.forget_prefix("netliq:")
+    held = _money(settings, state, 3_700.0)
+    assert held and "under the $3,750 floor" in held
+    state.close()
+
+
+def test_a_dry_run_does_not_raise_the_high_and_reset_high_forgets_it(settings):
+    from ibkr_bridge.__main__ import main
+    from ibkr_bridge.guards import high_key
+
+    settings.data["mode"] = "live"
+    state = State(settings.state_path())  # live keeps its own ledger
+    assert _money(settings, state, 9_000.0, send=False) is None
+    assert state.stored_value(high_key("live", "U1")) is None
+    _money(settings, state, 1_500.0)
+    assert state.stored_value(high_key("live", "U1")) == 1_500.0
+    state.close()
+    live = settings.root / "settings.json"
+    data = json.loads(live.read_text())
+    data["mode"] = "live"
+    live.write_text(json.dumps(data))
+    assert main(["reset-high", "--settings", str(live)]) == 0
+    state = State(settings.state_path())
+    assert state.stored_value(high_key("live", "U1")) is None
+    state.close()
+
+
+def test_paper_keeps_its_fixed_floor_and_the_75pct_high_rule(settings):
+    state = State(settings.path("state_db"))
+    assert _money(settings, state, 100_000.0) is None
+    state.forget_prefix("netliq:")
+    held = _money(settings, state, 74_000.0)
+    assert held and "75% of its $100,000 high" in held
+    state.close()
 
 
 def test_orders_per_hour_cap(settings, tickets):
@@ -1229,9 +1290,13 @@ def test_a_ticket_over_the_caps_is_shrunk_never_grown(settings, tickets):
 def test_a_shrunk_ticket_that_no_longer_pays_its_costs_is_skipped(settings, tickets):
     from ibkr_bridge.sizing import fit_to_caps
 
+    from ibkr_bridge.tickets import parse_ticket
+
+    raw = dict(tickets[0].raw)
+    raw["targets"] = [{"price": 101.5, "quantity": 12}, {"price": 107.3, "quantity": 13}]
     settings.data["limits"]["max_shares_per_ticket"] = 2  # 1 share a bracket
-    settings.data["costs"]["min_commission_per_order"] = 1.5  # $3 of commission on one share, for $4.40 reward
-    fit = fit_to_caps(tickets[0], settings)
+    # $1 a share each way on one share (1% of $100.50 caps it at $1.005), for a $1.00 reward
+    fit = fit_to_caps(parse_ticket(raw), settings)
     assert fit.ticket is None and "round-trip cost" in fit.note
 
 

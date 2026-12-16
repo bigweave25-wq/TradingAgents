@@ -32,8 +32,10 @@ import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts"
 import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
-import { flips } from "../risk/flip.ts";
+import { heldBack } from "../lab/moodGate.ts";
+import { flips, LINK_FLIP, moonshotFlips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
+import { type Mood, moodBars, readMood } from "../risk/mood.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot, shortsOff } from "../risk/riskDesk.ts";
 import { settledCashLine } from "../risk/settled.ts";
@@ -65,6 +67,10 @@ export interface ScanResult {
   closed: string | null;
   /** Hank's market mood this run, when it could be checked. */
   regime: Regime | null;
+  /** The market mood (trend dial and how wild SPY is) of the session the ideas are drawn from. */
+  mood?: Mood | null;
+  /** Champion ideas the mood gate held back (graded in shadow), with why. */
+  heldBack?: { proposal: Proposal; reason: string }[];
   /** Ivan's case against each alert, in the same order as `alerts` (null where he didn't run). */
   cases: (CaseAgainst | null)[];
   /** What the self-review changed or flagged this run (benched, reinstated, drifting, promotion). */
@@ -211,15 +217,26 @@ export async function morningScan(opts: {
       const spy = bars.get(symbol) ?? completedBars(await provider.dailyBars(symbol), now);
       result.regime = regimeOn(symbol, spy, days, session);
       if (!result.regime) dataErrors.push(`${symbol}: under ${days} days of prices, market mood not checked`);
+      // Every idea this run records is tagged with the mood of its signal day (risk/mood.ts).
+      result.mood = readMood(
+        ledger,
+        await moodBars(provider, symbol, session, days, now, spy),
+        days,
+        session,
+        symbol,
+      );
     } catch (error) {
       if (!(error instanceof DataError)) throw error;
       dataErrors.push(`${symbol}: ${error.message}; market mood not checked`);
     }
   }
   const regime = result.regime;
+  const todayMood = result.mood?.label ?? null;
 
   const runId = ledger.startRun("scan", `session after ${session}`);
   const holdOf = holdsOf([...recipes, ...councilRecipes(ledger)]);
+  // Every alert out today counts, the pre-market run's included: it may use only its share of the daily
+  // budget and of the open day-trade places (flow/state.ts), so the morning keeps the rest.
   const state = deskState(ledger, config, session, now, holdOf);
   if (regime) state.trend = regime.trend;
   const byId = new Map(recipes.map((r) => [r.id, r]));
@@ -270,6 +287,17 @@ export async function morningScan(opts: {
       (s) => savedSector(ledger, s),
       config.risk.maxCorrelation,
     );
+    // The mood gate: held back only where the lab proved this champion loses (lab/moodGate.ts), and only
+    // an idea the desk would otherwise have alerted. One the Risk Desk, Hank or the linked-trade check
+    // turns down is recorded as turned down, with their reasons, below; the gate takes no credit for it.
+    const held = heldBack(ledger, config, idea.recipeId, todayMood);
+    if (held && ruling.approved && !mood && !link) {
+      ledger.addProposal(proposal, ruling.shares, "shadow");
+      ledger.addVerdict({ proposalId: proposal.id, by: "desk", kind: "comment", reason: held });
+      result.heldBack = [...(result.heldBack ?? []), { proposal, reason: held }];
+      result.shadow++;
+      continue;
+    }
     const ctx: AlertContext = {
       ledger,
       config,
@@ -281,7 +309,7 @@ export async function morningScan(opts: {
       ...(opts.ai ? { ai: opts.ai } : {}),
     };
     const extra =
-      !ruling.approved && !mood && !link && budgetOnly(ruling)
+      !held && !ruling.approved && !mood && !link && budgetOnly(ruling)
         ? await highConvictionExtra(ctx, proposal, bars.get(proposal.symbol) ?? [])
         : null;
     if (extra) {
@@ -314,9 +342,7 @@ export async function morningScan(opts: {
         reasons: [...ruling.vetoes, ...(mood ? [mood] : []), ...(link ? [link] : [])],
         flips: [
           ...flips(proposal, state, config, holdOf(proposal.recipeId), regime),
-          ...(link
-            ? ["Risk Desk: no open trade it moves closely with (close or skip the linked one first)"]
-            : []),
+          ...(link ? [LINK_FLIP] : []),
         ],
       });
       continue;
@@ -416,7 +442,11 @@ export async function morningScan(opts: {
           kind: "veto",
           reason: reasons.join("; "),
         });
-        result.vetoed.push({ proposal, reasons });
+        result.vetoed.push({
+          proposal,
+          reasons,
+          flips: [...moonshotFlips(proposal, state, config, regime), ...(link ? [LINK_FLIP] : [])],
+        });
         continue;
       }
       await issueAlert(
@@ -783,6 +813,11 @@ function writeAlertFile(dir: string, session: string, alerts: readonly Alert[], 
         `- ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`,
         ...(v.flips ?? []).map((f) => `  - would flip it: ${f}`),
       );
+    lines.push("");
+  }
+  if (result.heldBack?.length) {
+    lines.push("## Held back by the mood gate (graded in shadow)", "");
+    for (const h of result.heldBack) lines.push(`- ${h.proposal.symbol} ${h.proposal.side}: ${h.reason}`);
     lines.push("");
   }
   writeFileSync(path, lines.join("\n"));

@@ -8,7 +8,7 @@ import { Ledger } from "../src/core/db.ts";
 import type { Bar } from "../src/core/types.ts";
 import { morningScan } from "../src/flow/morning.ts";
 import { review } from "../src/flow/review.ts";
-import { deskState } from "../src/flow/state.ts";
+import { deskState, resumeDesk } from "../src/flow/state.ts";
 import { replay } from "../src/lab/backtest.ts";
 import { CONFIG as BASE, bar, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -141,6 +141,17 @@ test(
     assert.ok(first.alerts.length > 0);
     assert.equal(result.halted, true);
     assert.equal(ledger.getState("halted"), "on");
+    assert.deepEqual(
+      ledger.safetyLog().map((e) => [e.source, e.change.replace(/[\d.]+%/, "N%")]),
+      [["desk", "drawdown halt on: N% below the high"]],
+    );
+    // Clearing the flag does not end watch-only while the account is still that far below its high.
+    const said = resumeDesk(ledger, "cli", true, small);
+    assert.match(
+      said,
+      /Drawdown halt cleared\. Still watch-only: the paper account is 8% or more below its high\./,
+    );
+    assert.doesNotMatch(said, /New trade ideas start again/);
   }),
 );
 

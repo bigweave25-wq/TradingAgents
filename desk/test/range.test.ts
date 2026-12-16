@@ -38,6 +38,9 @@ test("the alert line names a far target as a stretch", () => {
   assert.ok(near?.startsWith("Likely range (80% of its past moves): 5d $"));
   if (!near) return;
   assert.ok(near.includes("20d $") && near.includes("held "));
+  // A year of prices checks the 60-day range only a few times: no hit rate from so few.
+  assert.match(near, /60d \$[\d.]+-\$[\d.]+(,|;|$)/);
+  assert.doesNotMatch(near, /60d \$[\d.]+-\$[\d.]+ \(held/);
   assert.ok(!near.includes("stretch"));
   const far = rangeLine({ side: "long", target1: close * 1.5 }, wiggle);
   assert.ok(far?.includes("beyond even the 5-day range"));

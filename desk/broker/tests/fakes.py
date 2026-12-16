@@ -27,6 +27,8 @@ class FakeBroker:
         self.errors: list[str] = []
         self.accounts = ["DU1"]
         self.netliq: float | None = 100_000.0
+        self.available: float | None = 100_000.0  # AvailableFunds
+        self.day_trades: float | None = -1.0  # DayTradesRemaining: -1 no limit, None not reported
         self.quotes: dict[str, Quote] = {}
         self.disconnected = False
         self.close_status = "Submitted"  # what IBKR says to a close order ("Inactive" rejects it)
@@ -119,6 +121,11 @@ class FakeBroker:
 
     def net_liquidation(self, account):
         return self.netliq
+
+    def account_values(self, account):
+        values = {"NetLiquidation": self.netliq, "AvailableFunds": self.available,
+                  "DayTradesRemaining": self.day_trades}
+        return {k: v for k, v in values.items() if v is not None}
 
     def quote(self, symbol):
         return self.quotes.get(symbol, Quote())

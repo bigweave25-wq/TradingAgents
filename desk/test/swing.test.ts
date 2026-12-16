@@ -64,6 +64,7 @@ test("the swing ticket is a bracket to type in by hand: stop-limit for one day, 
   };
   const t = swingTicket(p, 21, 3);
   assert.match(t, /Entry: Stop limit, Day, Mon, Apr 1 only\. Stop \$10\.00, limit \$10\.20/);
+  assert.match(t, /Cancel it if it opens above \$10\.20/, "a gap past the range is expired on paper");
   assert.match(t, /Stop loss: Sell 21 at \$9\.50 \(stop, GTC\)/);
   assert.match(t, /Sell 10 at \$11\.60 \(2\.0R\) and 11 at \$13\.00 \(4\.0R\), limit, GTC/);
   assert.match(t, /Valid until: the close of Wed, Apr 3 \(session 3\)/);
@@ -98,6 +99,10 @@ test("after the close, swing recipes alert with the UNPROVEN label; the next mor
     // Its own record: logged as shadow, never as a day-trade alert.
     assert.equal(ledger.proposal(a.proposal.id)?.status, "shadow");
     assert.deepEqual(swingAlerted(ledger).length, result.alerts.length);
+    // Each swing alert keeps the bars and recipe it came from, so `desk replay` can show it.
+    for (const x of result.alerts) assert.equal(ledger.snapshot(x.proposal.id)?.bars.at(-1)?.date, day);
+    // And the strategy panel's count, as the morning list's alerts carry it.
+    for (const x of result.alerts) assert.match(x.text, /\nPANEL: (no other strategy flagged it|.*agree)/);
     // The day-trade recipe is not a swing recipe.
     assert.ok(result.alerts.every((x) => x.proposal.recipeId !== DAY.id));
 
@@ -186,9 +191,15 @@ test("the kill switch and the market mood hold swing alerts back", async () => {
       provider: fakeProvider(data),
       now: afterClose(lastDate(data)),
     });
-    // In a downtrend a long is still allowed, one a day at half size: the trend dial leans, it doesn't ban.
-    assert.ok(moody.alerts.length <= 1, "one swing long at most while SPY is in a downtrend");
-    for (const a of moody.alerts) assert.equal(a.proposal.side, "long");
+    // No swing long at all while SPY is in a downtrend: held overnight, there is no day budget to cap it.
+    assert.equal(moody.alerts.length, 0, "no swing long while SPY is in a downtrend");
+    const turned = ledger2.proposals().filter((p) => p.side === "long");
+    assert.ok(turned.length > 0, "the longs were found, then turned down");
+    assert.ok(
+      turned.every((p) =>
+        ledger2.verdicts(p.id).some((v) => /no swing longs until the trend is up/.test(v.reason)),
+      ),
+    );
   } finally {
     ledger2.close();
   }

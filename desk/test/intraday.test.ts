@@ -11,12 +11,15 @@ import {
   type LiveQuote,
   type MinuteBarsProvider,
 } from "../src/data/alpaca.ts";
+import { DataError } from "../src/data/provider.ts";
 import { bucketRecord, gateScore } from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
 import { buildTicket } from "../src/exec/ticket.ts";
 import { morningDelivery } from "../src/flow/digest.ts";
 import { intradayScan } from "../src/flow/intraday.ts";
 import { closedToday, withClosedToday } from "../src/flow/today.ts";
+import { updateGate } from "../src/lab/moodGate.ts";
+import { moodOn } from "../src/risk/mood.ts";
 import { deskStop, rule } from "../src/risk/riskDesk.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -93,6 +96,48 @@ test("the intraday scan alerts on a new idea once, then counts it as a repeat", 
   }
 });
 
+test("an intraday scan with no market data on a trading day is an outage, and the run ends red", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const none = await intradayScan({
+      ledger,
+      config: DESK,
+      recipes: [LONG],
+      provider: fakeProvider(new Map()),
+      live: async () => quote(at("11:00")),
+      now: at("11:00"),
+    });
+    assert.equal(none.skipped, "no market data");
+    assert.equal(none.outage, true);
+    const noLive = await intradayScan({
+      ledger,
+      config: DESK,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async () => {
+        throw new DataError("Alpaca unreachable");
+      },
+      now: at("11:00"),
+    });
+    assert.equal(noLive.outage, true);
+    // A quiet skip is not an outage.
+    assert.equal((await run(ledger, new Date("2024-04-27T15:00:00Z"))).outage, undefined);
+    const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+    const intraday = cli.slice(cli.indexOf("async function intraday("));
+    assert.match(
+      intraday.slice(0, intraday.indexOf("\n}\n")),
+      /if \(result\.outage\) \{[\s\S]{0,300}?process\.exitCode = 1/,
+    );
+    const side = cli.slice(cli.indexOf("async function sideReport("));
+    assert.match(
+      side.slice(0, side.indexOf("\n}\n")),
+      /if \(!result\.day\) \{[\s\S]{0,300}?process\.exitCode = 1/,
+    );
+  } finally {
+    ledger.close();
+  }
+});
+
 test("the intraday scan only runs in its window, on trading days, and when switched on", async () => {
   const ledger = new Ledger(":memory:");
   try {
@@ -136,7 +181,7 @@ test("a stale quote makes no idea", async () => {
   }
 });
 
-test("an intraday ticket ignores the minutes before its alert", async () => {
+test("an intraday ticket ignores the minutes before its alert, and waits without minute bars", async () => {
   const proposal: Proposal = {
     id: `2024-04-19:PULL:${LONG.id}${INTRADAY_SUFFIX}`,
     runId: "r",
@@ -183,6 +228,27 @@ test("an intraday ticket ignores the minutes before its alert", async () => {
   assert.ok(result);
   assert.equal(result.basis, "minute");
   assert.equal(result.status, "no_fill");
+
+  // No minute bars: it waits, as the idea does, instead of a daily-bar grade that holds the 10:00 low.
+  const stopDay: Bar = { date: "2024-04-22", open: 89, high: 91, low: 88.5, close: 90.5, volume: 3e6 };
+  const none: MinuteBarsProvider = { name: "fake", minuteBars: async () => [] };
+  const failing: MinuteBarsProvider = {
+    name: "fake",
+    minuteBars: async () => {
+      throw new Error("Alpaca unreachable");
+    },
+  };
+  for (const m of [none, failing, null]) {
+    const waiting = new PaperAdapter(CONFIG.costs, m, CONFIG.timezone);
+    assert.equal(await waiting.settle(ticket, [stopDay]), null);
+    assert.match(waiting.lastFallback ?? "", /waits for minute bars/);
+  }
+  // A morning plan still falls back to the daily bar.
+  const morning = buildTicket({ ...proposal, id: "2024-04-19:PULL:x", recipeId: "x" }, 10, CONFIG, createdAt);
+  assert.equal(
+    (await new PaperAdapter(CONFIG.costs, none, CONFIG.timezone).settle(morning, [stopDay]))?.basis,
+    "daily",
+  );
 });
 
 test("Alpaca snapshots become today's bar so far, from the free IEX feed", async () => {
@@ -567,6 +633,8 @@ test("an intraday idea that moves with one of today's open alerts is turned down
     });
     assert.equal(r.alerts.length, 0);
     assert.match(r.vetoed[0]?.reasons.join() ?? "", /moves with open TWIN long/);
+    // A turn-down here also says what would flip it, as the morning list's do.
+    assert.ok(r.vetoed[0]?.flips?.some((f) => /no open trade it moves closely with/.test(f)));
   } finally {
     ledger.close();
   }
@@ -580,6 +648,7 @@ test("at most 2 day trades are open at once; a finished one frees its place", as
     const r = await run(ledger, at("11:00"));
     assert.equal(r.alerts.length, 0);
     assert.match(r.vetoed[0]?.reasons.join() ?? "", /2 day trades are already open today \(the limit is 2\)/);
+    assert.ok(r.vetoed[0]?.flips?.some((f) => /one of today's 2 open day trades finishing first/.test(f)));
   } finally {
     ledger.close();
   }
@@ -757,4 +826,46 @@ test("an expired or unfilled trade frees its place without touching P&L or the l
   assert.equal(s.lossesToday, 0);
   assert.equal(s.equity, 10_000);
   assert.equal(s.stoppedToday.size, 0);
+});
+
+test("a champion the mood gate holds back in today's mood plans nothing during the session", async () => {
+  // SPY, two years of it, ending on the same session; the feed hands out a year unless asked for more.
+  const spy = series(560, (i) => 300 + 0.2 * i, "2022-04-01").filter((b) => b.date <= SESSION);
+  const label = moodOn(spy, SESSION, 50)?.label;
+  assert.ok(label, "a mood to hold it back in");
+  const inner = fakeProvider(
+    new Map([
+      ["PULL", BARS],
+      ["SPY", spy],
+    ]),
+  );
+  const provider = {
+    name: "one-year",
+    dailyBars: async (s: string, start?: string, end?: string) => {
+      const bars = await inner.dailyBars(s, start, end);
+      return start ? bars : bars.slice(-251);
+    },
+  };
+  const config: DeskConfig = { ...DESK, regime: { symbol: "SPY", days: 50 } };
+  const go = (ledger: Ledger) =>
+    intradayScan({
+      ledger,
+      config,
+      recipes: [LONG],
+      provider,
+      live: async () => quote(at("11:00")),
+      now: at("11:00"),
+    });
+  const free = new Ledger(":memory:");
+  const held = new Ledger(":memory:");
+  try {
+    assert.equal((await go(free)).alerts.length, 1, "without a hold, it alerts");
+    updateGate(held, { [LONG.id]: { [label]: "held back in today's mood: test" } }, "2024-04-01");
+    const r = await go(held);
+    assert.equal(r.alerts.length, 0, "held back: no alert");
+    assert.equal(held.proposals().length, 0, "and nothing planned");
+  } finally {
+    free.close();
+    held.close();
+  }
 });

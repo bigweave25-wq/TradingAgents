@@ -147,7 +147,7 @@ test("the phone gets one warning at 50% and one at 80% of the month's AI budget"
   assert.equal(half.length, 1);
   assert.match(
     half[0] ?? "",
-    /^CHIEF: the AI seats have spent \$0\.06, over 50% of this month's \$0\.1 budget\./,
+    /^HELM \(CAPTAIN\): the AI seats have spent \$0\.06, over 50% of this month's \$0\.1 budget\./,
   );
   assert.deepEqual(await sendWarnings(ledger, quiet, ai, send), [], "sent once");
   await ai.write("chief", "s", "p");
@@ -207,7 +207,7 @@ test("each Chief warning is sent once while it lasts, and again if it comes back
   };
   const missed = h(["the morning scan for Mon, Dec 14 didn't run"]);
   assert.deepEqual(await sendWarnings(ledger, missed, null, send), [
-    "CHIEF: the morning scan for Mon, Dec 14 didn't run.",
+    "HELM (CAPTAIN): the morning scan for Mon, Dec 14 didn't run.",
   ]);
   assert.deepEqual(await sendWarnings(ledger, missed, null, send), []);
   assert.deepEqual(await sendWarnings(ledger, h([]), null, send), []);

@@ -182,7 +182,8 @@ export function activitySection(runs: readonly DeskRun[], now: Date): string {
   };
   const rows = Object.entries(RUN_LABEL).map(([kind, label]) => {
     const run = runs.find((r) => r.kind === kind);
-    return `<tr><td>${label}</td><td>${run ? `${esc(run.startedAt.slice(0, 16).replace("T", " "))} UTC (${ago(run.startedAt)})` : "Not run yet"}</td><td>${run ? esc(run.finishedAt ? run.note || "ran" : "started, not finished") : ""}</td></tr>`;
+    // The "ago" is worked out again when the page opens (the script below), so it never freezes at build time.
+    return `<tr><td>${label}</td><td>${run ? `${esc(run.startedAt.slice(0, 16).replace("T", " "))} UTC (<span class="ago" data-at="${esc(run.startedAt)}">${ago(run.startedAt)}</span>)` : "Not run yet"}</td><td>${run ? esc(run.finishedAt ? run.note || "ran" : "started, not finished") : ""}</td></tr>`;
   });
   return `<h2>Desk activity</h2>
 <div class="wrap"><table>
@@ -190,7 +191,13 @@ export function activitySection(runs: readonly DeskRun[], now: Date): string {
 <tbody>
 ${rows.join("\n")}
 </tbody></table></div>
-<p class="sub">On a weekday the scan runs every 15 minutes from 2:30 AM MT to the close. If these times stop moving, GitHub's schedule is off: in the Actions tab, open Desk alerts and tap Enable workflow.</p>`;
+<p class="sub">On a weekday the scan runs every 30 minutes in the early pre-market, then every 15 minutes from 5:30 AM MT to the close. If these times stop moving, GitHub's schedule is off: in the Actions tab, open Desk alerts and tap Enable workflow.</p>
+<script>
+for (const el of document.querySelectorAll(".ago[data-at]")) {
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(el.dataset.at)) / 60000));
+  el.textContent = m < 60 ? m + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago";
+}
+</script>`;
 }
 
 const RESULT_LABEL: Record<OutcomeStatus, string> = {

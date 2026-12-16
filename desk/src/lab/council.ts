@@ -3,7 +3,7 @@ import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import type { Idea } from "../engine/levels.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
-import { type DeskState, rule } from "../risk/riskDesk.ts";
+import { type DeskState, rule, withoutShortsSwitch } from "../risk/riskDesk.ts";
 import {
   type Candidate,
   LAB,
@@ -299,7 +299,8 @@ export function councilScan(opts: {
       runId,
       why: `council ${pick.yes.length} for, ${pick.no.length} against (${pick.yes.map((m) => m.recipe.name).join(", ")}); levels from ${pick.lead.recipe.name}: ${pick.idea.why}`,
     };
-    const ruling = rule(p, state, config);
+    // Council picks are shadow only: the live shorts switch doesn't apply, so short picks are graded too.
+    const ruling = rule(p, state, withoutShortsSwitch(config));
     if (!ruling.approved) continue;
     ledger.addProposal(p, ruling.shares, "shadow");
     ledger.addVerdict({

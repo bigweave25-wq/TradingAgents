@@ -35,7 +35,7 @@ export interface JournalEntry {
 }
 
 export interface JournalFeed {
-  /** True until 50 graded trades: the score is a rough guide until then. */
+  /** True until 50 filled, graded trades: the score is a rough guide until then. */
   rough: boolean;
   weights: { name: string; weight: number }[];
   weightsFittedOn: string | null;
@@ -117,7 +117,7 @@ export function journalFeed(
   }));
 
   return {
-    rough: graded.length < SCORE.roughUntil,
+    rough: filled.length < SCORE.roughUntil,
     weights: FACTORS.map((k) => ({ name: FACTOR_NAMES[k], weight: weights[k] ?? 0 })),
     weightsFittedOn: fittedOn || null,
     entries,

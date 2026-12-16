@@ -4,6 +4,7 @@ import type { Ledger } from "../core/db.ts";
 import type { Alert, DeskConfig } from "../core/types.ts";
 import type { ReportTime } from "../data/earnings.ts";
 import { PartialSendError } from "../notify/telegram.ts";
+import { moodToday, moodWords } from "../risk/mood.ts";
 import { type Regime, regimeLine } from "../risk/regime.ts";
 import { phoneStop } from "./state.ts";
 
@@ -144,7 +145,15 @@ export function digestText(
   stale = 0,
 ): string {
   const tz = config.timezoneLabel;
-  const head = `MORNING LIST (paper), ${clockLabel(wallClock(now, config.timezone))} ${tz}`;
+  // One short line under the title: the market mood the scan read (risk/mood.ts), when it is recent.
+  const mood = moodToday(ledger);
+  const fresh =
+    mood &&
+    Date.parse(`${newYorkNow(now).date}T00:00:00Z`) - Date.parse(`${mood.date}T00:00:00Z`) <= 6 * 86_400_000;
+  const head = [
+    `MORNING LIST (paper), ${clockLabel(wallClock(now, config.timezone))} ${tz}`,
+    ...(mood && fresh ? [`Market mood: ${moodWords(mood.label)}`] : []),
+  ].join("\n");
   const dropped = stale
     ? [
         `${stale} held idea${stale === 1 ? "" : "s"} dropped: too late to enter today, so the prices were stale.`,

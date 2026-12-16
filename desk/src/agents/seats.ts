@@ -5,13 +5,14 @@ import { aiFetch } from "../core/guard.ts";
 import type { AiSettings } from "../core/types.ts";
 
 /**
- * The desk's eight AI agents: six strategy specialists, Ivan and the Chief. House rule, as in Life City:
+ * The desk's ten AI seats: six strategy specialists, Ivan, the Chief, the rule writer and the strategy
+ * swarm (off until switched on). House rule, as in Life City:
  * code decides, AI only writes and votes. Each specialist owns a book of strategies by style and hold
  * length (ownerOf below), with the league's cheap code-bot challengers bred underneath it. Before alerts
  * go out the specialists debate them and vote; the votes are shown on the alert and scored against how
  * the ideas did (flow/debate.ts), but they never size, approve, veto, promote, retire or trade.
  *
- * All eight are off without ANTHROPIC_API_KEY, and the desk runs the same without them. With the key,
+ * All ten are off without ANTHROPIC_API_KEY, and the desk runs the same without them. With the key,
  * every call is priced from its token counts and added to the month's spend in the ledger; once the
  * month reaches `monthlyBudgetUsd` they stay quiet until the next month, and once a day reaches
  * `dailyBudgetUsd` (default $20) they stay quiet until the next day (UTC). The phone gets one warning
@@ -59,7 +60,7 @@ const specialist = (title: string, book: string): Seat => ({
 
 export const SEATS: Record<SeatName, Seat> = {
   chief: {
-    title: "The Chief",
+    title: "Helm, the Captain",
     job: "moderates: tallies each debate, writes the evening recap and the weekly memo (health, gate, votes, league, your taps)",
     when: "after the close, and Saturdays",
     callsPerMonth: 25,
@@ -129,7 +130,7 @@ export function aiSettings(config: { ai?: AiSettings; caseAgainst?: { model: str
   return { ...AI_DEFAULTS, ...(config.caseAgainst ? { model: config.caseAgainst.model } : {}), ...config.ai };
 }
 
-/** What all eight agents would cost in a month at these prices, by seat, in dollars. */
+/** What all ten seats would cost in a month at these prices, by seat, in dollars. */
 export function estimateMonthly(settings: AiSettings): { total: number; bySeat: Record<SeatName, number> } {
   const bySeat = {} as Record<SeatName, number>;
   let total = 0;
@@ -276,7 +277,7 @@ export class AiDesk {
     if (crossed === undefined || crossed <= sent) return null;
     return {
       at: crossed,
-      text: `CHIEF: the AI seats have spent $${spend.total.toFixed(2)}, over ${Math.round(crossed * 100)}% of this month's $${budget} budget. They go quiet if it reaches the budget.`,
+      text: `HELM (CAPTAIN): the AI seats have spent $${spend.total.toFixed(2)}, over ${Math.round(crossed * 100)}% of this month's $${budget} budget. They go quiet if it reaches the budget.`,
     };
   }
 

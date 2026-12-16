@@ -61,6 +61,9 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (!(Number.isInteger(ex.gateTrades) && ex.gateTrades > 0))
       fail('"execution.gateTrades" must be a whole number above 0');
   }
+  const minFee = config.costs?.commissionMinPerOrder;
+  if (minFee !== undefined && !(typeof minFee === "number" && Number.isFinite(minFee) && minFee >= 0))
+    fail('"costs.commissionMinPerOrder" must be zero or more (dollars per order)');
   if (config.shorts !== undefined) {
     if (typeof config.shorts.enabled !== "boolean") fail('"shorts.enabled" must be true or false');
     const min = config.shorts.minAccount;
@@ -76,6 +79,8 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (!(Number.isInteger(q.maxPerDay) && q.maxPerDay >= 0 && q.maxPerDay <= 10))
       fail('"quant.maxPerDay" must be a whole number from 0 to 10');
   }
+  if (config.moodGate !== undefined && typeof config.moodGate.enabled !== "boolean")
+    fail('"moodGate.enabled" must be true or false');
   if (config.regime !== undefined) {
     if (!/^[A-Za-z.]+$/.test(config.regime.symbol ?? "")) fail('"regime.symbol" must be a ticker');
     if (!(Number.isInteger(config.regime.days) && config.regime.days >= 20))
@@ -111,6 +116,13 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
   };
   const { preMarketStart, digestAt, ...intradayNumbers } = config.intraday ?? {};
   positive(intradayNumbers, "intraday");
+  const intradayAlerts = config.intraday?.maxAlertsPerDay;
+  if (intradayAlerts !== undefined && !Number.isInteger(intradayAlerts))
+    fail('"intraday.maxAlertsPerDay" must be a whole number');
+  if (intradayAlerts !== undefined && intradayAlerts > (config.risk?.maxAlertsPerDay ?? 0))
+    fail(
+      '"intraday.maxAlertsPerDay" must not be above "risk.maxAlertsPerDay": it is the intraday share of the daily budget',
+    );
   for (const [name, value] of [
     ["preMarketStart", preMarketStart],
     ["digestAt", digestAt],

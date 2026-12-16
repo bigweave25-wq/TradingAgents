@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Market mood on every idea (trend dial crossed with calm, normal or wild), results by mood in the weekly report and the app, mood-aware vote weights and a Scorecards block for every desk member, a mood gate that holds a champion back only where the lab proves it loses, and champion-vs-challenger on the same days. Weekly review, monthly upgrades: promotions, the trade score's weights, the vote weights and the mood gate change at most once every 28 days.",
+  "why": "The owner asked for three self-improvement pieces (champion vs challenger, agent scorecards, mood tagging) on a weekly-review, monthly-upgrade cadence, with every change guarded against overfitting."
+}

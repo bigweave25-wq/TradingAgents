@@ -91,11 +91,12 @@ python -m ibkr_bridge tickets          # today's tickets and what would be sent
 cd ~/TradingAgents/desk/broker/cloud
 sudo cp ibkr-bridge.service ibkr-bridge.timer ibkr-bridge-watchdog.service ibkr-bridge-watchdog.timer /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now ibkr-bridge.timer ibkr-bridge-watchdog.timer
-systemctl list-timers 'ibkr-bridge*'              # next start 8:20 AM ET; watchdog 3:50 PM ET
+systemctl list-timers 'ibkr-bridge*'              # next start 8:20 AM ET; watchdog 12:50 and 3:50 PM ET
 ( crontab -l 2>/dev/null; echo "*/15 * * * 1-5 $HOME/TradingAgents/desk/broker/cloud/heartbeat.sh" ) | crontab -
 ```
 
-The watchdog is a second, separate check. At 3:50 PM ET, five minutes after the out-by time, it looks at
+The watchdog is a second, separate check. At 3:50 PM ET, five minutes after the out-by time (12:50 PM ET on
+a 1 PM early-close day; its 12:50 start does nothing on other days, and after the close it only warns), it looks at
 IBKR itself (it does not ask the bridge). If any of the bridge's trades is still open, it warns you in
 Telegram and closes it: through the bridge if the bridge is still running, or on its own if the bridge
 has died. To only warn and never close, set `"watchdog": {"flatten": false}` in `settings.json`. If the

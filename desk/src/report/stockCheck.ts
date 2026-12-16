@@ -37,6 +37,8 @@ export interface StockCheck {
     stop: number;
     target: number;
   } | null;
+  /** Set when a short setup was skipped because shorts are off (desk.json shorts.enabled): why. */
+  shortsOff?: string;
 }
 
 /** What the desk knows about news for the stock, from its catalyst and earnings files. */
@@ -135,6 +137,8 @@ export function stockCheck(
   bars: readonly Bar[],
   champions: readonly Recipe[] = [],
   news: NewsInputs = {},
+  /** Why shorts are off (risk/riskDesk.ts shortsOff), or null: a short setup is then skipped, not shown. */
+  noShorts: string | null = null,
 ): StockCheck | null {
   if (bars.length < MIN_BARS) return null;
   const parts: Record<CheckPart, PartReading> = {
@@ -158,9 +162,14 @@ export function stockCheck(
     .filter(Boolean)
     .join(" ");
   let setup: StockCheck["setup"] = null;
+  let skippedShort = false;
   for (const recipe of champions) {
     const idea = runSetup(symbol, bars, recipe);
     if (!idea) continue;
+    if (noShorts && idea.side === "short") {
+      skippedShort = true;
+      continue;
+    }
     setup = {
       strategy: recipe.name,
       side: idea.side,
@@ -171,7 +180,15 @@ export function stockCheck(
     };
     break;
   }
-  return { symbol, asOf: (bars.at(-1) as Bar).date, score, parts, why, setup };
+  return {
+    symbol,
+    asOf: (bars.at(-1) as Bar).date,
+    score,
+    parts,
+    why,
+    setup,
+    ...(skippedShort && noShorts ? { shortsOff: noShorts } : {}),
+  };
 }
 
 const usd = (x: number) => `$${x.toFixed(2)}`;
@@ -189,7 +206,9 @@ export function checkText(c: StockCheck): string {
     c.why,
     c.setup
       ? `SETUP NOW (${c.setup.strategy}): ${c.setup.side === "long" ? "buy" : "sell short"} between ${usd(c.setup.entryLow)} and ${usd(c.setup.entryHigh)}, stop ${usd(c.setup.stop)}, target ${usd(c.setup.target)}. It still has to pass the desk's risk checks before it becomes an alert.`
-      : "No setup now: none of the desk's live strategies would trade it today.",
+      : c.shortsOff
+        ? `No setup now: a short setup fires on it, but ${c.shortsOff}, so the desk won't alert it.`
+        : "No setup now: none of the desk's live strategies would trade it today.",
     "Paper only, not advice. Nothing is ordered.",
   ];
   return lines.join("\n");

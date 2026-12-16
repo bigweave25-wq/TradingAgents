@@ -5,7 +5,9 @@ import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type CouncilRun, councilScan } from "../lab/council.ts";
+import { moodBars, readMood } from "../risk/mood.ts";
 import { shortsOff } from "../risk/riskDesk.ts";
+import { panelLine } from "./panel.ts";
 import { holdsOf, type ReviewResult, review } from "./review.ts";
 
 export interface SideIdea {
@@ -25,7 +27,7 @@ export interface SideResult {
   logged: number;
   repeats: number;
   dataErrors: string[];
-  /** Why nothing is sent today, if so: the kill switch or the drawdown halt. */
+  /** Why nothing is sent today, if so: the kill switch, the drawdown halt or unread taps. */
   stopped: string | null;
   /** The crypto council's shadow vote (crypto only; null without crypto members). */
   council?: CouncilRun | null;
@@ -44,6 +46,11 @@ interface SideClass {
   fractional: boolean;
   /** Crypto days are UTC days and the provider drops the one still trading; ETFs follow New York. */
   newYorkSessions: boolean;
+  /**
+   * ETF stand-ins are judged by dollars traded a day, not shares: the stock floor's worth ($5 x 1,000,000
+   * shares, $5M a day by default). A stand-in under it gets no idea.
+   */
+  dollarFloor?: boolean;
   title: string;
   forDay: (day: string) => string;
   footer: string;
@@ -93,11 +100,45 @@ export function futuresScan(opts: ScanOpts): Promise<SideResult> {
     maxPerDay: f?.maxPerDay ?? 0,
     fractional: false,
     newYorkSessions: true,
+    dollarFloor: true,
     title: "FUTURES/COMMODITY IDEA (paper, own record, ETF stand-in)",
     forDay: (day) => `For the session after ${day}; out by the out-by time.`,
     footer:
       "Paper only: nothing is ordered. An ETF stands in for the futures market (no free futures prices); its own record, outside the money gate.",
   });
+}
+
+/** Average dollars traded a day over the last 20 sessions, or null with fewer bars. */
+export function dollarVolume(bars: readonly Bar[]): number | null {
+  const last = bars.slice(-20);
+  if (last.length < 20) return null;
+  return last.reduce((sum, b) => sum + b.close * b.volume, 0) / 20;
+}
+
+/**
+ * An ETF stand-in's setup, with the share-count floor swapped for the same floor in dollars: a stand-in
+ * that trades fewer shares at a higher price can qualify, and one trading under $5M a day never does.
+ */
+export function standInSetup(symbol: string, bars: Bar[], recipe: Recipe) {
+  const g = recipe.genes;
+  const dollars = dollarVolume(bars);
+  if (dollars === null || dollars < g.minPrice * g.minAvgVolume) return null;
+  return runSetup(symbol, bars, { ...recipe, genes: { ...g, minAvgVolume: 0 } });
+}
+
+/** A pair must trade at least this many times the desk's largest position, in dollars a day. */
+export const CRYPTO_POSITION_MULTIPLE = 4;
+
+/**
+ * A crypto pair's setup. Pairs skip the share floors (coins trade in fractions, and a day's volume is
+ * counted in coins), but a thin pair still gets no idea: over the last 20 days it must trade, in dollars,
+ * at least 4 times the largest position the desk could size ($50,000 a day on a $50,000 account at 25%).
+ */
+export function cryptoSetup(symbol: string, bars: Bar[], recipe: Recipe, config: DeskConfig) {
+  const dollars = dollarVolume(bars);
+  const floor = (CRYPTO_POSITION_MULTIPLE * config.account.size * config.risk.maxPositionPct) / 100;
+  if (dollars === null || dollars < floor) return null;
+  return runSetup(symbol, bars, recipe);
 }
 
 interface ScanOpts {
@@ -106,6 +147,8 @@ interface ScanOpts {
   recipes: readonly Recipe[];
   provider: DailyBarsProvider;
   now?: Date;
+  /** Why nothing may be sent this run though the switches are off (your taps could not be read). */
+  stopped?: string | null;
 }
 
 async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
@@ -141,7 +184,19 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
   result.day = day;
   if (!day) return result;
 
-  if (ledger.getState("kill_switch") === "on") result.stopped = "kill switch is on";
+  // The stock market's mood (SPY's) on the idea's day tags these ideas too: crypto and commodities still
+  // trade in its weather, and one mood for every book keeps the report comparable (risk/mood.ts).
+  if (config.regime)
+    try {
+      const { symbol, days } = config.regime;
+      readMood(ledger, await moodBars(opts.provider, symbol, day, days, now), days, day, symbol);
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      result.dataErrors.push(`${config.regime.symbol}: ${error.message}; ideas tagged with an unknown mood`);
+    }
+
+  if (opts.stopped) result.stopped = opts.stopped;
+  else if (ledger.getState("kill_switch") === "on") result.stopped = "kill switch is on";
   else if (ledger.getState("halted") === "on") result.stopped = "the desk is halted";
 
   const runId = ledger.startRun(cls.kind, `day after ${day}`);
@@ -153,7 +208,11 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     .flatMap((recipe) =>
       [...bars]
         .filter(([, series]) => series.at(-1)?.date === day)
-        .map(([symbol, series]) => runSetup(symbol, series, recipe)),
+        .map(([symbol, series]) =>
+          cls.dollarFloor
+            ? standInSetup(symbol, series, recipe)
+            : cryptoSetup(symbol, series, recipe, config),
+        ),
     )
     .filter((i) => i !== null)
     .sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol));
@@ -198,6 +257,16 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     }
     budget--;
     symbolsToday.add(proposal.symbol);
+    // The bars and recipe it was drawn from, so `desk replay` can show it again (stand-ins: with the
+    // share floor off, as standInSetup ran it).
+    const recipe = champions.find((r) => r.id === idea.recipeId);
+    const series = bars.get(proposal.symbol);
+    if (recipe && series)
+      ledger.saveSnapshot(
+        proposal.id,
+        cls.dollarFloor ? { ...recipe, genes: { ...recipe.genes, minAvgVolume: 0 } } : recipe,
+        series,
+      );
     const verb = proposal.side === "long" ? "BUY" : "SELL SHORT";
     const stands = cls.names.get(proposal.symbol);
     const text = [
@@ -210,6 +279,12 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
       cls.footer,
     ].join("\n");
     result.ideas.push({ proposal, quantity, riskDollars: quantity * perUnit, text });
+  }
+  // The strategy panel's count, once every champion has logged its view of the day.
+  const all = ledger.proposals();
+  for (const idea of result.ideas) {
+    const row = ledger.proposal(idea.proposal.id);
+    if (row) idea.text = `${idea.text}\n${panelLine(all, row)}`;
   }
   ledger.finishRun(
     runId,

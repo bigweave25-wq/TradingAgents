@@ -123,7 +123,7 @@ export async function recapNote(ai: AiDesk, graded: readonly GradedRow[]): Promi
     .join("\n");
   const text = await ai.write(
     "chief",
-    "You are the Chief of a small paper day-trading desk, writing the evening recap. In three short sentences: how the day's ideas did, what stood out, and one thing to watch tomorrow. Results are graded worst-case in R (multiples of the planned risk).",
+    "You are Helm, the Captain of a small paper day-trading desk, writing the evening recap. In three short sentences: how the day's ideas did, what stood out, and one thing to watch tomorrow. Results are graded worst-case in R (multiples of the planned risk).",
     `Today's graded ideas:\n${rows}`,
   );
   return text ? `${draftLabel("chief")}, recap: ${text}` : null;
@@ -148,7 +148,7 @@ export async function chiefMemo(
 ): Promise<string | null> {
   const text = await ai.write(
     "chief",
-    "You are the Chief of a small paper trading desk, writing the owner's one-page weekly memo. Sections: how the desk is running, progress to the 50-trade gate, what the league, the self-review and the specialists' votes showed, what the owner's taps suggest (kindly), and at most three things that need the owner. Plain words, short. Anything that costs money, changes a rule or touches real trading is the owner's call; say so.",
+    "You are Helm, the Captain of a small paper trading desk, writing the owner's one-page weekly memo. Sections: how the desk is running, progress to the 50-trade gate, what the league, the self-review and the specialists' votes showed, what the owner's taps suggest (kindly), and at most three things that need the owner. Plain words, short. Anything that costs money, changes a rule or touches real trading is the owner's call; say so.",
     [
       `Health: ${JSON.stringify(health)}`,
       `League calls this week:\n${changes.map((c) => `${c.name} ${c.action}: ${c.reason}`).join("\n") || "none"}`,

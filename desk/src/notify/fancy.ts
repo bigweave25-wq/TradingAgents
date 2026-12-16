@@ -2,8 +2,10 @@
 // buttons under it (the three tap buttons, then Open card and Details). The numbers a beginner acts on
 // come first, one per line. Paper only: nothing here can trade.
 
+import { clockLabel } from "../core/clock.ts";
 import type { Outcome, Proposal } from "../core/types.ts";
 import type { LikelyRange } from "../engine/range.ts";
+import type { OrderTicket } from "../exec/ticket.ts";
 import { type Button, type Buttons, CAPTION_MAX } from "./telegram.ts";
 
 /** Escapes text for Telegram HTML. */
@@ -13,7 +15,10 @@ export const html = (s: string) =>
 const usd = (x: number) => `$${x.toFixed(2)}`;
 
 export interface CaptionInput {
-  p: Pick<Proposal, "symbol" | "side" | "agent" | "entryLow" | "entryHigh" | "target1" | "stop" | "why">;
+  p: Pick<
+    Proposal,
+    "symbol" | "side" | "agent" | "entryLow" | "entryHigh" | "target1" | "stop" | "why" | "anchor"
+  >;
   /** The 1-10 score, shown as given. */
   score: number;
   /** Marks the score rough: too few graded trades behind it yet. */
@@ -24,8 +29,8 @@ export interface CaptionInput {
   hold?: string;
   /** The day's top pick: a gold line leads the caption. */
   top?: boolean;
-  /** The top pick's ready-made bracket, sized by the Risk Desk, to enter by hand before the open. */
-  bracket?: { shares: number } | undefined;
+  /** The top pick's ticket, written out as its brackets to enter by hand before the open. */
+  ticket?: CardTicket | undefined;
   /** A private warning shown above the hold line, e.g. a wash-sale note. */
   warn?: string | undefined;
 }
@@ -41,7 +46,7 @@ export const scoreText = (score: number) => (Number.isInteger(score) ? String(sc
  *   🛑 Out at $187.00
  * then the range, why, and hold. The why is shortened so the whole caption fits Telegram's limit.
  */
-export function alertCaption({ p, score, range, hold, rough, top, warn, bracket }: CaptionInput): string {
+export function alertCaption({ p, score, range, hold, rough, top, warn, ticket }: CaptionInput): string {
   const long = p.side === "long";
   const head = `${long ? "🟢" : "🟣"} <b>${html(p.symbol)} · ${long ? "BUY" : "SHORT"}</b> · score <b>${scoreText(score)}/10</b>${rough ? " (rough)" : ""}`;
   const lines = [
@@ -52,7 +57,7 @@ export function alertCaption({ p, score, range, hold, rough, top, warn, bracket 
     `🛑 Out at <b>${usd(p.stop)}</b>`,
   ];
   if (range) lines.push(`📏 Likely ${range.days}-day range ${usd(range.low)}–${usd(range.high)}`);
-  if (bracket && bracket.shares > 0) lines.push(...bracketLines(p, bracket.shares));
+  if (ticket && ticket.quantity > 0) lines.push(...bracketLines(ticket));
   const tail = [...(warn ? [html(warn)] : []), `⏰ ${html(hold ?? "Day trade")} · paper only`];
   const why = p.why.replace(/\s+/g, " ").trim();
   const fixed = [...lines, "💡 <i></i>", ...tail].join("\n").length;
@@ -85,20 +90,63 @@ export function alertButtons(taps: Button[], link: string | null): Buttons {
   return [taps, linkRow(link)];
 }
 
+/** The ticket fields the card writes out. */
+export type CardTicket = Pick<
+  OrderTicket,
+  "side" | "quantity" | "entry" | "stop" | "targets" | "plan" | "timeLimit"
+>;
+
+/** Plan fields a broker bracket reproduces, as the IBKR bridge checks (broker/ibkr_bridge/orders.py). */
+function notABracket(plan: CardTicket["plan"]): string | null {
+  if (!plan) return null;
+  if (plan.anchor) return `it enters ${plan.anchor === "open" ? "at the open" : "on a pullback"}`;
+  if (plan.exit) return `it exits by ${plan.exit === "trail" ? "a trailing stop" : "time"}`;
+  if (plan.gapHalf) return "it trades half size when the stock gaps";
+  return null;
+}
+
 /**
- * A bracket order written out for the top pick, to type into your own broker before 7:30 AM MT so the
- * exits run while you're at work. Text only: the desk sends nothing to any broker. The whole position
- * comes off at target 1 (the paper plan sells half there; one target is simpler to leave running).
+ * The owner's rule for a real account: at most this percent of it in one trade (the IBKR bridge's
+ * `max_pct_of_netliq_per_ticket`, broker/ibkr_bridge/settings.py).
  */
-export function bracketLines(
-  p: Pick<Proposal, "side" | "entryLow" | "entryHigh" | "target1" | "stop">,
-  shares: number,
-): string[] {
-  const long = p.side === "long";
+export const OWN_ACCOUNT_PCT_PER_TRADE = 10;
+
+/**
+ * The top pick's ticket written out as the orders to type into your own broker before 7:30 AM MT, so
+ * the exits run while you're at work. Built from the ticket itself, so its orders are the ticket's: a
+ * stop-limit entry from the near end of the range to the far end, and one bracket per half, each with
+ * its own target and the shared stop. The shares are the paper ticket's, sized for the desk's paper
+ * account, not for yours; the card says so and gives the per-trade cap to size it down by (the IBKR
+ * bridge cuts its own orders to its caps the same way). Text only: the desk sends nothing to any broker.
+ *
+ * The entry is a stop-limit, the way the paper engine grades it: a buy starts once price trades up to the
+ * near end of the range, and never above the far end. A plain limit would fill on a gap down through the
+ * stop, and the stop would then fire at once. The order can't see the open, so a line says to cancel it
+ * if the stock opens past the far end (the paper engine counts that as expired). Plans that enter at the
+ * open or on a pullback, and the other shapes a bracket can't play, get no bracket.
+ */
+export function bracketLines(t: CardTicket): string[] {
+  const long = t.side === "long";
+  const skip = notABracket(t.plan);
+  if (skip)
+    return [`🕖 No hand bracket for this one: ${skip}, which a bracket order can't do. Use the ticket.`];
+  const near = long ? t.entry.low : t.entry.high;
+  const far = long ? t.entry.high : t.entry.low;
+  const open = long ? "BUY" : "SELL SHORT";
+  const close = long ? "SELL" : "BUY";
+  // One bracket per half with shares in it, as the bridge sends them (a 1-share ticket is one bracket).
+  const halves = t.targets.filter((x) => x.quantity > 0);
+  const n = halves.length;
+  const value = `$${Math.round(t.quantity * far).toLocaleString("en-US")}`;
+  const pct = OWN_ACCOUNT_PCT_PER_TRADE;
   return [
-    "🕖 <b>Set before 7:30 AM MT</b> (bracket, Day):",
-    long
-      ? `BUY ${shares} LIMIT ${usd(p.entryHigh)} · take profit SELL LIMIT ${usd(p.target1)} · stop loss SELL STOP ${usd(p.stop)}`
-      : `SELL SHORT ${shares} LIMIT ${usd(p.entryLow)} · take profit BUY LIMIT ${usd(p.target1)} · stop loss BUY STOP ${usd(p.stop)}`,
+    `🕖 <b>Set before 7:30 AM MT</b> (${n === 1 ? "1 bracket" : `${n} brackets`}, Day):`,
+    `⚠️ ${t.quantity} shares (${value}) is the paper ticket's size, not yours: put at most ${pct}% of your own account in one trade (${pct}% of it divided by ${usd(far)} a share, split between the brackets).`,
+    ...halves.map(
+      (x, i) =>
+        `${n > 1 ? `${i + 1}) ` : ""}${open} ${x.quantity} STOP LIMIT stop ${usd(near)} limit ${usd(far)} · take profit ${close} LIMIT ${usd(x.price)} · stop loss ${close} STOP ${usd(t.stop)}`,
+    ),
+    long ? `Cancel it if it opens above ${usd(far)}.` : `Cancel it if it opens below ${usd(far)}.`,
+    `Flat by ${clockLabel(t.timeLimit.outBy)} ${html(t.timeLimit.timezone)}: cancel what's left and close.`,
   ];
 }

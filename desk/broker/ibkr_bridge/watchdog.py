@@ -1,4 +1,5 @@
-"""The out-by watchdog: `python -m ibkr_bridge watchdog --send`, run by its own systemd timer at 15:50 ET.
+"""The out-by watchdog: `python -m ibkr_bridge watchdog --send`, run by its own systemd timer at 15:50 ET
+(and 12:50 ET, which only acts on a 1 PM early-close day; see when_to_act).
 
 It does not trust the bridge to be alive. It connects on its own client id and looks at IBKR directly:
 the bridge's open orders (IBKR shows those to every client), the account's positions, and today's bridge
@@ -18,7 +19,9 @@ bridge traded today). If any of those stocks is still held, or a bridge order is
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
+from . import calendar as cal
 from .close import close_ticket
 from .lock import AlreadyRunning, single_bridge
 from .model import AtIbkr, of_ticket, parse_ref, shares_held
@@ -56,8 +59,32 @@ def still_open(at_ibkr: AtIbkr, holdings: dict[str, float], today: dict[str, str
     return out
 
 
-def run_watchdog(settings, state, session, account_of, connect, notify, *, send: bool) -> int:
+def when_to_act(session: str, now: datetime | None) -> tuple[bool, bool, str]:
+    """(look, may_close, why) for the watchdog at `now`. The timer starts it at 12:50 and 15:50 ET each
+    weekday: it acts from 10 minutes before the close (5 minutes after the out-by time), so at 12:50 on a
+    1 PM early-close day and at 15:50 on a normal day; earlier it does nothing. Once the market is closed,
+    or on a holiday, it only warns: a close order would wait for the next open anyway. `now` None: always
+    act (a test, or a caller that has already decided)."""
+    if now is None:
+        return True, True, ""
+    from_ny = cal.watchdog_from(session)
+    if from_ny is None:
+        return True, False, f"the market is closed today ({cal.holiday(session)}): warning only"
+    ny = now.astimezone(cal.NY).time()
+    if ny < from_ny:
+        return False, False, f"not yet: on {session} the watchdog acts from {from_ny:%H:%M} ET"
+    if ny >= cal.close_ny(session):
+        return True, False, "the market has closed: warning only; the bridge closes it at the next open"
+    return True, True, ""
+
+
+def run_watchdog(settings, state, session, account_of, connect, notify, *, send: bool,
+                 now: datetime | None = None) -> int:
     """`connect(client_id, readonly)` returns a broker; `account_of(broker)` the checked account."""
+    look, may_close, why = when_to_act(session, now)
+    if not look:
+        print(f"Watchdog: {why}.")
+        return 0
     mode = settings["mode"].upper()
     ids = settings.client_ids()
     today = {r["ticket_id"]: r["symbol"] for r in state.rows(session) if r["status"] != "skipped"}
@@ -70,9 +97,9 @@ def run_watchdog(settings, state, session, account_of, connect, notify, *, send:
         print("Watchdog: every bridge ticket is flat with no live orders.")
         return 0
     lines = "\n- ".join(x.describe() for x in open_now)
-    print(f"Watchdog: still open:\n- {lines}")
-    notify(f"[{mode} IBKR] WATCHDOG: still open after the out-by time:\n- {lines}")
-    if not (send and settings["watchdog"]["flatten"]):
+    print(f"Watchdog: still open:\n- {lines}" + (f"\n({why})" if why else ""))
+    notify(f"[{mode} IBKR] WATCHDOG: still open after the out-by time:\n- {lines}" + (f"\n({why})" if why else ""))
+    if not (send and settings["watchdog"]["flatten"] and may_close):
         return 0
     try:
         lock = single_bridge(settings.path("state_db").with_suffix(".lock"))

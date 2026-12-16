@@ -20,6 +20,10 @@ export interface DeskState {
   alertsToday: number;
   /** Moonshot alerts today, which have their own budget (counted apart from `alertsToday`). */
   moonshotsToday?: number;
+  /** Intraday alerts today (pre-market and in-session), also in `alertsToday`: their share (flow/state.ts). */
+  intradayAlertsToday?: number;
+  /** Names the budget `alertsToday` counts against in the watch-only reason, e.g. "intraday". */
+  budgetName?: string;
   /** Positions in the stock account carried over from earlier sessions (multi-day holds still on). */
   openTrades: number;
   /**
@@ -51,7 +55,7 @@ export interface DeskState {
    */
   openDayTrades?: Set<string>;
   killSwitch: boolean;
-  /** Set when the account fell `drawdownHaltPct` from its high; only `desk resume` clears it. */
+  /** Set when the account fell `drawdownHaltPct` from its high; only `resume --halt` clears it. */
   halted: boolean;
 }
 
@@ -83,13 +87,24 @@ export function shortsOff(config: Pick<DeskConfig, "shorts">): string | null {
     : "shorts are off (desk.json shorts.enabled)";
 }
 
+/**
+ * The config with the live shorts switch taken out, for research and shadow grading. `shorts.enabled`
+ * false stops shorts from reaching the phone or a ticket; the lab, backtests, the league and the
+ * council's shadow record keep testing and grading shorts exactly as with shorts on.
+ */
+export function withoutShortsSwitch<T extends Pick<DeskConfig, "shorts">>(config: T): T {
+  if (config.shorts === undefined) return config;
+  const { shorts: _live, ...rest } = config;
+  return rest as T;
+}
+
 /** Why the whole desk is watch-only right now, or null. Checked before any single trade. */
 export function deskStop(state: DeskState, config: DeskConfig): string | null {
   const r = config.risk;
   const base = config.account.size;
   if (state.killSwitch) return "the kill switch is on";
   if (state.halted)
-    return `the paper account fell ${pct(r.drawdownHaltPct)} from its high; run "desk resume" to restart`;
+    return `the paper account fell ${pct(r.drawdownHaltPct)} from its high; run "resume --halt" on the desk after a review`;
   if (
     state.peakEquity > 0 &&
     (state.peakEquity - state.equity) / state.peakEquity >= r.drawdownHaltPct / 100
@@ -103,7 +118,7 @@ export function deskStop(state: DeskState, config: DeskConfig): string | null {
   if (state.lossesToday >= r.maxLossesPerDay) return `${state.lossesToday} losing trades today`;
   if (state.pause) return state.pause;
   if (state.alertsToday >= r.maxAlertsPerDay)
-    return `the daily budget of ${r.maxAlertsPerDay} alerts is spent`;
+    return `the daily budget of ${r.maxAlertsPerDay} ${state.budgetName ? `${state.budgetName} ` : ""}alerts is spent`;
   return null;
 }
 
@@ -189,9 +204,19 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays
  * its own price and volume floors, and its own daily budget in place of the normal one.
  */
 export function ruleMoonshot(p: Proposal, state: DeskState, config: DeskConfig): RiskRuling {
-  const m = config.moonshot;
-  if (!m)
+  const view = moonshotView(state, config);
+  if (!view)
     return { approved: false, shares: 0, riskDollars: 0, vetoes: ["moonshots are off"], watchOnly: null };
+  return rule(p, view.state, view.config);
+}
+
+/** The state and limits a moonshot is ruled on: its own risk, price, volume and alert budget. */
+export function moonshotView(
+  state: DeskState,
+  config: DeskConfig,
+): { state: DeskState; config: DeskConfig } | null {
+  const m = config.moonshot;
+  if (!m) return null;
   const risk = {
     ...config.risk,
     riskPerTradePct: m.riskPerTradePct,
@@ -201,5 +226,5 @@ export function ruleMoonshot(p: Proposal, state: DeskState, config: DeskConfig):
   };
   // Moonshots have their own small budget: the day-trade cap counts morning plans and intraday ideas.
   const { openDayTrades: _day, ...rest } = state;
-  return rule(p, { ...rest, alertsToday: state.moonshotsToday ?? 0 }, { ...config, risk });
+  return { state: { ...rest, alertsToday: state.moonshotsToday ?? 0 }, config: { ...config, risk } };
 }

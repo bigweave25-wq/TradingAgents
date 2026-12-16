@@ -6,7 +6,7 @@ import type { Ledger, ProposalRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Outcome } from "../core/types.ts";
 import type { MinuteBarsProvider } from "../data/alpaca.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
-import { gradeHold } from "../engine/grade.ts";
+import { type Costs, gradeHold } from "../engine/grade.ts";
 import { gradeMinutes } from "../engine/gradeMinutes.ts";
 import { deskState } from "./state.ts";
 
@@ -76,8 +76,9 @@ export async function review(
       worst = graded;
       best = { ...graded, order: "best" };
     } else {
-      worst = gradeHold(p.id, p, after, config.costs, "worst", hold);
-      best = gradeHold(p.id, p, after, config.costs, "best", hold);
+      const costs = gradingCosts(p.symbol, config);
+      worst = gradeHold(p.id, p, after, costs, "worst", hold);
+      best = gradeHold(p.id, p, after, costs, "best", hold);
     }
     ledger.saveOutcome(worst);
     ledger.saveOutcome(best);
@@ -88,6 +89,7 @@ export async function review(
   const drawdown = state.peakEquity > 0 ? (state.peakEquity - state.equity) / state.peakEquity : 0;
   if (drawdown >= config.risk.drawdownHaltPct / 100 && ledger.getState("halted") !== "on") {
     ledger.setState("halted", "on");
+    ledger.logSafety("desk", `drawdown halt on: ${(drawdown * 100).toFixed(1)}% below the high`);
     result.halted = true;
   }
   return result;
@@ -108,7 +110,7 @@ async function gradeAfterAlert(
     const after = all.filter((m) => new Date(m.t).getTime() >= from);
     const outBy = zonedInstant(session, outByFor(session, config.outBy, config.timezone), config.timezone);
     return (
-      gradeMinutes(p.id, p, after, outBy, config.costs) ?? {
+      gradeMinutes(p.id, p, after, outBy, gradingCosts(p.symbol, config)) ?? {
         proposalId: p.id,
         order: "worst",
         tradeDate: session,
@@ -122,4 +124,11 @@ async function gradeAfterAlert(
   } catch (error) {
     return `${p.symbol}: ${(error as Error).message}`;
   }
+}
+
+/** The desk's costs for grading one idea: crypto (a pair like "BTC/USD") pays no per-order stock minimum. */
+export function gradingCosts(symbol: string, config: Pick<DeskConfig, "costs">): Costs {
+  if (!symbol.includes("/") || !config.costs.commissionMinPerOrder) return config.costs;
+  const { commissionMinPerOrder: _stocksOnly, ...rest } = config.costs;
+  return rest;
 }

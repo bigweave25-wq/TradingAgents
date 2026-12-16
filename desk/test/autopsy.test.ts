@@ -32,16 +32,22 @@ test("each grade records how far price went for and against the trade, in R", ()
   );
 });
 
-test("half size on a gapper halves the R and the dollars, only when it opened past the range", () => {
+test("half size on a gapper halves the R and the dollars, only when it opened inside the range past its near end", () => {
   const b = bar("d", 100.4, 101, 100.2, 100.8);
   const full = gradeDay("p", LONG, b, NO_COST);
   const half = gradeDay("p", { ...LONG, gapHalf: true }, b, NO_COST);
   assert.equal(half.r, full.r / 2);
   assert.equal(half.pnl, full.pnl / 2);
-  const inside = bar("d", 99.8, 101, 99.5, 100.8);
+  // Opened below the range and rose into it: no gap, full size.
+  const below = bar("d", 99.8, 101, 99.5, 100.8);
   assert.equal(
-    gradeDay("p", { ...LONG, gapHalf: true }, inside, NO_COST).r,
-    gradeDay("p", LONG, inside, NO_COST).r,
+    gradeDay("p", { ...LONG, gapHalf: true }, below, NO_COST).r,
+    gradeDay("p", LONG, below, NO_COST).r,
+  );
+  // Past the far end the trade is skipped, half size or not.
+  assert.equal(
+    gradeDay("p", { ...LONG, gapHalf: true }, bar("d", 101, 102, 100.8, 101.5), NO_COST).status,
+    "expired",
   );
 });
 
