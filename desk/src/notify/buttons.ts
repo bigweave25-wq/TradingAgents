@@ -27,6 +27,11 @@ const ALERT_BUTTONS: Button[] = [
   ["Kill switch", "kill"],
 ];
 const KILL: [string, string] = ["Kill switch", "kill"];
+/**
+ * The desk's kill switch stops alerts, but it does not reach the IBKR bridge (a separate program with its
+ * own Telegram bot). Every kill reply says so.
+ */
+export const BRIDGE_KILL_LINE = "IBKR orders: send /stop to the bridge bot.";
 const KILLED: [string, string] = ["Kill switch is ON", "done"];
 
 const OFFSET_KEY = "telegram_offset";
@@ -220,7 +225,7 @@ async function handleTap(
         message.message_id,
         withLinks(message, [["✓ Paper traded", "done"], KILL]),
       );
-      await bot.answerTap(tap.id, `Logged: you paper traded ${symbol}. Nothing is ordered.`);
+      await bot.answerTap(tap.id, `Logged: you paper traded ${symbol}. Your tap places no order.`);
       {
         const ask = await bot.send(
           chatId,
@@ -260,7 +265,7 @@ async function handleTap(
       await bot.answerTap(tap.id, "Kill switch ON. No more alerts.");
       await bot.send(
         chatId,
-        'KILL SWITCH ON. The desk sends no alerts until you run "npm run desk -- resume" on the desk, after a look at what went wrong.',
+        `KILL SWITCH ON. The desk sends no alerts until you run "npm run desk -- resume" on the desk, after a look at what went wrong.\n${BRIDGE_KILL_LINE}`,
       );
       return `KILL SWITCH ON from your phone (alert ${symbol})`;
     default:
@@ -275,7 +280,10 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
   const text = (m.text ?? "").trim();
   if (/^\/kill(@\w+)?$/i.test(text)) {
     ledger.setState("kill_switch", "on");
-    await bot.send(chatId, 'KILL SWITCH ON. No alerts until you run "npm run desk -- resume" on the desk.');
+    await bot.send(
+      chatId,
+      `KILL SWITCH ON. No alerts until you run "npm run desk -- resume" on the desk.\n${BRIDGE_KILL_LINE}`,
+    );
     return "KILL SWITCH ON from your phone (/kill)";
   }
   const command = /^\/(ask|watch|unwatch|watchlist|help)(?:@\w+)?(?:\s+(.*))?$/i.exec(text);

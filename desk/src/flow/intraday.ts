@@ -5,18 +5,22 @@ import { isTradingDay, outByFor, wallClock, zonedInstant } from "../core/calenda
 import { completedBars, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
-import type { LiveQuote } from "../data/alpaca.ts";
+import type { LiveQuote, MinuteBarsProvider } from "../data/alpaca.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { savedSector } from "../data/sec.ts";
 import { inPlay, inPlayTag } from "../engine/inPlay.ts";
 import { runSetup } from "../engine/setups.ts";
 import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { PaperAdapter } from "../exec/paper.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
+import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
 import { type Regime, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { budgetOnly, highConvictionExtra, issueAlert, memoProvider } from "./morning.ts";
+import { holdsOf } from "./review.ts";
 import { isBenched } from "./selfReview.ts";
 import { deskState } from "./state.ts";
+import { type ClosedToday, closedToday, withClosedToday } from "./today.ts";
 
 /** A quote older than this is not used: the free feed can go quiet on a thin name. */
 const STALE_MINUTES = 30;
@@ -61,6 +65,8 @@ export async function intradayScan(opts: {
   ai?: Pick<IvanOptions, "apiKey" | "create" | "budget">;
   /** The moonshot recipe and Mo's latest short list. */
   moonshot?: { recipe: Recipe; symbols: readonly string[] };
+  /** Minute bars, to settle today's alerts so far before the Risk Desk rules (flow/today.ts). */
+  minutes?: MinuteBarsProvider;
 }): Promise<IntradayResult> {
   const { ledger, config } = opts;
   const now = opts.now ?? new Date();
@@ -137,8 +143,29 @@ export async function intradayScan(opts: {
     const spy = daily.get(config.regime.symbol);
     result.regime = spy ? regimeOn(config.regime.symbol, spy, config.regime.days, session) : null;
   }
-  const state = deskState(ledger, config, session, now);
+  // Today's alerts that are already over (the whole position out, or an entry that expired) count now, not
+  // only after the evening review: the daily stop, the 2-losses rule, no re-entry after a stop and the
+  // day-trade cap have to work during the session.
+  let closed: ClosedToday[] = [];
+  if (!preMarket && opts.minutes) {
+    const settled = await closedToday(ledger, config, session, today, now, opts.minutes);
+    closed = settled.closed;
+    for (const e of settled.skipped) result.dataErrors.push(`today's result unknown: ${e}`);
+  }
+  const holdOf = holdsOf(opts.recipes);
+  const state = withClosedToday(deskState(ledger, config, session, now, holdOf), closed);
   if (result.regime) state.trend = result.regime.trend;
+  // Open positions, for the linked-trade check: carried multi-day trades and today's alerts so far.
+  const held: Position[] = [
+    ...carriedPositions(ledger, session, holdOf),
+    ...todaysPositions(ledger, session),
+  ];
+  const { bars: linkBars, errors } = await withOpenBars(daily, held, async (s) =>
+    completedBars(await provider.dailyBars(s), now),
+  );
+  result.dataErrors.push(...errors);
+  const linked = (p: Proposal) =>
+    linkedTo(p, held, linkBars, (s) => savedSector(ledger, s), config.risk.maxCorrelation);
   const runId = ledger.startRun("intraday", `${phase} after ${session}`);
   const spottedAt = wallClock(now, tz);
 
@@ -216,7 +243,8 @@ export async function intradayScan(opts: {
     const ruling = c.moonshot ? ruleMoonshot(proposal, state, config) : rule(proposal, state, config);
     result.watchOnly ??= ruling.watchOnly;
     const mood = result.regime ? regimeVeto(proposal.side, result.regime, state.longsToday ?? 0) : null;
-    if (!c.moonshot && !ruling.approved && !mood && budgetOnly(ruling)) {
+    const link = linked(proposal);
+    if (!c.moonshot && !ruling.approved && !mood && !link && budgetOnly(ruling)) {
       const ctx = {
         ledger,
         config,
@@ -240,12 +268,14 @@ export async function intradayScan(opts: {
           recipe: c.recipe,
         });
         state.alertsToday++;
+        state.openDayTrades?.add(proposal.id);
+        held.push(proposal);
         continue;
       }
     }
-    if (!ruling.approved || mood) {
+    if (!ruling.approved || mood || link) {
       ledger.addProposal(proposal, ruling.shares, "vetoed");
-      const reasons = [...ruling.vetoes, ...(mood ? [mood] : [])];
+      const reasons = [...ruling.vetoes, ...(mood ? [mood] : []), ...(link ? [link] : [])];
       ledger.addVerdict({
         proposalId: proposal.id,
         by: "risk-desk",
@@ -279,7 +309,11 @@ export async function intradayScan(opts: {
       },
     );
     if (c.moonshot) state.moonshotsToday = (state.moonshotsToday ?? 0) + 1;
-    else state.alertsToday++;
+    else {
+      state.alertsToday++;
+      state.openDayTrades?.add(proposal.id);
+    }
+    held.push(proposal);
   }
   ledger.finishRun(
     runId,

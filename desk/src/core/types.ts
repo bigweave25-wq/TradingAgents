@@ -208,6 +208,11 @@ export interface RiskLimits {
   weeklyStopPct: number;
   maxAlertsPerDay: number;
   maxOpenTrades: number;
+  /**
+   * Day trades (morning plans and intraday ideas) open at once: alerted today and not yet finished.
+   * Missing means DEFAULT_MAX_OPEN_DAY_TRADES (2, blueprint.md). Moonshots keep their own budget.
+   */
+  maxOpenDayTrades?: number;
   /** Linked trades (risk/linked.ts): refuse a new trade that moves this closely with an open one (default 0.8). */
   maxCorrelation?: number;
   maxPositionPct: number;
@@ -336,6 +341,8 @@ export interface AiSettings {
   model: string;
   /** The seats go quiet for the rest of the month once this much is spent. */
   monthlyBudgetUsd: number;
+  /** The seats go quiet for the rest of the day (UTC) once this much is spent that day. Default 20. */
+  dailyBudgetUsd?: number;
   /** Dollars per million tokens, for the spend record and the estimate. */
   prices: { inputPerMTok: number; outputPerMTok: number };
   /** Switch single seats off (true or absent means on, once the key is set). */

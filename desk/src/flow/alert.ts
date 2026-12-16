@@ -84,11 +84,16 @@ export function formatAlert(
       : checks.spottedAt
         ? " Kept apart from the money gate until intraday ideas show a record."
         : "";
+  // The IBKR bridge (desk/broker) trades the morning plans, on its paper account; nothing places the rest.
+  const paper =
+    !checks.spottedAt && (checks.bucket ?? "core") === "core"
+      ? "Paper only: the desk places no order. If the IBKR bridge is running, it places this plan on an IBKR paper account."
+      : "Paper only: nothing is ordered.";
   const footer = checks.preMarket
-    ? `For today's regular session only, from the opening bell until the out-by time. Enter only if it trades ${long ? "up" : "down"} into the range after the open; if it opens past ${far}, skip it.${gateNote} Paper only: nothing is ordered.`
+    ? `For today's regular session only, from the opening bell until the out-by time. Enter only if it trades ${long ? "up" : "down"} into the range after the open; if it opens past ${far}, skip it.${gateNote} ${paper}`
     : checks.spottedAt
-      ? `For today only, until the out-by time. Enter only if it trades ${long ? "up" : "down"} into the range from here; if it is already past ${far}, skip it.${gateNote} Paper only: nothing is ordered.`
-      : `For ${dayLabel(session)} only (planned from ${dayLabel(p.basedOn)}'s close). If it opens past ${far}, this alert has expired.${gateNote} Paper only: nothing is ordered.`;
+      ? `For today only, until the out-by time. Enter only if it trades ${long ? "up" : "down"} into the range from here; if it is already past ${far}, skip it.${gateNote} ${paper}`
+      : `For ${dayLabel(session)} only (planned from ${dayLabel(p.basedOn)}'s close). If it opens past ${far}, this alert has expired.${gateNote} ${paper}`;
   return [
     ...header,
     `${long ? "BUY" : "SELL SHORT"} ${p.symbol} between ${usd(p.entryLow)} and ${usd(p.entryHigh)}`,

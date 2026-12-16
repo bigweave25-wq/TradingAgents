@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,7 +8,14 @@ import { Ledger, type TicketRow } from "../src/core/db.ts";
 import type { Bar, DeskConfig, ExecutionSettings, Proposal } from "../src/core/types.ts";
 import { gradeDay } from "../src/engine/grade.ts";
 import { type ExecutionAdapter, NotPaperError, requirePaper } from "../src/exec/adapter.ts";
-import { fileTicket, gateScore, settleTickets } from "../src/exec/engine.ts";
+import {
+  fileTicket,
+  gateKey,
+  gateScore,
+  readGateVerdict,
+  saveGateVerdicts,
+  settleTickets,
+} from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
 import { buildTicket, copyTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
 import { morningScan } from "../src/flow/morning.ts";
@@ -257,6 +264,38 @@ test("the money gate needs 50 filled paper trades, positive R, a small drawdown 
     gateScore(rows, withConfig({ sizing: "risk", gateTrades: 100 })).missing[0],
     "50 more filled paper trades",
   );
+});
+
+test("the gate verdict is the full test, not the trade count, and is saved per bucket in the ledger", () => {
+  const flatSpy = series(120, () => 400);
+  // 50 filled trades, every one a small loser: enough trades, but no edge.
+  const losers = Array.from({ length: 50 }, (_, i) => settledRow(i + 1, -0.1, -5));
+  const intraday = Array.from({ length: 3 }, (_, i) => {
+    const row = settledRow(200 + i, 0.4, 20);
+    return { ...row, ticket: { ...row.ticket, proposalId: `${row.ticket.proposalId}~intraday` } };
+  });
+  const saved = new Map<string, string>();
+  const ledger = {
+    tickets: () => [...losers, ...intraday],
+    setState: (k: string, v: string) => void saved.set(k, v),
+    getState: (k: string) => saved.get(k) ?? null,
+  };
+  const verdicts = saveGateVerdicts(ledger, CONFIG, flatSpy, new Date("2024-07-02T20:00:00Z"));
+  assert.equal(verdicts.core.trades, 50);
+  assert.equal(verdicts.core.passed, false, "50 losing trades must not pass the gate");
+  assert.ok(verdicts.core.avgR !== null && verdicts.core.avgR < 0);
+  assert.equal(verdicts.intraday.trades, 3, "intraday keeps its own verdict");
+  assert.equal(verdicts.intraday.passed, false);
+  const core = readGateVerdict(ledger, "core");
+  assert.deepEqual(
+    { passed: core?.passed, trades: core?.trades, avgR: core?.avgR, date: core?.date },
+    { passed: false, trades: 50, avgR: -0.1, date: "2024-07-02" },
+  );
+  assert.ok(saved.has(gateKey("moonshot")) && saved.has(gateKey("crypto")) && saved.has(gateKey("futures")));
+  // The league's bigger caps follow the full verdict, never the trade count alone.
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(cli, /gatePassed:\s*gate\.trades/);
+  assert.match(cli, /gatePassed: gate\.core\.passed/);
 });
 
 test("each alert files a paper ticket, shown on the alert, and the next scan scores it", async () => {

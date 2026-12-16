@@ -105,6 +105,8 @@ test("a strong challenger is suggested for promotion, never promoted", () => {
     notes.map((x) => [x.name, x.action]),
     [["ch3", "suggest promotion"]],
   );
+  assert.match(notes[0]?.reason ?? "", /The league decides/);
+  assert.doesNotMatch(notes[0]?.reason ?? "", /desk\/recipes/, "no file to edit: the league promotes");
   assert.equal(challenger.status, "challenger");
   assert.deepEqual(selfReview(ledger, [champ, challenger]), [], "suggested once");
 });

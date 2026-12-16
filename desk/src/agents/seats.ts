@@ -13,7 +13,9 @@ import type { AiSettings } from "../core/types.ts";
  *
  * All eight are off without ANTHROPIC_API_KEY, and the desk runs the same without them. With the key,
  * every call is priced from its token counts and added to the month's spend in the ledger; once the
- * month reaches `monthlyBudgetUsd` they stay quiet until the next month.
+ * month reaches `monthlyBudgetUsd` they stay quiet until the next month, and once a day reaches
+ * `dailyBudgetUsd` (default $20) they stay quiet until the next day (UTC). The phone gets one warning
+ * when the month passes 50% of its budget and one when it passes 80%.
  */
 export type SeatName =
   | "chief"
@@ -119,6 +121,7 @@ export const SEAT_NAMES = Object.keys(SEATS) as SeatName[];
 export const AI_DEFAULTS: AiSettings = {
   model: "claude-opus-5-5",
   monthlyBudgetUsd: 500,
+  dailyBudgetUsd: 20,
   prices: { inputPerMTok: 4, outputPerMTok: 20 },
 };
 
@@ -157,10 +160,21 @@ export interface Spend {
   total: number;
   calls: number;
   bySeat: Partial<Record<SeatName, number>>;
+  /** Spend by UTC day (YYYY-MM-DD), for the daily cap. */
+  byDay?: Record<string, number>;
 }
 
 const spendKey = (month: string) => `ai:spend:${month}`;
 const monthOf = (d: Date) => d.toISOString().slice(0, 7);
+const dayOf = (d: Date) => d.toISOString().slice(0, 10);
+
+/** The day's AI spend (UTC day), in dollars. */
+export function daySpend(ledger: Ledger, now = new Date()): number {
+  return monthSpend(ledger, now).byDay?.[dayOf(now)] ?? 0;
+}
+
+/** The shares of the month's budget at which the phone gets one warning each. */
+export const SPEND_WARN_AT = [0.5, 0.8] as const;
 
 export function monthSpend(ledger: Ledger, now = new Date()): Spend {
   const month = monthOf(now);
@@ -230,11 +244,49 @@ export class AiDesk {
     return (monthSpend(this.ledger, this.now()).bySeat.swarm ?? 0) >= cap;
   }
 
-  overBudget(): boolean {
+  overMonthlyBudget(): boolean {
     return monthSpend(this.ledger, this.now()).total >= this.settings.monthlyBudgetUsd;
   }
 
-  /** May this seat call now: key set, seat switched on, month under budget. */
+  /** The day's cap, in dollars. */
+  get dailyBudgetUsd(): number {
+    return this.settings.dailyBudgetUsd ?? AI_DEFAULTS.dailyBudgetUsd ?? 20;
+  }
+
+  overDailyBudget(): boolean {
+    return daySpend(this.ledger, this.now()) >= this.dailyBudgetUsd;
+  }
+
+  /** Over the month's budget or the day's: every seat stays quiet. */
+  overBudget(): boolean {
+    return this.overMonthlyBudget() || this.overDailyBudget();
+  }
+
+  /**
+   * The month's spend warning not sent yet: one when it passes 50% of the budget and one at 80%, each
+   * once a month. Changes nothing: call spendWarned(at) once the phone has it, so a warning that was
+   * never delivered comes again at the next run.
+   */
+  spendWarning(): { at: number; text: string } | null {
+    const spend = monthSpend(this.ledger, this.now());
+    const budget = this.settings.monthlyBudgetUsd;
+    if (!(budget > 0)) return null;
+    const sent = Number(this.ledger.getState(`ai:spendWarned:${spend.month}`) ?? 0);
+    const crossed = SPEND_WARN_AT.filter((at) => spend.total >= at * budget).at(-1);
+    if (crossed === undefined || crossed <= sent) return null;
+    return {
+      at: crossed,
+      text: `CHIEF: the AI seats have spent $${spend.total.toFixed(2)}, over ${Math.round(crossed * 100)}% of this month's $${budget} budget. They go quiet if it reaches the budget.`,
+    };
+  }
+
+  /** Marks this month's warning at `at` (0.5 or 0.8) as sent. */
+  spendWarned(at: number): void {
+    const key = `ai:spendWarned:${monthSpend(this.ledger, this.now()).month}`;
+    if (at > Number(this.ledger.getState(key) ?? 0)) this.ledger.setState(key, String(at));
+  }
+
+  /** May this seat call now: key set, seat switched on, month and day under budget. */
   allowed(seat: SeatName): boolean {
     if (seat === "swarm" && this.swarmOverBudget()) return false;
     return this.seatOn(seat) && !this.overBudget();
@@ -252,6 +304,11 @@ export class AiDesk {
     spend.total = Math.round((spend.total + cost) * 1_000_000) / 1_000_000;
     spend.calls += 1;
     spend.bySeat[seat] = Math.round(((spend.bySeat[seat] ?? 0) + cost) * 1_000_000) / 1_000_000;
+    const day = dayOf(this.now());
+    spend.byDay = {
+      ...spend.byDay,
+      [day]: Math.round(((spend.byDay?.[day] ?? 0) + cost) * 1_000_000) / 1_000_000,
+    };
     this.ledger.setState(spendKey(spend.month), JSON.stringify(spend));
   }
 

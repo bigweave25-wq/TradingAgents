@@ -239,13 +239,41 @@ test("the opening check runs once, in its window, only when there is a top pick"
   assert.equal(await openingCheck(ledger, deps, inWindow), null, "no top pick yet");
   saveTopPick(ledger, "2027-01-12", "p1");
   assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:00:00Z")), null, "too early");
-  assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:31:00Z")), null, "after the open");
   assert.equal(await openingCheck(ledger, deps, inWindow), "opening check sent: still good");
   assert.equal(sent.length, 1);
   assert.match(sent[0] ?? "", /ABC still good/);
   assert.match(sent[0] ?? "", /SPY \+0\.2% pre-market/);
   assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:25:00Z")), null, "once a day");
+  assert.equal(
+    await openingCheck(ledger, deps, new Date("2027-01-12T14:31:00Z")),
+    null,
+    "sent: nothing more",
+  );
   assert.ok(OPEN_CHECK.to < 9 * 60 + 30);
+  ledger.close();
+});
+
+test("an opening check that no run reached in its window says so once in the run log", async () => {
+  const ledger = new Ledger(":memory:");
+  ledger.addProposal(P, 10, "alerted");
+  const sent: string[] = [];
+  const deps = {
+    preMarket: async () => new Map<string, never>(),
+    dailyBars: async () => [],
+    send: async (t: string) => {
+      sent.push(t);
+    },
+  };
+  saveTopPick(ledger, "2027-01-12", "p1");
+  // 9:31 AM New York: the first run of the day came after the window.
+  const late = await openingCheck(ledger, deps, new Date("2027-01-12T14:31:00Z"));
+  assert.equal(
+    late,
+    "opening check missed: this run came at 9:31 AM New York, after the 9:15 to 9:29 AM window",
+  );
+  assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:46:00Z")), null, "said once");
+  assert.equal(await openingCheck(ledger, deps, new Date("2027-01-12T14:20:00Z")), null, "never sent late");
+  assert.equal(sent.length, 0, "nothing goes to the phone after the open");
   ledger.close();
 });
 

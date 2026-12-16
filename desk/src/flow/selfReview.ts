@@ -8,7 +8,7 @@ import { endProbation, PROBATION, probations, startProbation } from "./probation
 export const REVIEW_WINDOW = 20;
 /** A champion that falls this many R below its best live total is benched (the kill rule). */
 export const KILL_DRAWDOWN_R = 8;
-/** Graded ideas a challenger needs before the desk suggests promoting it. */
+/** Graded ideas a challenger needs before the self-review flags it as a promotion candidate. */
 export const PROMOTE_MIN = 30;
 
 export interface SelfReviewNote {
@@ -54,7 +54,8 @@ const fmt = (r: number) => `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`;
  *   average is back above zero. Benching only ever stops alerts, so it is safe to do automatically.
  * - a champion trading well below its own backtest (by more than two standard errors) is flagged.
  * - a challenger with 30+ filled ideas whose cautious floor is above zero and that beats the champion on
- *   the same side is suggested for promotion. Promotion is never automatic: a person edits the recipe.
+ *   the same side is flagged as a promotion candidate. Only the league promotes (lab/league.ts), on
+ *   Saturdays, and it checks this same forward record; a recipe file is never edited for it.
  * Each note is sent once, when the state changes.
  */
 export function selfReview(ledger: Ledger, recipes: readonly Recipe[]): SelfReviewNote[] {
@@ -138,7 +139,7 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[]): SelfRevi
           recipeId: r.id,
           name: r.name,
           action: "suggest promotion",
-          reason: `${rs.length} graded ideas at ${fmt(mine)}, cautious floor ${fmt(floor)}, ahead of the ${r.genes.side} champion. To promote it, set its status to champion in desk/recipes.`,
+          reason: `${rs.length} graded ideas at ${fmt(mine)}, cautious floor ${fmt(floor)}, ahead of the ${r.genes.side} champion. The league decides on Saturdays, from this same forward record; nothing to edit.`,
         });
       }
     }

@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { chiefHealth, healthLine, newWarnings, noteDataOutage } from "./agents/chief.ts";
+import { chiefHealth, healthLine, noteDataOutage, sendWarnings } from "./agents/chief.ts";
 import { lastMoonshots, moonshotRecipe, scoutMoonshots } from "./agents/moonshot.ts";
 import { writeRule } from "./agents/ruleWriter.ts";
 import { lastScout, type ScoutLead, scout, scoutText } from "./agents/scout.ts";
@@ -32,7 +32,7 @@ import { spottedIntraday } from "./core/buckets.ts";
 import { outByFor, zonedInstant } from "./core/calendar.ts";
 import { clockLabel, dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
-import { Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
+import { isRealFill, Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
 import { dataFetch, earningsFetch } from "./core/guard.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Proposal, Recipe } from "./core/types.ts";
@@ -58,7 +58,13 @@ import { libraryRecipes } from "./engine/library.ts";
 import { likelyRange } from "./engine/range.ts";
 import { runSetup } from "./engine/setups.ts";
 import type { TicketResult } from "./exec/adapter.ts";
-import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
+import {
+  type GateScore,
+  gateScore,
+  type SettleResult,
+  saveGateVerdicts,
+  settleTickets,
+} from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
 import { paperCosts } from "./exec/paperCosts.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
@@ -171,7 +177,7 @@ import { deskFeed } from "./report/feed.ts";
 import { journalFeed } from "./report/journal.ts";
 import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
-// lab. It never trades: you place every order yourself.
+// lab. The desk itself never places orders; the IBKR bridge (desk/broker) is a separate program.
 import { lessonsHtml } from "./report/lessons.ts";
 import { lastMonth, type MonthCard, monthCard, monthCardText } from "./report/monthCard.ts";
 import type { Review } from "./report/tradeScore.ts";
@@ -487,6 +493,7 @@ async function main(): Promise<number> {
       case "kill":
         ledger.setState("kill_switch", "on");
         console.log('Kill switch on: no alerts until you run "resume".');
+        console.log("IBKR orders: send /stop to the bridge bot.");
         return 0;
       case "resume":
         ledger.setState("kill_switch", "off");
@@ -844,11 +851,14 @@ async function sendToPhone(
     text: phoneText(ledger, a.proposalId, a.text),
   }));
   // Your own logged fills, for the wash-sale warning on new buys. Private: Telegram only.
-  const fillFacts = ledger.myFills().flatMap((fill) => {
-    const alert = ledger.alert(fill.alertId);
-    const p = alert ? ledger.proposal(alert.proposalId) : null;
-    return p ? [{ fill, symbol: p.symbol, side: p.side }] : [];
-  });
+  const fillFacts = ledger
+    .myFills()
+    .filter(isRealFill)
+    .flatMap((fill) => {
+      const alert = ledger.alert(fill.alertId);
+      const p = alert ? ledger.proposal(alert.proposalId) : null;
+      return p ? [{ fill, symbol: p.symbol, side: p.side }] : [];
+    });
   // One fetch of bars per symbol serves both the card and the caption.
   const bars = new Map<string, Promise<Bar[]>>();
   const inputFor = async (alert: Alert) => {
@@ -996,6 +1006,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
         : alpacaSnapshots(keys, symbols),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, budget: ai.budget("ivan") },
     adapter: paperAdapter(config),
+    minutes: alpacaMinutes(keys),
     ...(config.moonshot && moonList
       ? {
           moonshot: {
@@ -1058,7 +1069,8 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
       ? [{ parentId: d.recipeId, genes: d.best.genes, change: d.best.change, diagnosedTo: d.to }]
       : [],
   );
-  const gate = gateScore(ledger.tickets(), config, await spyBars(config));
+  // The full money gate (trades, average R, its floor, costs doubled, drawdown, SPY), saved per bucket.
+  const gate = saveGateVerdicts(ledger, config, await spyBars(config));
   const { table: board, changes } = runLeague({
     base,
     ledger,
@@ -1068,7 +1080,7 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
     from,
     to: today,
     courses,
-    gatePassed: gate.trades >= gate.needed,
+    gatePassed: gate.core.passed,
   });
   table(
     ["Recipe", "Status", "Side", "Hold-out R", "Trades", "MC median", "MC positive", "Forward R", "Graded"],
@@ -1383,7 +1395,7 @@ async function testRules(
         settings,
         ...result.lines,
         result.passed
-          ? "It passed, so it joins the Saturday lab and the council like any strategy. Paper only: it can't alert unless it keeps passing and the council promotes it."
+          ? "It passed, so it joins the Saturday lab and the council in shadow: graded every day, never sent as an alert. Paper only."
           : "It failed, so nothing changes. Try a variation with /rule.",
       ].join("\n"),
     );
@@ -1453,7 +1465,7 @@ async function runSwarm(
       [
         `The strategy swarm tested ${drafts.length} new rules tonight; ${found.length} passed the lab:`,
         ...found,
-        "They join the Saturday lab and the council. Paper only: none can alert unless it keeps passing and the council promotes it.",
+        "They join the Saturday lab and the council in shadow: graded every day, never sent as an alert. Paper only.",
       ].join("\n\n"),
     );
 }
@@ -1635,18 +1647,22 @@ function aiDesk(ledger: Ledger, config: DeskConfig): AiDesk {
  */
 async function chief(ledger: Ledger, config: DeskConfig, recipes: Recipe[], warn = true): Promise<void> {
   try {
+    const ai = aiDesk(ledger, config);
     const health = chiefHealth({
       ledger,
       config,
       recipes,
       tickets: ledger.tickets(),
       spy: await spyBars(config),
-      ai: aiDesk(ledger, config),
+      ai,
     });
     console.log(healthLine(health));
-    const warnings = warn ? newWarnings(ledger, health) : [];
-    const desk = buttonDesk(ledger);
-    if (desk && warnings.length) await desk.bot.send(desk.chatId, warnings.join("\n"));
+    // Each problem once while it lasts, and the month's AI spend once at 50% and once at 80%. A warning
+    // counts as sent only once it reached the phone.
+    if (warn) {
+      const desk = buttonDesk(ledger);
+      await sendWarnings(ledger, health, ai, desk ? (text) => desk.bot.send(desk.chatId, text) : null);
+    }
   } catch (error) {
     console.error(`  chief: ${(error as Error).message}`);
   }
@@ -1977,6 +1993,7 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
   const execution = await settleTickets(ledger, paperAdapter(config, ledger), data().provider);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
   if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
+  saveGateVerdicts(ledger, config, await spyBars(config));
   ledger.finishRun(
     runId,
     result.graded.length === 0 && execution.settled.length === 0
@@ -2477,7 +2494,10 @@ function listTickets(ledger: Ledger, config: DeskConfig, spy: Bar[] | null): voi
 
 /** Your own fills beside the paper engine's, per share. Here only: never on the public dashboard. */
 function printMyFills(ledger: Ledger, rows: readonly TicketRow[]): void {
-  const fills = ledger.myFills();
+  const all = ledger.myFills();
+  const fills = all.filter(isRealFill);
+  const ibkrPaper = all.length - fills.length;
+  if (ibkrPaper) console.log(`\n${ibkrPaper} IBKR paper fills are kept apart from your own trades.`);
   if (fills.length === 0) return;
   const byAlert = new Map(rows.map((r) => [r.ticket.alertId, r]));
   const px = (x: number | null | undefined) => (x == null ? "-" : x.toFixed(2));

@@ -1,6 +1,6 @@
 import type { DeskConfig, Proposal } from "../core/types.ts";
 import { LONGS_BELOW_TREND, type Regime, TREND_BUFFER } from "./regime.ts";
-import { type DeskState, deskStop } from "./riskDesk.ts";
+import { DEFAULT_MAX_OPEN_DAY_TRADES, type DeskState, deskStop } from "./riskDesk.ts";
 
 /**
  * "What would flip a no": for an idea that was turned down, the one change that would have made each
@@ -51,6 +51,9 @@ export function flips(
   const cooling = state.coolingOff?.get(p.symbol);
   if (cooling) desk(`a session after ${cooling}, when ${p.symbol}'s cooldown ends`);
   if (state.earnings?.get(p.symbol)) desk(`a session clear of ${p.symbol}'s earnings`);
+  const dayCap = r.maxOpenDayTrades ?? DEFAULT_MAX_OPEN_DAY_TRADES;
+  if (holdDays === 1 && (state.openDayTrades?.size ?? 0) >= dayCap)
+    desk(`one of today's ${state.openDayTrades?.size} open day trades finishing first`);
   if (holdDays > 1 && state.openTrades >= r.maxOpenTrades)
     desk(
       `one of the ${state.openTrades} overnight trades closing, or a day trade instead of a ${holdDays}-day hold`,

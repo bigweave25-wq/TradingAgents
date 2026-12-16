@@ -82,7 +82,7 @@ export function digestText(
     ...(top ? [...top.lines, ""] : []),
     `${alerts.length} idea${alerts.length === 1 ? "" : "s"} passed every check overnight and this morning:`,
     ...lines,
-    "Each follows below with its order ticket and buttons. Paper only: nothing is ordered.",
+    "Each follows below with its order ticket and buttons. Paper only: the desk places no order. If the IBKR bridge is running, it places the morning plans on an IBKR paper account.",
   ].join("\n");
 }
 

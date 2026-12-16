@@ -183,9 +183,11 @@ export function chiefHealth(opts: {
     ...dataOutages(ledger),
     ...(benched.length ? [`benched: ${benched.join(", ")}`] : []),
     ...aiFailure(ledger, now),
-    ...(ai.hasKey && ai.overBudget()
+    ...(ai.hasKey && ai.overMonthlyBudget()
       ? [`the AI seats reached this month's $${ai.settings.monthlyBudgetUsd} budget and are quiet`]
-      : []),
+      : ai.hasKey && ai.overDailyBudget()
+        ? [`the AI seats reached today's $${ai.dailyBudgetUsd} AI limit and are quiet until tomorrow (UTC)`]
+        : []),
   ];
   return {
     checkedAt: now.toISOString(),
@@ -217,21 +219,40 @@ export function healthLine(h: Health): string {
   return `${head} Gate: ${h.gate.done} of ${h.gate.target} paper trades; ${h.graded.total} ideas graded.`;
 }
 
-/**
- * The warnings not sent yet: each problem goes to the phone once while it lasts, and again only if it
- * clears and comes back. Returns the lines to send and remembers what is current.
- */
-export function newWarnings(ledger: Ledger, h: Health): string[] {
-  const key = "chief:warned";
+const WARNED_KEY = "chief:warned";
+
+/** The problems not sent yet: each goes to the phone once while it lasts, and again if it comes back. */
+function newWarnings(ledger: Ledger, h: Health): string[] {
   let sent: string[] = [];
   try {
-    sent = JSON.parse(ledger.getState(key) ?? "[]") as string[];
+    sent = JSON.parse(ledger.getState(WARNED_KEY) ?? "[]") as string[];
   } catch {
     sent = [];
   }
-  const fresh = h.problems.filter((p) => !sent.includes(p));
-  ledger.setState(key, JSON.stringify(h.problems));
-  return fresh.map((p) => `CHIEF: ${p}.`);
+  return h.problems.filter((p) => !sent.includes(p)).map((p) => `CHIEF: ${p}.`);
+}
+
+/**
+ * Sends the Chief's new warnings, and the month's AI spend warning, in one message. Each counts as sent
+ * only once the message went out: with no phone set up, or when the send fails (the error is thrown),
+ * they wait for the next run. Returns the lines sent.
+ */
+export async function sendWarnings(
+  ledger: Ledger,
+  h: Health,
+  ai: Pick<AiDesk, "hasKey" | "spendWarning" | "spendWarned"> | null,
+  send: ((text: string) => Promise<unknown>) | null,
+): Promise<string[]> {
+  const spend = ai?.hasKey ? ai.spendWarning() : null;
+  const lines = [...newWarnings(ledger, h), ...(spend ? [spend.text] : [])];
+  if (lines.length > 0) {
+    if (!send) return [];
+    await send(lines.join("\n"));
+    if (spend) ai?.spendWarned(spend.at);
+  }
+  // Remember what is current: a problem that clears and comes back is sent again.
+  ledger.setState(WARNED_KEY, JSON.stringify(h.problems));
+  return lines;
 }
 
 /** A failed AI call in the last day: the AI goes quiet on a bad key or model, so say it out loud. */

@@ -1,9 +1,13 @@
 # The desk
 
 Part 1 of [blueprint.md](../blueprint.md): a research desk that sends day trade alerts with an entry, a
-stop and targets, keeps a paper journal of every idea, and grades itself. **It never trades.** You place
-every real order yourself, in Webull, or run the separate [IBKR bridge](broker/README.md), which places
-the desk's tickets on an Interactive Brokers paper account with the stop and targets held at the broker.
+stop and targets, keeps a paper journal of every idea, and grades itself.
+
+**Who does what:** AI decides, code enforces, the bridge executes within locks. The desk itself still
+never places orders. The bridge is a separate program under [desk/broker](broker/README.md): it places
+the desk's tickets on an Interactive Brokers paper account, with the stop and targets held at the broker,
+under hard limits no AI can change. Any other real order you place yourself, in Webull. No AI model ever
+gets a broker call. (Decision of 2026-12-16, in `desk/changelog`.)
 
 Built so far: **step 0** (the foundation) and **step 1** (Rico v0, the morning scanner). Each later step
 adds one agent; see [the build plan](#build-plan).
@@ -49,7 +53,7 @@ SIZE: 5 shares = $45.25 at risk (0.5% of $10,000)
 CONFIDENCE: Unproven. 0 graded calls so far; backtest -0.07R a trade over 638 trades, 2023-11-30 to 2026-11-27
 WHY: close 358.54 above its 20-day (349.04) and 50-day (343.27) averages, near its 20-day high 360.83; ATR 8.23
 NOT YET CHECKED: Sam (entry timing), Ivan (case against), Hank (market mood), Dex (in play)
-For the session after Fri, Nov 27. If it opens past $360.73, this alert has expired. Paper only: nothing is ordered.
+For the session after Fri, Nov 27. If it opens past $360.73, this alert has expired. Paper only: the desk places no order. If the IBKR bridge is running, it places this plan on an IBKR paper account.
 ```
 
 **Confidence** comes only from the setup's forward record: alerts that were graded after they traded.
@@ -62,24 +66,25 @@ D below). Until then it says _Unproven_. The backtest line is shown beside it, n
 
 Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `config/desk.json`:
 
-| Rule                                                         | Setting                                                                                                                                                |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                                                                                                              |
-| Most in one stock (no margin)                                | 25% of the account                                                                                                                                     |
-| Cash (no margin)                                             | a trade gets only the cash that open positions and today's alerts leave                                                                                |
-| Positions held overnight in the stock account                | 2; a multi-day idea waits until one exits                                                                                                              |
-| Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below)                                                                                       |
-| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period                                                                                             |
-| Losing trades a day                                          | 2, then watch-only                                                                                                                                     |
-| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`                                                                                                 |
-| Smallest stock                                               | $5 and 1,000,000 shares a day on average                                                                                                               |
-| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost                                                                                              |
-| One entry per stock per day, no re-entry after a stop-out    | always                                                                                                                                                 |
-| Cooldown after a stop-out                                    | the stock sits out the next 3 sessions                                                                                                                 |
-| Earnings                                                     | no new idea in a stock reporting around the session (below)                                                                                            |
-| Losing streak                                                | 4 losing alerts in a row: no new alerts the next session                                                                                               |
-| Linked trades (`src/risk/linked.ts`)                         | none on the same side as an open trade it moves with: daily returns correlated 0.8+ over 60 sessions, or 0.6+ in the same sector; also in the backtest |
-| Kill switch                                                  | `npm run desk -- kill`                                                                                                                                 |
+| Rule                                                         | Setting                                                                                                                                                                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Risk per trade, sized from the worst fill in the entry range | 0.5% of the paper account                                                                                                                                                                                                      |
+| Most in one stock (no margin)                                | 25% of the account                                                                                                                                                                                                             |
+| Cash (no margin)                                             | a trade gets only the cash that open positions and today's alerts leave                                                                                                                                                        |
+| Positions held overnight in the stock account                | 2; a multi-day idea waits until one exits                                                                                                                                                                                      |
+| Alerts a day                                                 | 5, strongest first; one more for a high-conviction setup (below)                                                                                                                                                               |
+| Day trades open at once                                      | 2: a day trade alerted today counts until it hits its stop or both targets, or the day ends (moonshots have their own budget)                                                                                                  |
+| Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period                                                                                                                                                                     |
+| Losing trades a day                                          | 2, then watch-only                                                                                                                                                                                                             |
+| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`                                                                                                                                                                         |
+| Smallest stock                                               | $5 and 1,000,000 shares a day on average                                                                                                                                                                                       |
+| Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost                                                                                                                                                                      |
+| One entry per stock per day, no re-entry after a stop-out    | always                                                                                                                                                                                                                         |
+| Cooldown after a stop-out                                    | the stock sits out the next 3 sessions                                                                                                                                                                                         |
+| Earnings                                                     | no new idea in a stock reporting around the session (below)                                                                                                                                                                    |
+| Losing streak                                                | 4 losing alerts in a row: no new alerts the next session                                                                                                                                                                       |
+| Linked trades (`src/risk/linked.ts`)                         | none on the same side as an open trade it moves with (today's alerts count as open): daily returns correlated 0.8+ over 60 sessions, or 0.6+ in the same sector; for morning, intraday and moonshot ideas, and in the backtest |
+| Kill switch                                                  | `npm run desk -- kill`                                                                                                                                                                                                         |
 
 **What would flip a no.** Under each idea turned down, the morning's alert file and run output list, for
 each check that said no, the one change that would have made it say yes: a target that would pass, a
@@ -110,7 +115,9 @@ Two more checks sit beside the Risk Desk:
   15 daily bars, and asked for the strongest reason not to take it. The answer (nothing material,
   caution, or would pass) goes on the alert as `CASE AGAINST (Ivan, advisory)` and in the ledger.
   It is advisory: it never stops an alert. Without the key, or if the call fails, the alert goes out
-  as before. About one short call per alert, at most three a day.
+  as before. If his answer comes back cut off or garbled, the alert says "no verdict this time" and
+  the ledger keeps the gap. It is never read as a verdict. About one short call per alert, at most
+  three a day.
 
 The cooldown and the losing-streak pause (`protections` in `config/desk.json`, code in
 `src/risk/protections.ts`) are borrowed from freqtrade's protections. They count stock alerts only,
@@ -268,7 +275,7 @@ failed send is reported and never stops the scan.
 
 | Button         | What it does                                                                                      |
 | -------------- | ------------------------------------------------------------------------------------------------- |
-| Paper trade it | Logs that you paper traded the alert. Nothing is ordered                                          |
+| Paper trade it | Logs that you paper traded the alert. Your tap places no order                                    |
 | Pass           | Logs that you passed, then asks why; reply with a few words ("in a meeting") and Coach reads them |
 |                | (Paper trade it also asks for your own fill by reply; see "Your own fills" above)                 |
 | Kill switch    | Turns the kill switch on: no alerts until you run `npm run desk -- resume` on the desk            |
@@ -373,13 +380,13 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 
 - **Copy-ready order.** Every alert ends with an order ticket to copy into your own app by hand: symbol, side, quantity, a stop-limit entry (stop at the near end of the range, limit at the far end, so it fills the way the paper engine does), the stop, and both targets. The desk places, changes and cancels nothing, anywhere.
 - **Real vs paper.** After you tap Paper trade it, reply to the "Your fill" question with your entry and exit. Send `/scorecard` to the bot for your results beside the paper results on the same alerts. It stays in your chat: Actions logs show only how many taps and replies were handled. Broker API keys for individual accounts can trade as well as read, so the desk holds none and the log is by hand.
-- **Self-review.** After each grading the desk checks its own record. A champion whose last 20 graded ideas average below zero is benched (its ideas are graded in shadow, never alerted) until that average is back above zero. A champion more than two standard errors below its backtest is flagged. A challenger with 30+ graded ideas, a cautious floor above zero and a better record than the champion is suggested for promotion. Promotion is never automatic. Each change goes to Telegram once.
+- **Self-review.** After each grading the desk checks its own record. A champion whose last 20 graded ideas average below zero is benched (its ideas are graded in shadow, never alerted) until that average is back above zero. A champion more than two standard errors below its backtest is flagged. A challenger with 30+ graded ideas, a cautious floor above zero and a better record than the champion is flagged as a candidate. Only the league promotes (below), from the same kind of forward record; no recipe file is edited. Each change goes to Telegram once.
 - **Lessons learned.** `desk/lessons.json` lists what has gone wrong for other trading bots and backtests, with sources, and what the desk does about each. The dashboard publishes it as `lessons.html`.
 
 ## The strategy league, Monte Carlo and the research scout
 
 - **Monte Carlo.** `lab/montecarlo.ts` reshuffles each symbol's real days, in blocks of five, into synthetic price histories and replays a recipe on each. A recipe that only worked because of the exact order of the past shows a weak middle and a wide spread.
-- **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, has a forward record no worse than the champion's, has a hold-out deflated Sharpe of 90%+ counting every variant ever bred (they are all tested on the same months, so the best of many looks good by luck), and does not look too good to trust on the hold-out (same check as the lab; marked on the league page). Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
+- **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, has a forward record of its own (20+ graded shadow ideas, an average no worse than the champion's, and a cautious floor above zero), has a hold-out deflated Sharpe of 90%+ counting every variant ever bred (they are all tested on the same months, so the best of many looks good by luck), and does not look too good to trust on the hold-out (same check as the lab; marked on the league page). A backtest alone never makes a champion. Every new champion starts on probation at half size for its next 10 graded ideas, and the weekly league report on Telegram says so. Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
 - **The research scout** (`npm run desk -- scout`, and on Saturdays). It searches GitHub and arXiv for active trading repositories and new papers, then lists the new ones on the league page and in Telegram for you to look at. It never adds code or recipes by itself. The guard lets it read only those two search endpoints.
 - **Is the edge real?** Each backtest prints the deflated Sharpe ratio (Bailey and López de Prado): the
   chance a recipe's edge is real once you allow for every variant in the trial ledger and for skewed
@@ -550,8 +557,8 @@ can place, change or approve a trade, and every one is off until you add a key.
   the only champion on its side).
 - **More code bots after the gate.** Until the 50-trade gate is passed the league keeps 8 active
   challengers (40 ever); after it, 40 active (160 ever), so roughly 10 bots now and 30 to 50 later.
-- **SEC filings** (free, optional). With a `SEC_CONTACT_EMAIL` secret (any address the SEC can reach;
-  it asks for one in each request), each stock alert gets a line on its 8-Ks and insider Form 4s from
+- **SEC filings** (free, optional). With a `SEC_CONTACT_EMAIL` secret or repository variable (any
+  address the SEC can reach; it asks for one in each request), each stock alert gets a line on its 8-Ks and insider Form 4s from
   the last 3 days. The guard allows only the SEC's ticker list, filing histories and filed documents.
 
 The eight AI agents are six strategy specialists, Ivan and the Chief (`npm run desk -- team` lists
@@ -585,7 +592,9 @@ with numbers.
 month: Ivan about $3.84, each specialist about $1.40, and the Chief about $1. A debate happens only when
 alerts that already passed every code check are going out; with a debate in all four windows every
 trading day it could reach about $20. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $500 (spend
-stays near the estimate; the cap is a ceiling, not a target): once the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so. Turn one
+stays near the estimate; the cap is a ceiling, not a target): once the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so.
+`ai.dailyBudgetUsd` caps a single day at $20: past that, every agent goes quiet until the next day
+(UTC). Your phone gets one warning when the month passes half of its cap, and one more at 80%. Turn one
 agent off with `"ai": { "seats": { "week": false } }`.
 
 **To turn them on:** add the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables >
@@ -709,10 +718,9 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
   counts as chasing), SPY's pre-market move (1% against the trade means skip), the pre-market VWAP and
   pre-market volume. True opening-imbalance data isn't in Alpaca's free feed, so the check doesn't use
   it. The free pre-market prices run about 15 minutes behind, and the message says as of when. In winter,
-  the 7:18 AM MT intraday run sends it. From mid-March, while daylight saving time is on, no scheduled run
-  falls in that window. To get it at 7:26, add a schedule line of your own to `.github/workflows/desk.yml`:
-  `26 14 * * 1-5` in winter, `26 13 * * 1-5` in summer. A schedule the workflow doesn't recognize runs
-  `telegram check`, which includes the opening check.
+  the 7:18 AM MT intraday run sends it. While daylight saving time is on (mid-March to early November), a
+  7:18 AM MT intraday run sends it too (`18 13 * * 1-5` in `.github/workflows/desk.yml`). If no run gets
+  there in time, nothing is sent after the open, and the run log says the check was missed.
 
 ## Exit cues, the scorecard and two tests
 

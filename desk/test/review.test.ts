@@ -122,7 +122,8 @@ test("the private scorecard counts your real trades beside the paper ones toward
   };
   assert.match(
     scorecardText(s, 50),
-    /Toward the 50-trade money gate: 10 paper \+ 2 of yours = 12, \+0\.08R a trade together; yours alone -0\.50R/,
+    // Both alerts also filled on paper: each counts once, with your result in place of the paper one.
+    /Toward the 50-trade money gate: 10 alerts \(8 paper \+ 2 of yours, each alert once\), \+0\.10R a trade together; yours alone -0\.50R/,
   );
   assert.doesNotMatch(scorecardText(realVsPaper([], [])), /Toward the/);
 });

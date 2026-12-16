@@ -219,3 +219,63 @@ test("the dashboard shows the records outside the gate and Mo's list", () => {
   assert.match(html, /short-interest file of 2026-11-30/);
   assert.match(bucketsSection([], null), /No moonshot list yet/);
 });
+
+test("a moonshot that moves with one of today's open alerts is turned down", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-"));
+  const ledger = new Ledger(":memory:");
+  try {
+    const twin = surging(2e6);
+    const session = (twin.at(-1) as Bar).date;
+    // An earlier alert today, on a stock that moves just like SQZ.
+    const p = {
+      id: `${session}:TWIN:core@x`,
+      runId: "earlier",
+      recipeId: "core@x",
+      agent: "rico",
+      symbol: "TWIN",
+      side: "long" as const,
+      basedOn: session,
+      entryLow: 80,
+      entryHigh: 80.5,
+      stop: 79,
+      target1: 83,
+      target2: 84,
+      atr: 1,
+      lastClose: 79.5,
+      avgVolume: 2e6,
+      score: 1,
+      why: "earlier today",
+    };
+    ledger.addProposal(p, 10, "alerted");
+    ledger.addAlert({
+      id: `alert:${p.id}`,
+      proposalId: p.id,
+      shares: 10,
+      riskDollars: 15,
+      outBy: "13:45",
+      text: "",
+      createdAt: new Date().toISOString(),
+    });
+    const result = await morningScan({
+      ledger,
+      config: DESK,
+      recipes: [],
+      provider: fakeProvider(
+        new Map([
+          ["FLAT", series(60, () => 40)],
+          ["SQZ", surging(8e6)],
+          ["TWIN", twin],
+        ]),
+      ),
+      alertsDir: dir,
+      now: new Date("2024-03-27T12:00:00Z"),
+      moonshot: { recipe: RECIPE, symbols: ["SQZ"] },
+    });
+    assert.equal(result.moonshotIdeas, 1);
+    assert.equal(result.alerts.length, 0);
+    assert.match(result.vetoed[0]?.reasons.join() ?? "", /moves with open TWIN long/);
+  } finally {
+    ledger.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,10 +1,10 @@
 import { recipeId } from "../core/config.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Genes, Recipe, RecipeStatus } from "../core/types.ts";
-import { startProbation } from "../flow/probation.ts";
+import { PROBATION, startProbation } from "../flow/probation.ts";
 import { replay } from "./backtest.ts";
 import { type MonteCarloResult, monteCarlo } from "./montecarlo.ts";
-import { deflatedSharpe, seeded } from "./stats.ts";
+import { bootstrapLowerMean, deflatedSharpe, seeded } from "./stats.ts";
 import { tooGood } from "./tooGood.ts";
 import { addMonths } from "./walkforward.ts";
 
@@ -17,7 +17,8 @@ import { addMonths } from "./walkforward.ts";
  * Guards against fooling itself:
  * - the newest months are a hold-out: a challenger must beat the champion there by a clear margin;
  * - it must also hold up on synthetic histories (Monte Carlo), not just the one real past;
- * - its forward record, once it has one, must not be worse than the champion's;
+ * - it needs a forward record of its own: at least LEAGUE.forwardMin graded ideas, an average no worse than
+ *   the champion's, and a cautious floor above zero. A backtest alone never makes a champion;
  * - the number of variants is capped, ever and at a time, and every test is logged as a trial.
  */
 
@@ -43,6 +44,11 @@ export const LEAGUE = {
   afterGate: { maxActiveChallengers: 40, maxVariantsEver: 160 },
   /** A School variant must earn this many graded ideas of its own, after it was bred, to be promoted. */
   schoolForwardMin: 20,
+  /**
+   * Every challenger needs this many graded forward (shadow) ideas before it can be promoted, with an
+   * average at least the champion's and a cautious floor (5th percentile of resampled averages) above 0.
+   */
+  forwardMin: 20,
 } as const;
 
 /** A course: the Doctor's one change for a benched champion, bred as its own variant. */
@@ -72,7 +78,8 @@ export interface LeagueRow {
    */
   holdout: { trades: number; avgR: number | null; dsr?: number | null; tooGood?: string | null };
   mc: Pick<MonteCarloResult, "medianAvgR" | "positiveShare" | "p10AvgR">;
-  forward: { graded: number; avgR: number | null };
+  /** floor: a cautious floor for the forward average (lab/stats.ts bootstrapLowerMean), or null. */
+  forward: { graded: number; avgR: number | null; floor?: number | null };
 }
 
 export interface LeagueTable {
@@ -263,7 +270,7 @@ export function runLeague(opts: {
         ),
       },
       mc: { medianAvgR: mc.medianAvgR, positiveShare: mc.positiveShare, p10AvgR: mc.p10AvgR },
-      forward: { graded: fwd.length, avgR: avg(fwd) },
+      forward: { graded: fwd.length, avgR: avg(fwd), floor: bootstrapLowerMean(fwd) },
     };
     rows.push(row);
     ledger.addTrial({
@@ -312,25 +319,7 @@ export function runLeague(opts: {
       .filter((c) => beats(c, champRow, byId.get(c.recipeId)))
       .sort((a, b) => (b.holdout.avgR ?? 0) - (a.holdout.avgR ?? 0));
     const winner = ranked[0];
-    if (winner) {
-      status[winner.recipeId] = "champion";
-      status[champRow.recipeId] = "challenger";
-      winner.status = "champion";
-      champRow.status = "challenger";
-      log(
-        byId.get(winner.recipeId) as Recipe,
-        "promoted",
-        `beat ${champRow.name} on the newest ${LEAGUE.holdoutMonths} months (${fmt(winner.holdout.avgR)} vs ${fmt(champRow.holdout.avgR)} a trade over ${winner.holdout.trades} trades) and was positive in ${pct(winner.mc.positiveShare)} of synthetic histories`,
-      );
-      log(
-        byId.get(champRow.recipeId) as Recipe,
-        "demoted",
-        `replaced by ${winner.name}; still graded as a challenger`,
-      );
-      // A School graduate comes back on probation: half size for its next few graded ideas.
-      if (byId.get(winner.recipeId)?.school)
-        startProbation(ledger, winner.recipeId, winner.forward.graded, "School graduate", opts.now);
-    }
+    if (winner) promote({ ledger, status, winner, champ: champRow, byId, log, now: opts.now });
   }
 
   const table: LeagueTable = { at, from, to, holdoutFrom, rows, variantsEver: variants.length };
@@ -341,6 +330,45 @@ export function runLeague(opts: {
   return { table, changes };
 }
 
+/**
+ * Crowns a winner: it becomes the champion, the old champion goes back to being a challenger, and the
+ * winner starts on probation (half size for its next PROBATION.ideas graded ideas). Both calls are logged
+ * with their reasons, and the weekly league report sends them to Telegram.
+ */
+export function promote(opts: {
+  ledger: Ledger;
+  status: Record<string, RecipeStatus>;
+  winner: LeagueRow;
+  champ: LeagueRow;
+  byId: ReadonlyMap<string, Recipe>;
+  log: (r: Recipe, action: LeagueChange["action"], reason: string) => void;
+  now?: Date | undefined;
+}): void {
+  const { ledger, status, winner, champ, byId, log } = opts;
+  status[winner.recipeId] = "champion";
+  status[champ.recipeId] = "challenger";
+  winner.status = "champion";
+  champ.status = "challenger";
+  log(
+    byId.get(winner.recipeId) as Recipe,
+    "promoted",
+    `beat ${champ.name} on the newest ${LEAGUE.holdoutMonths} months (${fmt(winner.holdout.avgR)} vs ${fmt(champ.holdout.avgR)} a trade over ${winner.holdout.trades} trades), was positive in ${pct(winner.mc.positiveShare)} of synthetic histories, and made ${fmt(winner.forward.avgR)} a trade over ${winner.forward.graded} forward ideas. On probation: half size for its next ${PROBATION.ideas} graded ideas`,
+  );
+  log(
+    byId.get(champ.recipeId) as Recipe,
+    "demoted",
+    `replaced by ${winner.name}; still graded as a challenger`,
+  );
+  // Every new champion starts on probation, not only School graduates.
+  startProbation(
+    ledger,
+    winner.recipeId,
+    winner.forward.graded,
+    byId.get(winner.recipeId)?.school ? "School graduate" : "promoted by the league",
+    opts.now,
+  );
+}
+
 /** The hold-out deflated Sharpe with `trials` variants counted, rounded, or null when too few trades. */
 export function holdoutDsr(rs: readonly number[], trials: number): number | null {
   const d = deflatedSharpe(rs, Math.max(1, trials));
@@ -348,7 +376,7 @@ export function holdoutDsr(rs: readonly number[], trials: number): number | null
 }
 
 /** A challenger beats the champion only by a clear margin on unseen months, on synthetic histories too. */
-function beats(c: LeagueRow, champ: LeagueRow, recipe?: Recipe): boolean {
+export function beats(c: LeagueRow, champ: LeagueRow, recipe?: Recipe): boolean {
   // A School variant was shaped on its parent's recent weeks, which the hold-out also covers. Its final
   // test is its own forward record: ideas graded after it was bred, on data it never saw.
   if (recipe?.school) {
@@ -362,7 +390,11 @@ function beats(c: LeagueRow, champ: LeagueRow, recipe?: Recipe): boolean {
   if ((c.holdout.dsr ?? 0) < LEAGUE.promoteDsr) return false;
   if ((c.mc.positiveShare ?? 0) < LEAGUE.promoteMcShare) return false;
   if ((c.mc.medianAvgR ?? 0) <= (champ.mc.medianAvgR ?? Number.NEGATIVE_INFINITY)) return false;
-  if (c.forward.graded >= 20 && (c.forward.avgR ?? 0) < (champ.forward.avgR ?? 0)) return false;
+  // A backtest alone never makes a champion: it needs a forward record of its own, at least as good as
+  // the champion's, whose cautious floor clears zero.
+  if (c.forward.graded < LEAGUE.forwardMin || c.forward.avgR === null) return false;
+  if (c.forward.avgR < (champ.forward.avgR ?? 0)) return false;
+  if (c.forward.floor === undefined || c.forward.floor === null || c.forward.floor <= 0) return false;
   return true;
 }
 
