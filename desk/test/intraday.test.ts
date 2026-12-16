@@ -179,7 +179,7 @@ test("a stale quote makes no idea", async () => {
   }
 });
 
-test("an intraday ticket ignores the minutes before its alert", async () => {
+test("an intraday ticket ignores the minutes before its alert, and waits without minute bars", async () => {
   const proposal: Proposal = {
     id: `2024-04-19:PULL:${LONG.id}${INTRADAY_SUFFIX}`,
     runId: "r",
@@ -226,6 +226,27 @@ test("an intraday ticket ignores the minutes before its alert", async () => {
   assert.ok(result);
   assert.equal(result.basis, "minute");
   assert.equal(result.status, "no_fill");
+
+  // No minute bars: it waits, as the idea does, instead of a daily-bar grade that holds the 10:00 low.
+  const stopDay: Bar = { date: "2024-04-22", open: 89, high: 91, low: 88.5, close: 90.5, volume: 3e6 };
+  const none: MinuteBarsProvider = { name: "fake", minuteBars: async () => [] };
+  const failing: MinuteBarsProvider = {
+    name: "fake",
+    minuteBars: async () => {
+      throw new Error("Alpaca unreachable");
+    },
+  };
+  for (const m of [none, failing, null]) {
+    const waiting = new PaperAdapter(CONFIG.costs, m, CONFIG.timezone);
+    assert.equal(await waiting.settle(ticket, [stopDay]), null);
+    assert.match(waiting.lastFallback ?? "", /waits for minute bars/);
+  }
+  // A morning plan still falls back to the daily bar.
+  const morning = buildTicket({ ...proposal, id: "2024-04-19:PULL:x", recipeId: "x" }, 10, CONFIG, createdAt);
+  assert.equal(
+    (await new PaperAdapter(CONFIG.costs, none, CONFIG.timezone).settle(morning, [stopDay]))?.basis,
+    "daily",
+  );
 });
 
 test("Alpaca snapshots become today's bar so far, from the free IEX feed", async () => {
