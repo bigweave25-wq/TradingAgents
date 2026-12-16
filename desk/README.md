@@ -76,7 +76,7 @@ Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `con
 | Day trades open at once                                      | 2: a day trade alerted today counts until it hits its stop or both targets, or the day ends (moonshots have their own budget)                                                                                                  |
 | Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period                                                                                                                                                                     |
 | Losing trades a day                                          | 2, then watch-only                                                                                                                                                                                                             |
-| Drawdown halt                                                | 8% below the account's high: watch-only until `resume --halt`, run by hand on the desk after a review                                                                                                                          |
+| Drawdown halt                                                | 8% below the account's high: watch-only until `resume --halt`, run by hand on your own desk after a review. The GitHub desk can't clear it yet (see "Phone alerts")                                                            |
 | Smallest stock                                               | $5 and 1,000,000 shares a day on average                                                                                                                                                                                       |
 | Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost                                                                                                                                                                      |
 | One entry per stock per day, no re-entry after a stop-out    | always                                                                                                                                                                                                                         |
@@ -290,10 +290,21 @@ drawn, the alert goes as text. Cards are drawn with resvg and the bundled Inter 
 
 Typing `/kill` to the bot does the same as the Kill switch button. To turn it off, send `/resume`: the
 bot asks first, and the switch goes off when you tap Yes (at the desk's next run). You can also pick
-`resume` in the Run workflow menu on GitHub, or run `npm run desk -- resume` on your own machine.
-None of these clears the drawdown halt: only `npm run desk -- resume --halt`, after a review, does, and
-the 8% check still applies after that. Only taps and replies from
-`TELEGRAM_CHAT_ID` count; anyone else's are ignored. The alert's buttons change to show your choice,
+`resume` in the Run workflow menu on GitHub. It reads your waiting taps first, so a Kill you tapped just
+before is never undone by the next run. A desk you run on your own machine (its own local ledger) takes
+`npm run desk -- resume`.
+
+None of these clears the drawdown halt. On a desk you run yourself, only `npm run desk -- resume --halt`,
+after a review, clears it. The GitHub desk has no way to clear it yet. Its ledger lives only in GitHub's
+encrypted cache, so a command on your own machine changes your local ledger, never the GitHub one.
+Clearing the halt is not the end of it either. While the paper account is still 8% or more below its
+high, the desk stays watch-only, and watch-only means no new paper trades. So the account can't climb
+back by itself: in practice a halt ends the paper run until you decide what comes next.
+
+Every kill, resume and halt is kept in the ledger's safety log, with the time and where it came from
+(phone, menu, cli or the desk itself). `status` prints the latest five.
+
+Only taps and replies from `TELEGRAM_CHAT_ID` count; anyone else's are ignored. The alert's buttons change to show your choice,
 and `journal` shows each alert's tap and your taps in all. Tapping the same button twice answers
 "Already logged" and logs nothing twice.
 

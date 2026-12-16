@@ -102,7 +102,8 @@ on:
           - futures
           - lab
           - lab --force
-          # Turns the kill switch off (never the drawdown halt; that needs "resume --halt" by hand).
+          # Reads waiting taps, then turns the kill switch off. Never the drawdown halt: the GitHub desk has
+          # no way to clear that yet (desk/README.md, "Phone alerts").
           - resume
 
 permissions:
