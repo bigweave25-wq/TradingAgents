@@ -41,12 +41,17 @@ export interface DeskState {
   probation?: ReadonlySet<string>;
   /** The trend dial (risk/regime.ts): in a downtrend, longs are sized down and counted. */
   trend?: "up" | "down" | "caution";
+  /** A Fed, CPI or jobs-report session (data/econ.ts): sizes halved, or no new day trades. */
+  econ?: { action: "halve" | "skip"; label: string } | null;
   /** Long alerts already out today. */
   longsToday?: number;
   killSwitch: boolean;
   /** Set when the account fell `drawdownHaltPct` from its high; only `desk resume` clears it. */
   halted: boolean;
 }
+
+/** On a Fed, CPI or jobs-report session, new paper trades are this share of their normal size. */
+export const ECON_SIZE_FACTOR = 0.5;
 
 export interface RiskRuling {
   approved: boolean;
@@ -122,6 +127,9 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays
   const report = state.earnings?.get(p.symbol);
   if (report) vetoes.push(`${p.symbol} ${report}: no new trades around earnings`);
 
+  if (state.econ?.action === "skip" && holdDays === 1)
+    vetoes.push(`${state.econ.label} today: no new day trades`);
+
   if (holdDays > 1 && state.openTrades >= r.maxOpenTrades)
     vetoes.push(`${state.openTrades} trades are already held overnight (the limit is ${r.maxOpenTrades})`);
 
@@ -140,6 +148,7 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays
     if (state.probation?.has(p.recipeId)) shares = Math.floor(shares * PROBATION.sizeFactor);
     if ((state.trend === "down" || state.trend === "caution") && p.side === "long")
       shares = Math.floor(shares * LONG_SIZE_BELOW_TREND);
+    if (state.econ?.action === "halve") shares = Math.floor(shares * ECON_SIZE_FACTOR);
     if (shares === 0 && byCash > 0) vetoes.push("the account is too small for even one share at this risk");
   }
   return {

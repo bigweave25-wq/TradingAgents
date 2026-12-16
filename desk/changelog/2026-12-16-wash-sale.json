@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Wash-sale warning: a new BUY alert on a stock you logged a losing exit on in the last 30 days carries a warning line. It reads only the fills you reply with on Telegram, and the warning goes to Telegram only.",
+  "why": "Big Weave asked to be warned before rebuying a stock he sold at a loss within 30 days."
+}

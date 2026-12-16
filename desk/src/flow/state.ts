@@ -5,6 +5,7 @@ import type { Ledger } from "../core/db.ts";
 import type { DeskConfig } from "../core/types.ts";
 import { estimatedEarnings, loadCatalysts } from "../data/catalysts.ts";
 import { earningsBlackout } from "../data/earnings.ts";
+import { econDay } from "../data/econ.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
 import type { DeskState } from "../risk/riskDesk.ts";
 import { onProbation } from "./probation.ts";
@@ -115,6 +116,7 @@ export function deskState(
     coolingOff: guard.coolingOff,
     pause: guard.pause,
     earnings: withEstimates(earningsBlackout(ledger, session, now), session, today),
+    econ: econDay(session, config),
     probation: onProbation(ledger),
     killSwitch: ledger.getState("kill_switch") === "on",
     halted: ledger.getState("halted") === "on",

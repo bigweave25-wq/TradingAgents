@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Opening check: between 7:15 and 7:29 AM MT, the first run sends a still good, skip or no read verdict on the day's top pick. It looks at where the pre-market price sits against the entry, stop and target, SPY's pre-market move, the pre-market VWAP and pre-market volume. True opening-imbalance data isn't in the free feed, so the check doesn't use it.",
+  "why": "Big Weave asked for a 7:26 AM check on the top pick right before the open."
+}

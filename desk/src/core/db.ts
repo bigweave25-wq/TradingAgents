@@ -87,6 +87,8 @@ export interface MyFill {
   entry: number;
   exit: number | null;
   createdAt: string;
+  /** When the fill was last changed: for a logged exit, about when you sold. */
+  updatedAt?: string;
 }
 
 export type TicketState = "working" | "settled" | "cancelled";
@@ -495,6 +497,7 @@ export class Ledger {
         entry: Number(r.entry),
         exit: r.exit == null ? null : Number(r.exit),
         createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
       }));
   }
 

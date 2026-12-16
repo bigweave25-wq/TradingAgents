@@ -32,12 +32,20 @@ import { outByFor } from "./core/calendar.ts";
 import { clockLabel, dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
+import { dataFetch, earningsFetch } from "./core/guard.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Proposal, Recipe } from "./core/types.ts";
-import { alpacaKeys, alpacaMinutes, alpacaPreMarket, alpacaSnapshots } from "./data/alpaca.ts";
+import {
+  type AlpacaKeys,
+  alpacaKeys,
+  alpacaMinutes,
+  alpacaPreMarket,
+  alpacaSnapshots,
+} from "./data/alpaca.ts";
 import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./data/alpacaDaily.ts";
 import { insiderLine, loadCatalysts, refreshCatalysts } from "./data/catalysts.ts";
 import { refreshEarnings, reportsOn } from "./data/earnings.ts";
+import { econCoverageNote, econDay, econLine } from "./data/econ.ts";
 import { type DailyBarsProvider, DataError } from "./data/provider.ts";
 import { recentFilings, savedSector, secGetter, sectorOf } from "./data/sec.ts";
 import { tauric } from "./data/tauric.ts";
@@ -59,8 +67,19 @@ import {
   weightLines,
 } from "./flow/debate.ts";
 import { digestText, type MorningContext, morningContextLines, morningDelivery } from "./flow/digest.ts";
+import {
+  type Edges,
+  edgesOf,
+  freshNewsCount,
+  overviewOf,
+  SECTOR_ETFS,
+  type SectorBoard,
+  sectorBoard,
+  sectorLine,
+} from "./flow/edges.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
+import { openingCheck } from "./flow/openCheck.ts";
 import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { holdsOf, review } from "./flow/review.ts";
@@ -88,7 +107,8 @@ import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
-import { pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
+import { isEligible, pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
+import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
@@ -574,19 +594,37 @@ async function deliver(
     // and its alert goes out first with a gold badge. Logged so it keeps its own record.
     const today = newYorkNow(now).date;
     let top: { alertId: string; lines: string[] } | null = null;
+    let sectors: SectorBoard | null = null;
     try {
       const spy = await data()
         .provider.dailyBars("SPY")
         .catch(() => null);
       const scoreOf = (p: ProposalRow) => preFor(ledger, config, p, spy);
-      const pick = pickTop(alerts, (id) => ledger.proposal(id), scoreOf);
+      const edges = await topPickEdges(ledger, alerts, spy, now).catch((error) => {
+        console.error(`  top pick edges skipped (${(error as Error).message})`);
+        return { byId: new Map<string, Edges>(), board: null };
+      });
+      sectors = edges.board;
+      const pick = pickTop(
+        alerts,
+        (id) => ledger.proposal(id),
+        scoreOf,
+        (p) => edges.byId.get(p.id)?.boost ?? 0,
+      );
       const p = pick ? ledger.proposal(pick.proposalId) : null;
       if (pick && p) {
         saveTopPick(ledger, today, p.id);
         topId = pick.id;
         alerts = [pick, ...alerts.filter((a) => a.id !== pick.id)];
         const outBy = `${clockLabel(outByFor(today, config.outBy, config.timezone))} ${config.timezoneLabel}`;
-        top = { alertId: pick.id, lines: topPickLines(p, scoreOf(p), outBy, topRecord(ledger)) };
+        const why = edges.byId.get(p.id)?.why ?? [];
+        top = {
+          alertId: pick.id,
+          lines: [
+            ...topPickLines(p, scoreOf(p), outBy, topRecord(ledger)),
+            ...(why.length ? [`Edges: ${why.join(", ")}.`] : []),
+          ],
+        };
         console.log(`Top pick today: ${p.symbol}.`);
       }
     } catch (error) {
@@ -595,7 +633,14 @@ async function deliver(
     }
     try {
       const header = digestText(ledger, config, alerts, now, top);
-      const extra = morningContextLines(await morningContext(ledger, config, alerts, now));
+      const econ = econDay(today, config);
+      const note = econCoverageNote(today);
+      if (note) console.log(note);
+      const extra = [
+        ...(econ ? [econLine(econ)] : []),
+        ...morningContextLines(await morningContext(ledger, config, alerts, now)),
+        ...(sectors ? [sectorLine(sectors)] : []),
+      ];
       await desk.bot.send(desk.chatId, [header, ...extra].join("\n"));
       console.log(`Sent the morning list (${alerts.length} ideas).`);
     } catch (error) {
@@ -716,7 +761,7 @@ function cardInput(
 }
 
 /** The dressed-up caption and app link for an idea's alert. */
-function fancyOf(ledger: Ledger, input: CardInput, proposal: Proposal, hold?: string): Fancy {
+function fancyOf(ledger: Ledger, input: CardInput, proposal: Proposal, hold?: string, warn?: string): Fancy {
   const base = appUrl();
   return {
     html: alertCaption({
@@ -726,6 +771,7 @@ function fancyOf(ledger: Ledger, input: CardInput, proposal: Proposal, hold?: st
       top: input.topPick === true,
       range: input.range ?? null,
       hold: hold ?? input.hold,
+      warn,
     }),
     link: base && proposal.id !== "test" ? cardLink(base, proposal.id) : null,
   };
@@ -759,6 +805,12 @@ async function sendToPhone(
     ...a,
     text: phoneText(ledger, a.proposalId, a.text),
   }));
+  // Your own logged fills, for the wash-sale warning on new buys. Private: Telegram only.
+  const fillFacts = ledger.myFills().flatMap((fill) => {
+    const alert = ledger.alert(fill.alertId);
+    const p = alert ? ledger.proposal(alert.proposalId) : null;
+    return p ? [{ fill, symbol: p.symbol, side: p.side }] : [];
+  });
   // One fetch of bars per symbol serves both the card and the caption.
   const bars = new Map<string, Promise<Bar[]>>();
   const inputFor = async (alert: Alert) => {
@@ -778,7 +830,8 @@ async function sendToPhone(
     async (alert) => cardPng((await inputFor(alert)).input),
     async (alert) => {
       const { proposal, input } = await inputFor(alert);
-      return fancyOf(ledger, input, proposal);
+      const wash = proposal.side === "long" ? washSaleHit(proposal.symbol, fillFacts, new Date()) : null;
+      return fancyOf(ledger, input, proposal, undefined, wash ? washSaleLine(wash) : undefined);
     },
   );
   for (const e of errors) console.error(`  telegram: ${e}`);
@@ -811,6 +864,23 @@ async function moonshotList(
 }
 
 /** The scan during the session: today's prices so far, new ideas only. Taps are logged first. */
+/** The opening check on the top pick, once a day just before the open. Never fails the run. */
+async function runOpeningCheck(ledger: Ledger, desk: ButtonDesk | null, keys: AlpacaKeys): Promise<void> {
+  if (!desk) return;
+  try {
+    const done = await openingCheck(ledger, {
+      preMarket: (symbols, date) => alpacaPreMarket(keys, symbols, date),
+      dailyBars: (symbol) => data().provider.dailyBars(symbol),
+      send: async (text) => {
+        await desk.bot.send(desk.chatId, text, { html: true });
+      },
+    });
+    if (done) console.log(`Top pick ${done}.`);
+  } catch (error) {
+    console.error(`  opening check skipped (${(error as Error).message})`);
+  }
+}
+
 async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Promise<void> {
   const desk = buttonDesk(ledger);
   if (desk) {
@@ -830,6 +900,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
     );
     return;
   }
+  await runOpeningCheck(ledger, desk, keys);
   const moonList = lastMoonshots(ledger);
   const wide = await widen(ledger, config);
   const ai = aiDesk(ledger, config);
@@ -1075,6 +1146,60 @@ async function lab(ledger: Ledger, config: DeskConfig, force: boolean): Promise<
   for (const c of report.survivors) console.log(`  ${candidateLine(c)}`);
   const desk = buttonDesk(ledger);
   if (desk) await desk.bot.send(desk.chatId, lines.join("\n"));
+}
+
+/**
+ * Each top-pick candidate's edges (flow/edges.ts) and the sector board. Free lookups only; any that fail
+ * are left out, so the pick falls back to the trade score alone.
+ */
+async function topPickEdges(
+  ledger: Ledger,
+  alerts: readonly Alert[],
+  spy: readonly Bar[] | null,
+  now: Date,
+): Promise<{ byId: Map<string, Edges>; board: SectorBoard | null }> {
+  const today = newYorkNow(now).date;
+  const source = data();
+  const etfBars = new Map<string, Bar[]>();
+  for (const etf of SECTOR_ETFS) {
+    const bars = await source.provider.dailyBars(etf).catch(() => null);
+    if (bars) etfBars.set(etf, bars);
+  }
+  const board = sectorBoard(etfBars, spy);
+  const keys = alpacaKeys();
+  const alpacaGet = (url: string) =>
+    keys
+      ? dataFetch(url, { "APCA-API-KEY-ID": keys.keyId, "APCA-API-SECRET-KEY": keys.secret })
+      : Promise.resolve(new Response(null, { status: 401 }));
+  const byId = new Map<string, Edges>();
+  for (const a of alerts) {
+    if (!isEligible(a.proposalId)) continue;
+    const p = ledger.proposal(a.proposalId);
+    if (!p) continue;
+    const bars = await source.provider.dailyBars(p.symbol).catch(() => null);
+    const last = bars?.at(-1);
+    const prior = bars ? bars.slice(-21, -1).map((b) => b.volume) : [];
+    byId.set(
+      p.id,
+      edgesOf(
+        {
+          side: p.side,
+          volume: last?.volume ?? null,
+          avgVolume: prior.length === 20 ? prior.reduce((x, y) => x + y, 0) / 20 : null,
+          overview: await overviewOf(
+            ledger,
+            p.symbol,
+            today,
+            process.env.ALPHAVANTAGE_API_KEY,
+            earningsFetch,
+          ),
+          freshNews: keys ? await freshNewsCount(p.symbol, now, alpacaGet) : 0,
+        },
+        board,
+      ),
+    );
+  }
+  return { byId, board };
 }
 
 /**
@@ -1678,6 +1803,8 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
     console.log(lines.length ? `Handled ${lines.length} taps and replies.` : "No taps waiting.");
     await stockChecks(ledger, config, { ledger, bot, chatId });
     await testRules(ledger, config, desk);
+    const keys = alpacaKeys();
+    if (keys) await runOpeningCheck(ledger, { ledger, bot, chatId }, keys);
     return 0;
   }
   // Ctrl+C stops it at any point: each tap is saved as it's handled, so nothing is lost or repeated.

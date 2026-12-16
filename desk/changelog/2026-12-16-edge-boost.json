@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "changed",
+  "what": "Top pick edges: the top pick now leans toward stocks with a small float (50M shares or fewer, from Alpha Vantage's company overview, cached 30 days), fresh news in the last day (Alpaca's free news feed) and heavy volume (2x the 20-day average). Each edge adds half a point to the ranking, and the edges are listed under the top pick in the morning list.",
+  "why": "Big Weave asked for the top pick to favour small-float stocks with fresh news and heavy relative volume."
+}
