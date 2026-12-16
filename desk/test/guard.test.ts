@@ -12,8 +12,10 @@ import {
   MAX_TIMEOUTS_IN_A_ROW,
   resetDataStall,
 } from "../src/core/guard.ts";
+import { alpacaDayMinutes, alpacaMinutes, alpacaSnapshots } from "../src/data/alpaca.ts";
 import { alpacaDaily } from "../src/data/alpacaDaily.ts";
 import { DataError } from "../src/data/provider.ts";
+import { tauric } from "../src/data/tauric.ts";
 
 const SRC = join(import.meta.dirname, "..", "src");
 
@@ -160,4 +162,52 @@ test("a data server that times out a few times in a row stops the run's data req
     globalThis.fetch = real;
     resetDataStall();
   }
+});
+
+test("once the data server stalls, Tauric gives up at once with the stall, not after its retries", async () => {
+  const real = globalThis.fetch;
+  const key = process.env.TAURIC_API_KEY;
+  globalThis.fetch = (async () => {
+    throw new DOMException("The operation timed out.", "TimeoutError");
+  }) as typeof fetch;
+  try {
+    resetDataStall();
+    process.env.TAURIC_API_KEY = "test-key";
+    const url = "https://api.tauric.ai/v1/securities/AAPL/history";
+    for (let i = 0; i < MAX_TIMEOUTS_IN_A_ROW; i++) await assert.rejects(dataFetch(url));
+    const started = Date.now();
+    // Without the stop it would wait and retry, then say "could not reach".
+    await assert.rejects(tauric.dailyBars("AAPL"), (e: Error) => {
+      assert.ok(e instanceof DataError);
+      assert.match(e.message, /timed out 3 times in a row/);
+      return true;
+    });
+    assert.ok(Date.now() - started < 500, "no retry waits once stalled");
+  } finally {
+    globalThis.fetch = real;
+    if (key === undefined) delete process.env.TAURIC_API_KEY;
+    else process.env.TAURIC_API_KEY = key;
+    resetDataStall();
+  }
+});
+
+test("a stalled or dropped Alpaca request is a DataError, so an intraday run records an outage", async () => {
+  const keys = { keyId: "k", secret: "s" };
+  assert.ok(new DataStalledError("stalled") instanceof DataError, "the stall is a DataError");
+  const timeout = (async () => {
+    throw new DOMException("The operation timed out.", "TimeoutError");
+  }) as typeof dataFetch;
+  const stalled = (async () => {
+    throw new DataStalledError("the data server timed out 3 times in a row");
+  }) as typeof dataFetch;
+  for (const get of [timeout, stalled]) {
+    await assert.rejects(alpacaSnapshots(keys, ["AAPL"], get), DataError);
+    await assert.rejects(alpacaMinutes(keys, get).minuteBars("AAPL", "2026-12-15"), DataError);
+    await assert.rejects(alpacaDayMinutes(keys, "AAPL", "2026-12-15", get), DataError);
+  }
+  // A guard refusal is never turned into missing data.
+  const refused = (async () => {
+    throw new GuardError("paper-only guard: refused");
+  }) as typeof dataFetch;
+  await assert.rejects(alpacaSnapshots(keys, ["AAPL"], refused), GuardError);
 });

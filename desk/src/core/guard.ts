@@ -3,6 +3,8 @@
 // allows only the few Telegram bot calls phone alerts need. No broker trading host is on either
 // list, and test/guard.test.ts (npm run test:desk) fails if order code appears anywhere in the desk.
 
+import { DataError } from "../data/provider.ts";
+
 /** Hosts the desk may read from. Market data only: no host here can take an order. */
 export const DATA_HOSTS: ReadonlySet<string> = new Set(["api.tauric.ai", "data.alpaca.markets"]);
 
@@ -37,8 +39,11 @@ const limit = (ms = REQUEST_TIMEOUT_MS) => AbortSignal.timeout(ms);
 export const MAX_TIMEOUTS_IN_A_ROW = 3;
 let timeoutsInARow = 0;
 
-/** Thrown by dataFetch once the data server has timed out MAX_TIMEOUTS_IN_A_ROW times in a row. */
-export class DataStalledError extends Error {}
+/**
+ * Thrown by dataFetch once the data server has timed out MAX_TIMEOUTS_IN_A_ROW times in a row. It is a
+ * DataError, so every caller records missing data and goes on, as for any other data failure.
+ */
+export class DataStalledError extends DataError {}
 
 /** Why this run stopped asking for data, or null. */
 export function dataStall(): string | null {
