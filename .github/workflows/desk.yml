@@ -20,8 +20,11 @@ name: Desk alerts
 #   SEC_CONTACT_EMAIL    an email the SEC can reach: it asks for one in each request to its free filings data
 #                        (a secret or a repository variable: either one works)
 #   LEDGER_BACKUP_PASSPHRASE   any long random phrase: encrypts the daily ledger backup
-#   HEALTHCHECKS_PING_URL      a free Healthchecks.io check's ping URL: pinged after every scheduled run
+#   HEALTHCHECKS_PING_URL      a free Healthchecks.io check's ping URL: pinged after every timed run
 #                        (at /fail when the run failed). Set the check to period 1 day, grace 2 hours.
+#   HEALTHCHECK_URL_SCAN, HEALTHCHECK_URL_REVIEW   two more checks, pinged only by the morning scan and
+#                        only by the after-close review (at /fail when the run failed or came too late).
+#                        Their weekday schedules in Healthchecks: see desk/README.md.
 #
 # Pages: Settings > Pages > Source: GitHub Actions. The dashboard shows only what the desk computes from
 # market data (ideas, levels, results); never taps, notes or secrets.
@@ -69,11 +72,19 @@ on:
     # Futures and commodities (ETF stand-ins): after the stock market's close, once the day's bar is final.
     - cron: "53 21 * * 1-5"
   # A merge that changes the desk rebuilds the dashboard at once (and switches the schedule back on).
+  # Push runs only read: they wait in their own queue, never get the phone, and never save the ledger.
   push:
     branches: [main]
     paths: [desk/**, .github/workflows/desk.yml]
   workflow_dispatch:
     inputs:
+      # The desk's clock on the cloud server (desk/broker/cloud/desk-clock.sh) starts the timed runs this
+      # way, on the minute, with the slot they stand for. GitHub's schedule above is the backup.
+      slot:
+        description: The time slot this run stands for, in UTC (2026-12-16T13:08:00Z). Leave empty by hand.
+        type: string
+        required: false
+        default: ""
       command:
         description: What to run
         type: choice
@@ -89,27 +100,86 @@ on:
           - weekly
           - crypto
           - futures
+          - lab
           - lab --force
 
 permissions:
   contents: read
 
-# One run at a time, so two runs never write the ledger at once. A run that starts while another is going
-# waits, but only one run can wait: when a newer one queues, GitHub cancels the waiting one. That is why
-# no run starts at :00 or :15 in hours 12 and 13, just after the morning scan (see the schedule above).
-# A merge that changes desk/** queues a status run in this same group, so it can replace a waiting
-# scheduled run too: merge outside 5:00 to 8:00 AM MT on weekdays. Push runs stay in this group on
-# purpose: a run in its own group would write the ledger at the same time as a scheduled run, and the
-# later save would wipe the other's taps, kill switch or AI spend.
-concurrency:
-  group: desk
-  cancel-in-progress: false
-
 jobs:
+  # GitHub's queue for the desk (the concurrency group on the desk job below) holds one running run and
+  # one waiting run, and a newer waiting run cancels the older one before the desk can look at its slot.
+  # So this gate, which never queues, looks at each scheduled run first and keeps it out of the queue
+  # when it would do nothing: a 15-minute scan too late to send ideas, or any 15-minute scan once the
+  # desk's clock is on (repository variable DESK_CLOCK set to "on", desk/broker/CLOUD.md). Runs by hand,
+  # by the clock and by a merge skip the gate. If a gate step breaks, the run goes ahead.
+  gate:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      go: ${{ steps.check.outputs.go != 'false' }}
+      command: ${{ steps.pick.outputs.command }}
+    steps:
+      # Which command each schedule runs. A cron string is written twice in this file: once to start the
+      # run and once here (desk/test/workflows.test.ts checks they match).
+      - name: Pick the command
+        id: pick
+        env:
+          COMMAND: >-
+            ${{ ((github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5') && 'scan' ||
+            ((github.event.schedule == '3,33 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '3,18,33,48 14-20 * * 1-5' || github.event.schedule == '18 13 * * 1-5') && 'intraday' ||
+            (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
+            (github.event.schedule == '38 0 * * *' && 'crypto' ||
+            (github.event.schedule == '53 21 * * 1-5' && 'futures' ||
+            (github.event.schedule == '23 9 * * 6' && 'weekly' ||
+            (github.event.schedule == '23 3 * * 6' && 'lab' ||
+            ((github.event.schedule == '47 2 * * *' || github.event.schedule == '47 14 * * 0,6') && 'telegram check' ||
+            'telegram check')))))))) }}
+        run: echo "command=$COMMAND" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            desk/src/gate.ts
+            desk/src/flow/trigger.ts
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        continue-on-error: true
+        with:
+          node-version: 22
+      - name: Check the slot
+        id: check
+        continue-on-error: true
+        env:
+          DESK_EVENT: ${{ github.event_name }}
+          DESK_SCHEDULE: ${{ github.event.schedule }}
+          DESK_CLOCK: ${{ vars.DESK_CLOCK }}
+          COMMAND: ${{ steps.pick.outputs.command }}
+        run: node --disable-warning=ExperimentalWarning desk/src/gate.ts
+
   desk:
+    needs: gate
+    # Runs when the gate is skipped (not GitHub's schedule) and when it says go.
+    if: "!cancelled() && (github.event_name != 'schedule' || needs.gate.outputs.go == 'true')"
+    # One run at a time, so two runs never write the ledger at once. A run that starts while another is
+    # going waits, but only one run can wait: when a newer one queues, GitHub cancels the waiting one. So
+    # no timed run starts at :00 or :15 in hours 12 and 13, just after the morning scan (see the schedule
+    # above), and the gate keeps GitHub's spare 15-minute scans out. The morning scan's, the review's and
+    # the other backups still queue, so a late one can still push out a waiting run; the desk then runs
+    # that slot from the other trigger, or the health check for it alarms.
+    # Push runs (merges) use their own queue, "desk-push": they can never cancel or replace a scheduled or
+    # dispatched run, and a newer merge simply cancels an older push run. They save nothing, so they can't
+    # clash with the ledger. A second trigger for a slot that already ran does nothing (desk/src/flow/trigger.ts).
+    concurrency:
+      group: ${{ github.event_name == 'push' && 'desk-push' || 'desk' }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     # The strategy lab replays years of prices for every rule: it gets two and a half hours.
-    timeout-minutes: ${{ (github.event.schedule == '23 3 * * 6' || inputs.command == 'lab --force') && 150 || 15 }}
+    timeout-minutes: ${{ (github.event.schedule == '23 3 * * 6' || inputs.command == 'lab' || inputs.command == 'lab --force') && 150 || 15 }}
     permissions:
       contents: read
       # To find the last ledger backup if the cache is ever lost.
@@ -180,19 +250,16 @@ jobs:
         env:
           COMMAND: >-
             ${{ github.event_name == 'workflow_dispatch' && inputs.command ||
-            github.event_name == 'push' && 'status' ||
-            ((github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5') && 'scan' ||
-            ((github.event.schedule == '3,33 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '3,18,33,48 14-20 * * 1-5' || github.event.schedule == '18 13 * * 1-5') && 'intraday' ||
-            (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
-            (github.event.schedule == '38 0 * * *' && 'crypto' ||
-            (github.event.schedule == '53 21 * * 1-5' && 'futures' ||
-            (github.event.schedule == '23 9 * * 6' && 'weekly' ||
-            (github.event.schedule == '23 3 * * 6' && 'lab' ||
-            ((github.event.schedule == '47 2 * * *' || github.event.schedule == '47 14 * * 0,6') && 'telegram check' ||
-            'telegram check')))))))) }}
+            github.event_name == 'push' && 'status' || needs.gate.outputs.command }}
+          # What started the run and which slot it stands for: the desk logs how late it is, refuses ideas
+          # that would be stale, and does nothing for a slot that already ran (desk/src/flow/trigger.ts).
+          DESK_EVENT: ${{ github.event_name }}
+          DESK_SCHEDULE: ${{ github.event.schedule }}
+          DESK_SLOT: ${{ inputs.slot }}
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # A push run is read-only: it never gets the phone.
+          TELEGRAM_BOT_TOKEN: ${{ github.event_name != 'push' && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_CHAT_ID: ${{ github.event_name != 'push' && secrets.TELEGRAM_CHAT_ID || '' }}
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -209,6 +276,7 @@ jobs:
           esac
           # This log is public: the desk's own output (tickers, levels, ideas) goes to a file kept with the
           # encrypted ledger, and only a masked tail is printed here.
+          echo "command=$COMMAND" >> "$GITHUB_OUTPUT"
           mkdir -p desk/data/logs
           log="desk/data/logs/last-run.log"
           status=0
@@ -216,15 +284,22 @@ jobs:
           # shellcheck disable=SC2086
           npm run -s desk -- $COMMAND > "$log" 2>&1 || status=$?
           echo "The desk ran \"$COMMAND\": exit $status, $(wc -l < "$log") lines of output (kept private)."
+          # Which trigger started it and how late (no tickers in this line, so it can be shown).
+          grep -E "^Started by " "$log" | head -n 1 || true
+          if grep -q "^Late run: " "$log"; then
+            echo "late=yes" >> "$GITHUB_OUTPUT"
+            echo "::warning::This run started too late to send ideas, so it sent none."
+          fi
           echo "Last lines, with symbols and numbers masked:"
           tail -n 25 "$log" | sed -E 's#\b[A-Z][A-Z0-9.]{0,5}(/[A-Z]{3,4})?\b#[sym]#g; s#[0-9]+([.,:][0-9]+)*#[n]#g'
           exit "$status"
 
-      # Run-health monitor: each scheduled run pings Healthchecks.io (free), on success or at /fail, so a run
-      # that fails or never starts raises Healthchecks' own alarm, even when the desk can't send one. The
-      # ping URL is a secret: it is passed by environment and never printed.
+      # Run-health monitor: each timed run (GitHub's schedule, or the desk's clock with a slot) pings
+      # Healthchecks.io (free), on success or at /fail, so a run that fails or never starts raises
+      # Healthchecks' own alarm, even when the desk can't send one. The ping URLs are secrets: they are
+      # passed by environment and never printed.
       - name: Ping the run-health monitor
-        if: always() && github.event_name == 'schedule'
+        if: always() && (github.event_name == 'schedule' || inputs.slot != '')
         env:
           PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
           OUTCOME: ${{ steps.run.outcome }}
@@ -232,6 +307,30 @@ jobs:
           if [ -z "$PING_URL" ]; then echo "No HEALTHCHECKS_PING_URL, so no health ping."; exit 0; fi
           url="${PING_URL%/}"
           if [ "$OUTCOME" != "success" ]; then url="$url/fail"; fi
+          curl -fsS -m 10 --retry 3 -o /dev/null "$url" || echo "::warning::The Healthchecks ping did not go through."
+      # Optional: one check for the morning scan and one for the after-close review, so a lost morning
+      # scan can't hide behind another run's ping. A scan that came too late to send ideas counts as failed.
+      - name: Ping the scan health check
+        if: always() && steps.run.outputs.command == 'scan' && (github.event_name == 'schedule' || inputs.slot != '')
+        env:
+          PING_URL: ${{ secrets.HEALTHCHECK_URL_SCAN }}
+          OUTCOME: ${{ steps.run.outcome }}
+          LATE: ${{ steps.run.outputs.late }}
+        run: |
+          if [ -z "$PING_URL" ]; then echo "No separate health check for this command."; exit 0; fi
+          url="${PING_URL%/}"
+          if [ "$OUTCOME" != "success" ] || [ "$LATE" = "yes" ]; then url="$url/fail"; fi
+          curl -fsS -m 10 --retry 3 -o /dev/null "$url" || echo "::warning::The Healthchecks ping did not go through."
+      - name: Ping the review health check
+        if: always() && steps.run.outputs.command == 'review' && (github.event_name == 'schedule' || inputs.slot != '')
+        env:
+          PING_URL: ${{ secrets.HEALTHCHECK_URL_REVIEW }}
+          OUTCOME: ${{ steps.run.outcome }}
+          LATE: ${{ steps.run.outputs.late }}
+        run: |
+          if [ -z "$PING_URL" ]; then echo "No separate health check for this command."; exit 0; fi
+          url="${PING_URL%/}"
+          if [ "$OUTCOME" != "success" ] || [ "$LATE" = "yes" ]; then url="$url/fail"; fi
           curl -fsS -m 10 --retry 3 -o /dev/null "$url" || echo "::warning::The Healthchecks ping did not go through."
 
       - name: Build the dashboard
@@ -247,9 +346,10 @@ jobs:
           path: _site
 
       # Saved even after a failed run: taps it handled must not be handled again next time.
+      # Not after a push run: it is read-only, so a merge can never overwrite what a timed run saved.
       - name: Lock the ledger
         id: lock
-        if: always() && hashFiles('desk/data/desk.db') != ''
+        if: always() && github.event_name != 'push' && hashFiles('desk/data/desk.db') != ''
         env:
           PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
         run: .github/scripts/ledger-vault.sh pack
@@ -263,12 +363,15 @@ jobs:
 
       # A daily backup that outlives the cache: encrypted, because artifacts of a public repository
       # can be downloaded by anyone signed in to GitHub, and the ledger holds your taps and notes.
+      # After the morning scan (GitHub's or the desk clock's; the IBKR bridge downloads it) and after a run
+      # by hand. Not after every clock run, which would make fifty a day.
       - name: Encrypt the ledger backup
         id: pack
         if: >-
-          always() && github.ref == 'refs/heads/main' && hashFiles('desk/data/desk.db') != '' &&
+          always() && github.event_name != 'push' && github.ref == 'refs/heads/main' &&
+          hashFiles('desk/data/desk.db') != '' &&
           (github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5' ||
-          github.event_name == 'workflow_dispatch')
+          (github.event_name == 'workflow_dispatch' && (inputs.slot == '' || inputs.command == 'scan')))
         env:
           PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
         run: |
@@ -331,6 +434,11 @@ jobs:
   pages:
     needs: desk
     if: always() && needs.desk.outputs.site == 'success'
+    # Merge runs and timed runs build the dashboard in separate queues, so two deployments could
+    # overlap. Here they take turns; when several wait, the newest one is published.
+    concurrency:
+      group: desk-pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

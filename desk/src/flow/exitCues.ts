@@ -1,5 +1,6 @@
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Proposal } from "../core/types.ts";
+import { html } from "../notify/fancy.ts";
 
 /**
  * Exit cues for the ideas you marked as taken (Paper trade it): one Telegram line each time the price
@@ -42,7 +43,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 export function cueText(cue: Cue, p: CueInput["p"], last: number, sent: ReadonlySet<Cue>): string {
   const long = p.side === "long";
   const entry = long ? p.entryHigh : p.entryLow;
-  const head = `If you're in <b>${p.symbol}</b> (${long ? "BUY" : "SHORT"}), now ${usd(last)}:`;
+  const head = `If you're in <b>${html(p.symbol)}</b> (${long ? "BUY" : "SHORT"}), now ${usd(last)}:`;
   switch (cue) {
     case "breakeven":
       return `🔒 ${head} move your stop to breakeven, ${usd(entry)}.`;

@@ -253,8 +253,8 @@ The desk cannot place an order:
 - Every network request goes through `src/core/guard.ts`: `dataFetch` allows only `GET` requests to
   market data hosts (`api.tauric.ai`, `data.alpaca.markets`); `alertFetch` allows only the bot calls
   phone alerts need on `api.telegram.org` (`getMe`, `getUpdates`, `sendMessage`, `sendPhoto`,
-  `answerCallbackQuery`, `editMessageReplyMarkup`; only `sendPhoto` may `POST`, to upload the chart
-  card); and `aiFetch`, handed to the Anthropic SDK, allows only a `POST` to
+  `answerCallbackQuery`, `editMessageReplyMarkup`; only `sendPhoto` and `sendMessage` may `POST`, to
+  upload the chart card and to keep long texts out of the URL); and `aiFetch`, handed to the Anthropic SDK, allows only a `POST` to
   `api.anthropic.com/v1/messages` for the case against. The research scout reads only GitHub's and
   arXiv's search endpoints (`scoutFetch`), and the moonshot scout only ApeWisdom's mention lists and
   FINRA's short-interest files (`moonshotFetch`), with `GET`. The all-stocks scan reads one file,
@@ -278,7 +278,7 @@ failed send is reported and never stops the scan.
 | Paper trade it | Logs that you paper traded the alert. Your tap places no order                                    |
 | Pass           | Logs that you passed, then asks why; reply with a few words ("in a meeting") and Coach reads them |
 |                | (Paper trade it also asks for your own fill by reply; see "Your own fills" above)                 |
-| Kill switch    | Turns the kill switch on: no alerts until you run `npm run desk -- resume` on the desk            |
+| Kill switch    | Turns the kill switch on: no new trade ideas until you run `npm run desk -- resume` on the desk   |
 
 Each alert arrives as a chart card: the last 60 daily candles with the entry range in blue, the stop
 in red and both targets in green, plus the ticker, direction, desk member, hold window and the day
@@ -288,7 +288,22 @@ drawn, the alert goes as text. Cards are drawn with resvg and the bundled Inter 
 
 Typing `/kill` to the bot does the same as the Kill switch button. Only taps and replies from
 `TELEGRAM_CHAT_ID` count; anyone else's are ignored. The alert's buttons change to show your choice,
-and `journal` shows each alert's tap and your taps in all.
+and `journal` shows each alert's tap and your taps in all. Tapping the same button twice answers
+"Already logged" and logs nothing twice.
+
+While the kill switch is on (or the desk is halted after a drawdown), no new ideas go to your phone: no
+alerts held for the morning list, no re-sends of alerts that failed to go, no watch-list pings, no
+opening check. Exit cues for paper trades you already took, and the evening results, still come, so an
+open trade is never left without its exit. A second Kill switch tap answers "Already logged".
+Alerts that were held when it went on are dropped for good, so they never arrive after you resume.
+The morning list also drops a held alert once it is too late to enter (30 minutes before its out-by
+time), and says how many it dropped.
+
+Every message that fails to reach your phone is counted. The run prints one "sent ok" or "failed" line
+per message and ends red (a failing exit code) after the ledger is saved, so a silent phone shows up as
+a red run. On GitHub, `scan`, `intraday` and `review` fail at once if `TELEGRAM_BOT_TOKEN` or
+`TELEGRAM_CHAT_ID` is missing. Telegram blips are tried again up to 3 times; a message too long for one
+Telegram message goes in parts.
 
 Keep `npm run desk -- telegram listen` running on the desk's server so taps are logged as you make
 them. If it isn't running, the next `scan` picks up waiting taps first, so a kill switch tapped in the
@@ -311,8 +326,19 @@ MT is one or the other, by season) it runs `scan`. At 3 and 33 minutes past each
 UTC (the thin early pre-market), at 12:30, 12:45, 13:30 and 13:45, then at 3, 18, 33 and 48 minutes past
 each hour from 14:03 to 20:48 UTC it runs `intraday`, which logs your taps and,
 from 2:30 AM MT and while the market is open, scans again (below); at 21:17 and 22:17 UTC, after the
-close, it runs `review`, which grades the day's ideas, settles their paper tickets and logs your taps. GitHub can start a timed run hours late; a `scan` that starts after the day's last entry time (1:15 PM MT) still grades and settles, but makes no ideas for a session that is nearly over. A merge to main that changes the desk runs `status` once, which rebuilds the
-dashboard at once. GitHub starts a fork with scheduled runs switched off; every run on main (a merge,
+close, it runs `review`, which grades the day's ideas, settles their paper tickets and logs your taps. GitHub can start a timed run hours late; a `scan` that starts after the day's last entry time (1:15 PM MT) still grades and settles, but makes no ideas for a session that is nearly over.
+Each timed run logs what started it (GitHub's schedule, the desk's clock, or you) and how late it is
+against its slot. A `scan` more than 90 minutes late, or an `intraday` run more than 30 minutes late,
+sends no ideas: their prices would be stale. The log says why, and a late morning scan also tells you
+on the phone (in quiet hours, 8:00 PM to 6:00 AM MT, the note waits for the next morning list). A late
+scan whose other slot already ran that day (12:08 or 13:08 UTC) loses nothing: it says so in the log
+and sends no note. A second start for a slot that already ran does nothing, so GitHub's schedule and the
+desk's clock (below) can both fire without a double run. To run a timed run again after it went red,
+use "Re-run jobs" on it (a re-run runs even though its slot already ran), or "Run workflow" with the
+slot left empty. A slot typed in the future is refused, so it can't take a later run's place. A merge to main that changes the desk runs
+`status` once, which rebuilds the
+dashboard at once. A merge run only reads: it waits in its own queue, so it can never push a timed run
+out of line, gets no phone access, and saves nothing to the ledger. GitHub starts a fork with scheduled runs switched off; every run on main (a merge,
 a run by hand, the morning scan) switches this workflow's schedule back on through the API, and if
 the Actions tab still shows scheduled runs as disabled, its Enable button does the same. It also checks taps at 02:47 UTC every night and 14:47 UTC at weekends, so no tap
 waits longer than Telegram's one-day limit. The Actions tab's "Run workflow" button runs `telegram test`, `telegram check`,
@@ -352,6 +378,26 @@ repository can be downloaded by signed-in users, hence the encryption), and a ru
 restores the latest backup. Without either, the run starts a new ledger and says so with a warning. Don't run `telegram listen` elsewhere at the same time: whichever
 reads a tap first logs it in its own ledger.
 
+### The desk's clock (cloud server)
+
+GitHub's own schedule can start a run hours late, or not at all. The fix is a clock on the same small
+cloud server that runs the IBKR bridge (`desk/broker/CLOUD.md`, "The desk's clock"). Systemd timers
+there start every timed run on the minute (`scan`, `intraday`, `review`, `futures`, `crypto`, the
+overnight and weekend `telegram check`, Saturday's `weekly` league and the Saturday `lab`), at the same
+UTC times as the schedule in `desk.yml`, by asking GitHub to run the workflow ("workflow_dispatch") with the command
+and the slot it stands for. It needs one token in the server's `.env`: `GITHUB_TOKEN_DISPATCH`, a
+fine-grained token for this repository only, with Actions: read and write. If GitHub won't start a run
+after three retries, the clock tells you on Telegram.
+
+GitHub's schedule stays on as a backup. Both can fire for the same slot: the desk notes each slot it ran
+in the ledger, and the second start says "already ran" and does nothing. The `desk` queue runs them one
+after the other, so they never run at once. That queue holds only one waiting run, and a newer one
+cancels it, so a small gate job keeps GitHub's spare runs out of it: a 15-minute scan more than 30
+minutes late, and, once the repository variable `DESK_CLOCK` is `on` (set it when the clock is
+installed), every GitHub copy of a 15-minute scan. GitHub's copies of the other runs still queue as the
+backup, so a late one can still push out a waiting clock run; the slot then runs from GitHub's copy if
+it is in time, or the health check for it alarms.
+
 ### Ask about a stock, and a watch list
 
 Send the desk bot `/ask TSLA` (several at once is fine) and the desk answers on its next run, within
@@ -362,7 +408,7 @@ live strategy has a setup on it now. The answers stay in Telegram: the app's dat
 `/watch TSLA NVDA` adds stocks to a watch list (up to 20), `/unwatch TSLA` drops one and `/watchlist`
 shows it. A watched stock's first check sets its starting score; when the score later moves 1.5
 points from there, the bot messages you. Those pings count inside the daily alert limit, at most two
-a day. The app's Ask about a stock card copies a `/watch` or `/ask` command for you to paste into the bot:
+a day. Between 8:00 PM and 6:00 AM MT they wait quietly and arrive in the morning list. The app's Ask about a stock card copies a `/watch` or `/ask` command for you to paste into the bot:
 the app itself never messages anyone. `/help` lists the commands. In the public Actions log the desk
 says only how many checks it ran, never which stocks.
 
@@ -692,10 +738,25 @@ Actions to create and approve pull requests".
 
 ## Run-health monitor
 
-Each scheduled run pings the `HEALTHCHECKS_PING_URL` secret (a free Healthchecks.io check) when it ends:
-the plain URL after a good run, `/fail` after a failed one. Healthchecks then alerts you on its own when a
-run fails or when runs stop coming, even if GitHub never starts them. Set the check's period to 1 day and
-its grace to 2 hours.
+Each timed run (GitHub's schedule, or the desk's clock) pings the `HEALTHCHECKS_PING_URL` secret (a free
+Healthchecks.io check) when it ends: the plain URL after a good run, `/fail` after a failed one.
+Healthchecks then alerts you on its own when a run fails or when runs stop coming, even if GitHub never
+starts them. Set the check's period to 1 day and its grace to 2 hours.
+
+One daily check can stay green on the crypto run alone while every morning scan is lost. Two more
+checks, both optional, close that gap:
+
+- `HEALTHCHECK_URL_SCAN`: pinged only by the morning scan. In Healthchecks, use the cron schedule
+  `0 5 * * 1-5`, time zone America/Denver, grace 2 hours: if no scan has reported by 7:00 AM MT on a
+  weekday, you hear about it.
+- `HEALTHCHECK_URL_REVIEW`: pinged only by the after-close review. Schedule `0 14 * * 1-5`, time zone
+  America/Denver, grace 3 hours: an alarm by 5:00 PM MT.
+
+The schedule time is set before the first run of the day on purpose: Healthchecks waits for a ping after
+that time, and the desk runs each of these twice a day (once per season's slot).
+
+Each gets `/fail` when its run fails, or when it started too late to send ideas. Add them as repository
+secrets (Settings > Secrets and variables > Actions). Leave them out and nothing changes.
 
 ## Top-pick edges, event days and the opening check
 

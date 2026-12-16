@@ -277,6 +277,44 @@ test("an opening check that no run reached in its window says so once in the run
   ledger.close();
 });
 
+test("the opening check is marked sent only once a send went: a failed one is tried again", async () => {
+  const ledger = new Ledger(":memory:");
+  ledger.addProposal(P, 10, "alerted");
+  saveTopPick(ledger, "2027-01-12", "p1");
+  let down = true;
+  const sent: string[] = [];
+  const deps = {
+    preMarket: async () => new Map([["ABC", quote(100.4, 1e5, 100.1)]]),
+    dailyBars: async () => series(30, () => 100, "2026-11-20"),
+    send: async (t: string) => {
+      if (down) throw new Error("Telegram is down");
+      sent.push(t);
+    },
+  };
+  await assert.rejects(openingCheck(ledger, deps, new Date("2027-01-12T14:16:00Z")), /down/);
+  assert.equal(ledger.getState("opencheck:2027-01-12"), null, "not marked sent");
+  down = false;
+  assert.equal(
+    await openingCheck(ledger, deps, new Date("2027-01-12T14:20:00Z")),
+    "opening check sent: still good",
+  );
+  assert.equal(sent.length, 1);
+  // A data blip before the send leaves it unmarked too.
+  const ledger2 = new Ledger(":memory:");
+  ledger2.addProposal(P, 10, "alerted");
+  saveTopPick(ledger2, "2027-01-12", "p1");
+  const blip = {
+    ...deps,
+    preMarket: async (): Promise<Map<string, LiveQuote>> => {
+      throw new Error("Alpaca blip");
+    },
+  };
+  await assert.rejects(openingCheck(ledger2, blip, new Date("2027-01-12T14:16:00Z")), /blip/);
+  assert.equal(ledger2.getState("opencheck:2027-01-12"), null);
+  ledger.close();
+  ledger2.close();
+});
+
 test("pre-market quotes carry a VWAP from the 5-minute bars", async () => {
   const get = async () =>
     json({

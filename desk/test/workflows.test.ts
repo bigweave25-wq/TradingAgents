@@ -13,15 +13,18 @@ const workflow = (name: string) =>
 
 interface DeskYml {
   on: { schedule: { cron: string }[] };
-  jobs: { desk: { steps: { id?: string; env?: Record<string, string> }[] } };
+  jobs: Record<"desk" | "gate", { steps: { id?: string; env?: Record<string, string> }[] }>;
 }
+
+/** The schedule-to-command mapping: the gate job's "pick" step. */
+const scheduleMapping = (desk: DeskYml) =>
+  desk.jobs.gate.steps.find((s) => s.id === "pick")?.env?.COMMAND ?? "";
 
 test("every schedule in desk.yml picks its command exactly once, and every command's schedule exists", () => {
   const desk = workflow("desk.yml") as unknown as DeskYml;
   const crons = desk.on.schedule.map((s) => s.cron);
   assert.equal(new Set(crons).size, crons.length, "no schedule is listed twice");
-  const run = desk.jobs.desk.steps.find((s) => s.id === "run");
-  const command = run?.env?.COMMAND ?? "";
+  const command = scheduleMapping(desk);
   const named = [...command.matchAll(/github\.event\.schedule == '([^']+)'/g)].map((m) => m[1] ?? "");
   assert.ok(named.length > 0, "the COMMAND mapping names schedules");
   for (const cron of crons)
@@ -31,6 +34,24 @@ test("every schedule in desk.yml picks its command exactly once, and every comma
       `schedule "${cron}" must appear once in COMMAND, or it falls through to telegram check`,
     );
   for (const n of named) assert.ok(crons.includes(n), `COMMAND names "${n}", which is not a schedule`);
+  // GitHub's && and || work like JavaScript's on strings, so the mapping can be run here as written.
+  const expr = command
+    .trim()
+    .replace(/^\$\{\{/, "")
+    .replace(/\}\}$/, "");
+  const pick = new Function("github", `return ${expr};`) as (g: unknown) => string;
+  const want: Record<string, string> = {
+    "8 12 * * 1-5": "scan",
+    "8 13 * * 1-5": "scan",
+    "17 21-22 * * 1-5": "review",
+    "38 0 * * *": "crypto",
+    "53 21 * * 1-5": "futures",
+    "23 9 * * 6": "weekly",
+    "23 3 * * 6": "lab",
+    "47 2 * * *": "telegram check",
+    "47 14 * * 0,6": "telegram check",
+  };
+  for (const cron of crons) assert.equal(pick({ event: { schedule: cron } }), want[cron] ?? "intraday", cron);
 });
 
 test("the summer opening check has its own run, mapped to the intraday scan", () => {
@@ -39,7 +60,7 @@ test("the summer opening check has its own run, mapped to the intraday scan", ()
   // GitHub's late starts and the run's setup.
   assert.ok(desk.on.schedule.some((s) => s.cron === "18 13 * * 1-5"));
   assert.ok(!desk.on.schedule.some((s) => s.cron === "26 13 * * 1-5"), "7:26 MT left 3 minutes");
-  const command = desk.jobs.desk.steps.find((s) => s.id === "run")?.env?.COMMAND ?? "";
+  const command = scheduleMapping(desk);
   assert.match(
     command,
     /\(github\.event\.schedule == '3,33 8-11 \* \* 1-5'[^)]*'18 13 \* \* 1-5'[^)]*\) && 'intraday'/,
@@ -98,4 +119,142 @@ test("Claude sessions in this repo are denied every broker order, cancel and wri
     "remove_watchlist_instruments",
   ])
     assert.ok(deny.has(`mcp__Webull__${tool}`), `Webull ${tool}`);
+});
+
+interface Step {
+  id?: string;
+  name?: string;
+  if?: string;
+  env?: Record<string, string>;
+  run?: string;
+}
+interface Job {
+  if?: string;
+  needs?: string | string[];
+  concurrency?: { group: string; "cancel-in-progress": string | boolean };
+  outputs?: Record<string, string>;
+  steps: (Step & { uses?: string; with?: Record<string, string>; "continue-on-error"?: boolean })[];
+}
+const deskJob = () =>
+  workflow("desk.yml") as unknown as {
+    on: { workflow_dispatch: { inputs: Record<string, { required?: boolean; type?: string }> } };
+    concurrency?: unknown;
+    jobs: { desk: Job; gate: Job } & Record<string, Job>;
+  };
+/** A GitHub expression as written in the YAML, from what goes between the double braces. */
+const gh = (inner: string) => `$\{{ ${inner} }}`;
+const stepNamed = (steps: Step[], name: string) => {
+  const step = steps.find((s) => s.name === name || s.id === name);
+  assert.ok(step, `desk.yml has the step "${name}"`);
+  return step;
+};
+
+test("push runs have their own queue: they can't cancel or replace a scheduled or dispatched run", () => {
+  const desk = deskJob();
+  // On the desk job, not the workflow, so the gate job decides before anything queues.
+  assert.equal(desk.concurrency, undefined);
+  const queue = desk.jobs.desk.concurrency;
+  assert.equal(queue?.group, gh("github.event_name == 'push' && 'desk-push' || 'desk'"));
+  assert.equal(queue?.["cancel-in-progress"], gh("github.event_name == 'push'"));
+  const text = readFileSync(new URL(".github/workflows/desk.yml", root), "utf8");
+  assert.doesNotMatch(
+    text,
+    /no run starts at :00 or :15 in hours 12 and 13, just after the morning scan \(see/,
+  );
+});
+
+test("push runs are read-only: no phone, no ledger save, no backup", () => {
+  const { steps } = deskJob().jobs.desk;
+  const run = stepNamed(steps, "run");
+  for (const secret of ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"])
+    assert.equal(
+      run.env?.[secret],
+      gh(`github.event_name != 'push' && secrets.${secret} || ''`),
+      `a push run never gets ${secret}`,
+    );
+  assert.match(
+    stepNamed(steps, "pack").if ?? "",
+    /github\.event_name == 'workflow_dispatch' && \(inputs\.slot == '' \|\| inputs\.command == 'scan'\)/,
+    "a backup after the morning scan and after a run by hand, not after every clock run",
+  );
+  for (const name of ["lock", "pack"])
+    assert.match(stepNamed(steps, name).if ?? "", /github\.event_name != 'push'/, `${name} skips push runs`);
+});
+
+test("the run step tells the desk what started it, and a dispatched run can name its slot", () => {
+  const desk = deskJob();
+  const slot = desk.on.workflow_dispatch.inputs.slot;
+  assert.ok(slot, "a slot input");
+  assert.notEqual(slot.required, true, "optional: a run by hand has no slot");
+  const env = stepNamed(desk.jobs.desk.steps, "run").env ?? {};
+  assert.equal(env.DESK_EVENT, gh("github.event_name"));
+  assert.equal(env.DESK_SCHEDULE, gh("github.event.schedule"));
+  assert.equal(env.DESK_SLOT, gh("inputs.slot"));
+});
+
+test("health pings: the shared one stays, and scan and review each have their own, at /fail when they fail", () => {
+  const { steps } = deskJob().jobs.desk;
+  const shared = stepNamed(steps, "Ping the run-health monitor");
+  assert.equal(shared.env?.PING_URL, gh("secrets.HEALTHCHECKS_PING_URL"));
+  for (const [command, secret] of [
+    ["scan", "HEALTHCHECK_URL_SCAN"],
+    ["review", "HEALTHCHECK_URL_REVIEW"],
+  ] as const) {
+    const step = steps.find((s) => Object.values(s.env ?? {}).some((v) => v.includes(`secrets.${secret}`)));
+    assert.ok(step, `a step pings ${secret}`);
+    assert.match(
+      step.if ?? "",
+      new RegExp(`steps\\.run\\.outputs\\.command == '${command}'`),
+      `only ${command} runs`,
+    );
+    assert.match(step.run ?? "", /\/fail/);
+    assert.match(step.run ?? "", /LATE/, "a run too late to send ideas counts as failed");
+  }
+  assert.match(stepNamed(steps, "run").run ?? "", /echo "command=\$COMMAND" >> "\$GITHUB_OUTPUT"/);
+});
+
+test("a gate job keeps GitHub's late or duplicate 15-minute scans out of the desk's queue", () => {
+  const { jobs } = deskJob();
+  const gate = jobs.gate;
+  assert.equal(gate.concurrency, undefined, "the gate itself never queues");
+  assert.equal(gate.if, "github.event_name == 'schedule'", "runs by hand or by the clock skip it");
+  const checkout = gate.steps.find((s) => s.uses?.startsWith("actions/checkout@"));
+  assert.deepEqual((checkout?.with?.["sparse-checkout"] ?? "").trim().split("\n").sort(), [
+    "desk/src/flow/trigger.ts",
+    "desk/src/gate.ts",
+  ]);
+  assert.equal(checkout?.with?.["persist-credentials"], false);
+  const check = stepNamed(gate.steps, "check");
+  assert.equal(check.env?.DESK_CLOCK, gh("vars.DESK_CLOCK"));
+  assert.equal(check.env?.COMMAND, gh("steps.pick.outputs.command"));
+  assert.match(check.run ?? "", /node .*desk\/src\/gate\.ts/);
+  // It fails open: a gate that breaks lets the run through.
+  for (const s of gate.steps.filter((x) => x.id !== "pick"))
+    assert.equal(s["continue-on-error"], true, s.name ?? s.uses ?? "");
+  assert.equal(gate.outputs?.go, gh("steps.check.outputs.go != 'false'"));
+  // The desk job waits for it, runs when it is skipped, and stays out when it says no.
+  assert.equal(jobs.desk.needs, "gate");
+  assert.equal(
+    jobs.desk.if,
+    "!cancelled() && (github.event_name != 'schedule' || needs.gate.outputs.go == 'true')",
+  );
+  const command = stepNamed(jobs.desk.steps, "run").env?.COMMAND ?? "";
+  assert.match(command, /needs\.gate\.outputs\.command/);
+  assert.doesNotMatch(command, /github\.event\.schedule ==/, "one mapping, in the gate");
+});
+
+test("the clock can start every timed command, and the lab gets its long timeout either way", () => {
+  const desk = workflow("desk.yml") as {
+    on: { workflow_dispatch: { inputs: { command: { options: string[] } } } };
+    jobs: { desk: { "timeout-minutes": string } };
+  };
+  const options = desk.on.workflow_dispatch.inputs.command.options;
+  for (const c of ["scan", "intraday", "review", "futures", "crypto", "telegram check", "weekly", "lab"])
+    assert.ok(options.includes(c), c);
+  assert.match(desk.jobs.desk["timeout-minutes"], /inputs\.command == 'lab' \|\|/);
+});
+
+test("dashboard deployments never overlap: a merge's and a timed run's take turns", () => {
+  const { jobs } = deskJob();
+  assert.deepEqual(jobs.pages?.concurrency, { group: "desk-pages", "cancel-in-progress": false });
 });

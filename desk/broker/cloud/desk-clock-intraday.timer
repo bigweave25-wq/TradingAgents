@@ -1,0 +1,17 @@
+[Unit]
+Description=Desk clock: the intraday scans (pre-market every 30 minutes, then every 15)
+
+[Timer]
+# UTC on purpose: the same minutes as the schedule in .github/workflows/desk.yml, so GitHub's
+# backup run for a slot finds it already ran. Both the summer and the winter time run, as there;
+# the desk itself decides by Mountain time what each run does.
+OnCalendar=Mon..Fri 08..11:03,33 UTC
+OnCalendar=Mon..Fri 12,13:30,45 UTC
+OnCalendar=Mon..Fri 13:18 UTC
+OnCalendar=Mon..Fri 14..20:03,18,33,48 UTC
+AccuracySec=1s
+Persistent=false
+Unit=desk-clock@intraday.service
+
+[Install]
+WantedBy=timers.target

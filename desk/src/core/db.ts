@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS alert_messages (
   chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, alert_id TEXT NOT NULL, kind TEXT NOT NULL,
   created_at TEXT NOT NULL, PRIMARY KEY (chat_id, message_id)
 );
+-- alerts that must never reach the phone: held while the kill switch was on, or too late to enter
+CREATE TABLE IF NOT EXISTS suppressed_alerts (
+  alert_id TEXT PRIMARY KEY, reason TEXT NOT NULL, created_at TEXT NOT NULL
+);
 -- order tickets, broker-neutral, and what the paper engine made of each
 CREATE TABLE IF NOT EXISTS tickets (
   id TEXT PRIMARY KEY, alert_id TEXT NOT NULL UNIQUE, proposal_id TEXT NOT NULL, symbol TEXT NOT NULL,
@@ -339,16 +343,34 @@ export class Ledger {
       .run(a.id, a.proposalId, a.shares, a.riskDollars, a.outBy, a.text, a.createdAt);
   }
 
-  /** Alerts made in [from, to) that no Telegram message carries yet: the ones held for the morning list. */
+  /**
+   * Alerts made in [from, to) that no Telegram message carries yet and that were not suppressed: the
+   * ones held for the morning list, or left behind by a failed send.
+   */
   unsentAlerts(from: string, to: string): Alert[] {
     return this.db
       .prepare(
         `SELECT a.* FROM alerts a WHERE a.created_at >= ? AND a.created_at < ?
            AND NOT EXISTS (SELECT 1 FROM alert_messages m WHERE m.alert_id = a.id AND m.kind = 'alert')
+           AND NOT EXISTS (SELECT 1 FROM suppressed_alerts s WHERE s.alert_id = a.id)
          ORDER BY a.created_at`,
       )
       .all(from, to)
       .map(toAlert);
+  }
+
+  /** Marks alerts so they never go to the phone, with the reason (kept the first time). */
+  suppressAlerts(ids: readonly string[], reason: string): void {
+    const insert = this.db.prepare(
+      "INSERT OR IGNORE INTO suppressed_alerts (alert_id, reason, created_at) VALUES (?, ?, ?)",
+    );
+    for (const id of ids) insert.run(id, reason, now());
+  }
+
+  /** Why an alert was kept off the phone, or null. */
+  suppressedReason(alertId: string): string | null {
+    const row = this.db.prepare("SELECT reason FROM suppressed_alerts WHERE alert_id = ?").get(alertId);
+    return row ? String(row.reason) : null;
   }
 
   /** Every alert made at or after this instant, oldest first. */
@@ -682,6 +704,25 @@ export class Ledger {
     this.db
       .prepare("INSERT OR REPLACE INTO state (key, value, updated_at) VALUES (?, ?, ?)")
       .run(key, value, now());
+  }
+
+  deleteState(key: string): void {
+    this.db.prepare("DELETE FROM state WHERE key = ?").run(key);
+  }
+
+  /** The state keys that start with `prefix`, sorted. */
+  stateKeys(prefix: string): string[] {
+    return this.db
+      .prepare("SELECT key FROM state WHERE substr(key, 1, ?) = ? ORDER BY key")
+      .all(prefix.length, prefix)
+      .map((row) => String(row.key));
+  }
+
+  /** Deletes state keys that start with `prefix` and were last written before `before` (ISO time). */
+  pruneState(prefix: string, before: string): void {
+    this.db
+      .prepare("DELETE FROM state WHERE substr(key, 1, ?) = ? AND updated_at < ?")
+      .run(prefix.length, prefix, before);
   }
 }
 

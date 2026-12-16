@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkAlertRequest, GuardError } from "../src/core/guard.ts";
+import { type AlertInit, checkAlertRequest, GuardError } from "../src/core/guard.ts";
 import {
   Telegram,
   TelegramError,
@@ -8,12 +8,15 @@ import {
   telegramToken,
   tellChatIds,
 } from "../src/notify/telegram.ts";
+import { botParams } from "./helpers.ts";
 
 const TOKEN = "123456:TEST-token";
 
 function fakeBot(results: Record<string, unknown>, calls: URL[] = []) {
-  return async (url: string): Promise<Response> => {
-    const parsed = checkAlertRequest(url);
+  return async (url: string, init?: AlertInit): Promise<Response> => {
+    const parsed = checkAlertRequest(url, init?.method);
+    // A text message's fields come in the form body: put them on the URL so a test reads one place.
+    for (const [k, v] of botParams(url, init)) parsed.searchParams.set(k, v);
     calls.push(parsed);
     const method = parsed.pathname.split("/").at(-1) as string;
     if (!(method in results))
@@ -22,7 +25,7 @@ function fakeBot(results: Record<string, unknown>, calls: URL[] = []) {
   };
 }
 
-test("the alert guard allows only three GET bot calls on Telegram", () => {
+test("the alert guard allows only the listed bot calls, and POST only for a text message or a photo", () => {
   for (const m of ["getMe", "getUpdates", "sendMessage"])
     assert.equal(checkAlertRequest(`https://api.telegram.org/bot${TOKEN}/${m}`).host, "api.telegram.org");
   for (const url of [
@@ -33,8 +36,19 @@ test("the alert guard allows only three GET bot calls on Telegram", () => {
     "https://api.tauric.ai/v1/x",
   ])
     assert.throws(() => checkAlertRequest(url), GuardError, url);
+  for (const m of ["sendMessage", "sendPhoto"])
+    assert.equal(
+      checkAlertRequest(`https://api.telegram.org/bot${TOKEN}/${m}`, "POST").host,
+      "api.telegram.org",
+    );
+  for (const m of ["getMe", "getUpdates", "answerCallbackQuery", "editMessageReplyMarkup"])
+    assert.throws(
+      () => checkAlertRequest(`https://api.telegram.org/bot${TOKEN}/${m}`, "POST"),
+      GuardError,
+      m,
+    );
   assert.throws(
-    () => checkAlertRequest(`https://api.telegram.org/bot${TOKEN}/sendMessage`, "POST"),
+    () => checkAlertRequest(`https://api.telegram.org/bot${TOKEN}/sendMessage`, "PUT"),
     GuardError,
   );
 });

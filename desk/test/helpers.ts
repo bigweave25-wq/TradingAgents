@@ -93,3 +93,10 @@ export function fakeProvider(data: Map<string, Bar[]>): DailyBarsProvider {
     },
   };
 }
+
+/** A Telegram bot call's fields: from the URL for a GET or a photo, from the form body for a text message. */
+export function botParams(url: string | URL, init?: { body?: unknown }): URLSearchParams {
+  const params = new URLSearchParams(new URL(url).search);
+  if (typeof init?.body === "string") for (const [k, v] of new URLSearchParams(init.body)) params.set(k, v);
+  return params;
+}

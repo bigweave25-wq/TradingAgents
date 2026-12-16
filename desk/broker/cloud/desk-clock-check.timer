@@ -1,0 +1,14 @@
+[Unit]
+Description=Desk clock: check taps overnight and at weekends, so none passes Telegram's one-day limit
+
+[Timer]
+# UTC on purpose: the same minutes as the schedule in .github/workflows/desk.yml, so GitHub's
+# backup run for a slot finds it already ran.
+OnCalendar=*-*-* 02:47 UTC
+OnCalendar=Sat,Sun 14:47 UTC
+AccuracySec=1s
+Persistent=false
+Unit=desk-clock@check.service
+
+[Install]
+WantedBy=timers.target

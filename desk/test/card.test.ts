@@ -6,7 +6,7 @@ import { checkAlertRequest, GuardError } from "../src/core/guard.ts";
 import { type ButtonDesk, sendAlerts, splitCaption } from "../src/notify/buttons.ts";
 import { alertCard, cardPng, cardSvg, followPng, followSvg } from "../src/notify/card.ts";
 import { CAPTION_MAX, Telegram } from "../src/notify/telegram.ts";
-import { CONFIG, series } from "./helpers.ts";
+import { botParams, CONFIG, series } from "./helpers.ts";
 
 const BARS = series(80, (i) => 50 + i * 0.3);
 const IDEA = {
@@ -92,12 +92,12 @@ test("an alert is valid on the next weekday after the day it was planned on", ()
   assert.equal(nextTradingDay("2026-12-24"), "2026-12-28"); // over Christmas
 });
 
-test("only sendPhoto may POST, and only to Telegram", () => {
+test("only sendPhoto and sendMessage may POST, and only to Telegram", () => {
   assert.equal(
     checkAlertRequest("https://api.telegram.org/bot1:x/sendPhoto", "POST").host,
     "api.telegram.org",
   );
-  assert.throws(() => checkAlertRequest("https://api.telegram.org/bot1:x/sendMessage", "POST"), GuardError);
+  assert.throws(() => checkAlertRequest("https://api.telegram.org/bot1:x/getUpdates", "POST"), GuardError);
   assert.throws(() => checkAlertRequest("https://api.telegram.org/bot1:x/sendDocument", "POST"), GuardError);
   assert.throws(() => checkAlertRequest("https://example.com/bot1:x/sendPhoto", "POST"), GuardError);
 });
@@ -119,7 +119,7 @@ test("an alert with a card goes as a photo with its buttons; a card failure fall
     calls.push({
       method: parsed.pathname.split("/").at(-1) ?? "",
       post: init?.method === "POST",
-      params: parsed.searchParams,
+      params: botParams(url, init),
     });
     return new Response(JSON.stringify({ ok: true, result: { message_id: id++ } }));
   });

@@ -33,6 +33,13 @@ const KILL: [string, string] = ["Kill switch", "kill"];
  */
 export const BRIDGE_KILL_LINE = "IBKR orders: send /stop to the bridge bot.";
 const KILLED: [string, string] = ["Kill switch is ON", "done"];
+/**
+ * What the kill switch stops, in plain words: new trade ideas, watch pings and the opening check. Exit
+ * cues for paper trades already open and the evening results still come, so an open trade is never left
+ * without its exit.
+ */
+const KILL_TEXT =
+  'KILL SWITCH ON. No new trade ideas until you run "npm run desk -- resume" on the desk. Exit cues for paper trades already open, and the evening results, still come';
 
 const OFFSET_KEY = "telegram_offset";
 
@@ -152,6 +159,13 @@ export async function sendAlerts(
   return { sent, errors };
 }
 
+/** How a tap or reply that failed starts its line in handleUpdates' log. */
+export const TAP_FAILED = "tap failed: ";
+
+/** How many of handleUpdates' lines are failures. */
+export const tapFailures = (lines: readonly string[]): string[] =>
+  lines.filter((l) => l.startsWith(TAP_FAILED));
+
 /**
  * Reads waiting taps and replies once, waiting up to `timeout` seconds for the first, and handles them.
  * Returns one line per thing that happened. The read position is saved after each update, so nothing
@@ -166,7 +180,7 @@ export async function handleUpdates(desk: ButtonDesk, timeout = 0): Promise<stri
       const line = await handleUpdate(desk, u);
       if (line) log.push(line);
     } catch (error) {
-      log.push(`telegram: ${(error as Error).message}`);
+      log.push(`${TAP_FAILED}${(error as Error).message}`);
     }
     desk.ledger.setState(OFFSET_KEY, String(u.update_id + 1));
   }
@@ -219,6 +233,10 @@ async function handleTap(
         await bot.answerTap(tap.id, "Paper trade it works. On a real alert, this logs your paper trade.");
         return "test tap: Paper trade it";
       }
+      if (ledger.userAction(alertId)?.action === "paper_trade") {
+        await bot.answerTap(tap.id, `Already logged: you paper traded ${symbol}. Nothing is ordered.`);
+        return `${symbol} already logged`;
+      }
       ledger.addUserAction(alertId, "paper_trade");
       await bot.setButtons(
         chatId,
@@ -240,6 +258,10 @@ async function handleTap(
         await bot.answerTap(tap.id, "Pass works. On a real alert, this logs your pass and asks why.");
         return "test tap: Pass";
       }
+      if (ledger.userAction(alertId)?.action === "pass") {
+        await bot.answerTap(tap.id, `Already logged: you passed on ${symbol}.`);
+        return `${symbol} already logged`;
+      }
       ledger.addUserAction(alertId, "pass");
       await bot.setButtons(chatId, message.message_id, withLinks(message, [["✓ Passed", "done"], KILL]));
       await bot.answerTap(tap.id, `Logged: you passed on ${symbol}.`);
@@ -259,14 +281,16 @@ async function handleTap(
         );
         return "test tap: Kill switch";
       }
+      // A second tap (or a tap after /kill) changes nothing: the switch is already on.
+      if (ledger.getState("kill_switch") === "on") {
+        await bot.answerTap(tap.id, "Already logged: the kill switch is on.");
+        return `kill switch already on (alert ${symbol})`;
+      }
       ledger.setState("kill_switch", "on");
       ledger.addUserAction(alertId, "kill");
       await bot.setButtons(chatId, message.message_id, withLinks(message, [KILLED]));
-      await bot.answerTap(tap.id, "Kill switch ON. No more alerts.");
-      await bot.send(
-        chatId,
-        `KILL SWITCH ON. The desk sends no alerts until you run "npm run desk -- resume" on the desk, after a look at what went wrong.\n${BRIDGE_KILL_LINE}`,
-      );
+      await bot.answerTap(tap.id, "Kill switch ON. No new trade ideas.");
+      await bot.send(chatId, `${KILL_TEXT}, after a look at what went wrong.\n${BRIDGE_KILL_LINE}`);
       return `KILL SWITCH ON from your phone (alert ${symbol})`;
     default:
       await bot.answerTap(tap.id, "");
@@ -280,10 +304,7 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
   const text = (m.text ?? "").trim();
   if (/^\/kill(@\w+)?$/i.test(text)) {
     ledger.setState("kill_switch", "on");
-    await bot.send(
-      chatId,
-      `KILL SWITCH ON. No alerts until you run "npm run desk -- resume" on the desk.\n${BRIDGE_KILL_LINE}`,
-    );
+    await bot.send(chatId, `${KILL_TEXT}.\n${BRIDGE_KILL_LINE}`);
     return "KILL SWITCH ON from your phone (/kill)";
   }
   const command = /^\/(ask|watch|unwatch|watchlist|help)(?:@\w+)?(?:\s+(.*))?$/i.exec(text);

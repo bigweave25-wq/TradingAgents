@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
-import { checkAlertRequest } from "../src/core/guard.ts";
+import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
 import type { Alert } from "../src/core/types.ts";
 import {
   BRIDGE_KILL_LINE,
@@ -14,6 +14,7 @@ import {
 } from "../src/notify/buttons.ts";
 import { QUICK_REPLIES } from "../src/notify/quickTaps.ts";
 import { Telegram, type TgUpdate } from "../src/notify/telegram.ts";
+import { botParams } from "./helpers.ts";
 
 const ME = "42";
 const STRANGER = 999;
@@ -23,10 +24,10 @@ function fakeTelegram() {
   const calls: { method: string; params: URLSearchParams }[] = [];
   const queue: TgUpdate[] = [];
   let nextMessage = 100;
-  const fetcher = async (url: string): Promise<Response> => {
-    const parsed = checkAlertRequest(url);
+  const fetcher = async (url: string, init?: AlertInit): Promise<Response> => {
+    const parsed = checkAlertRequest(url, init?.method);
     const method = parsed.pathname.split("/").at(-1) as string;
-    calls.push({ method, params: parsed.searchParams });
+    calls.push({ method, params: botParams(url, init) });
     let result: unknown = true;
     if (method === "sendMessage") result = { message_id: nextMessage++ };
     if (method === "getMe") result = { username: "desk_bot" };
@@ -143,6 +144,39 @@ test("Kill switch turns the kill switch on", async () => {
   assert.equal(ledger.userAction(ALERT.id), null);
 });
 
+test("a second Kill switch tap says Already logged and changes nothing", async () => {
+  const { desk, ledger, queue, calls } = setup();
+  await sendAlerts(desk, [ALERT]);
+  queue.push(tap(100, "kill"), tap(100, "kill"));
+  const log = await handleUpdates(desk);
+  assert.equal(log.length, 2);
+  assert.match(log[1] ?? "", /already on/);
+  assert.equal(
+    calls.filter((c) => c.method === "editMessageReplyMarkup").length,
+    1,
+    "the buttons change once",
+  );
+  const kills = Number(
+    ledger.db.prepare("SELECT COUNT(*) AS n FROM user_actions WHERE action = 'kill'").get()?.n,
+  );
+  assert.equal(kills, 1, "one kill in the journal");
+  assert.match(
+    calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .at(-1)
+      ?.params.get("text") ?? "",
+    /^Already logged: the kill switch is on\./,
+  );
+  // The tap answer says what stops: new trade ideas, not exit cues for trades already open.
+  assert.match(
+    calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .at(0)
+      ?.params.get("text") ?? "",
+    /No new trade ideas/,
+  );
+});
+
 test("/kill typed in your chat also turns it on", async () => {
   const { desk, ledger, queue, calls } = setup();
   queue.push({
@@ -237,4 +271,26 @@ test("/scorecard sends the private real vs paper scorecard and logs nothing abou
   assert.deepEqual(await handleUpdates(desk), ["sent your real vs paper scorecard"]);
   const sent = calls.filter((c) => c.method === "sendMessage").at(-1);
   assert.match(sent?.params.get("text") ?? "", /^REAL vs PAPER \(private/);
+});
+
+test("a second tap of the same button says Already logged and logs nothing twice", async () => {
+  const { desk, ledger, calls, queue } = setup();
+  ledger.addAlert(ALERT);
+  await sendAlerts(desk, [ALERT]);
+  queue.push(tap(100, "take"), tap(100, "take"));
+  assert.deepEqual(await handleUpdates(desk), ["you paper traded AAPL", "AAPL already logged"]);
+  const count = () => Number(ledger.db.prepare("SELECT COUNT(*) AS n FROM user_actions").get()?.n);
+  assert.equal(count(), 1);
+  assert.equal(calls.filter((c) => c.method === "sendMessage").length, 2, "one alert, one fill question");
+  assert.match(
+    calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .at(-1)
+      ?.params.get("text") ?? "",
+    /^Already logged: you paper traded AAPL\./,
+  );
+  queue.push(tap(100, "pass"), tap(100, "pass"));
+  assert.deepEqual(await handleUpdates(desk), ["you passed on AAPL", "AAPL already logged"]);
+  assert.equal(ledger.userAction(ALERT.id)?.action, "pass", "changing your mind still counts");
+  assert.equal(count(), 2);
 });
