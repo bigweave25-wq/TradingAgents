@@ -14,6 +14,7 @@ import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { PaperAdapter } from "../exec/paper.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
 import { heldBack } from "../lab/moodGate.ts";
+import { flips, LINK_FLIP, moonshotFlips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
 import { type Mood, moodBars, readMood } from "../risk/mood.ts";
 import { type Regime, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
@@ -38,7 +39,8 @@ export interface IntradayResult {
   alerts: Alert[];
   tickets: OrderTicket[];
   cases: (CaseAgainst | null)[];
-  vetoed: { proposal: Proposal; reasons: string[] }[];
+  /** flips: what would have made each check say yes (risk/flip.ts), a learning aid only. */
+  vetoed: { proposal: Proposal; reasons: string[]; flips?: string[] }[];
   /** Setups that fired on today's bar so far, new or not. */
   ideas: number;
   /** Ideas already logged today, by the morning scan or an earlier intraday run. */
@@ -46,6 +48,8 @@ export interface IntradayResult {
   dataErrors: string[];
   watchOnly: string | null;
   regime: Regime | null;
+  /** On a trading day in the scan's window, no daily bars or no live prices at all: a data outage. */
+  outage?: boolean;
 }
 
 /**
@@ -131,14 +135,14 @@ export async function intradayScan(opts: {
       .map((b) => b.at(-1)?.date ?? "")
       .sort()
       .at(-1) || null;
-  if (!session) return { ...result, skipped: "no market data" };
+  if (!session) return { ...result, skipped: "no market data", outage: true };
 
   let quotes: Map<string, LiveQuote>;
   try {
     quotes = await opts.live(symbols, phase);
   } catch (error) {
     if (!(error instanceof DataError)) throw error;
-    return { ...result, skipped: `no live prices: ${error.message}` };
+    return { ...result, skipped: `no live prices: ${error.message}`, outage: true };
   }
 
   let mood: Mood | null = null;
@@ -307,7 +311,16 @@ export async function intradayScan(opts: {
         kind: "veto",
         reason: reasons.join("; "),
       });
-      result.vetoed.push({ proposal, reasons });
+      result.vetoed.push({
+        proposal,
+        reasons,
+        flips: [
+          ...(c.moonshot
+            ? moonshotFlips(proposal, state, config, result.regime ?? null)
+            : flips(proposal, state, config, 1, result.regime ?? null)),
+          ...(link ? [LINK_FLIP] : []),
+        ],
+      });
       continue;
     }
     await issueAlert(

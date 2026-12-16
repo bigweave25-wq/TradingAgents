@@ -155,7 +155,7 @@ function journalRows() {
     if (f === "wins") return e.r !== null && e.r > 0;
     if (f === "losses") return e.r !== null && e.r <= 0;
     if (f === "outliers") return e.outlier !== null;
-    if (f === "waiting") return e.r === null;
+    if (f === "waiting") return e.status === "Waiting";
     return true;
   });
 }
@@ -168,7 +168,7 @@ function journalList() {
       (
         e,
       ) => `<details class="card jentry"><summary><span><span class="side-${e.side}">${e.side === "long" ? "Buy" : "Short"}</span> <b>${esc(e.symbol)}</b> <span class="muted">${esc(e.date)}</span></span>
-<span class="jnums">${e.r === null ? `${fmtScore(e.pre)} · waiting` : `${fmtScore(e.pre)} → ${fmtScore(e.post)} · ${signedR(e.r)}`}${e.outlier ? ` <span class="flag flag-${e.outlier}">${e.outlier === "missed" ? "missed" : "beat"}</span>` : ""}</span></summary>
+<span class="jnums">${e.r === null ? `${fmtScore(e.pre)} · ${e.status === "Waiting" ? "waiting" : esc(e.status.toLowerCase())}` : `${fmtScore(e.pre)} → ${fmtScore(e.post)} · ${signedR(e.r)}`}${e.outlier ? ` <span class="flag flag-${e.outlier}">${e.outlier === "missed" ? "missed" : "beat"}</span>` : ""}</span></summary>
 <div>${esc(e.status)} · ${esc(e.agent)} · ${esc(e.strategy)}</div>
 ${e.mfeR !== null && e.maeR !== null ? `<div class="muted">Best ${signedR(e.mfeR)}, worst ${signedR(e.maeR)}</div>` : ""}
 <div>${esc(e.lesson)}</div>
@@ -289,7 +289,7 @@ function weightsCard() {
     .join("")}</table><div class="muted">${
     j.weightsFittedOn
       ? `Refitted ${esc(j.weightsFittedOn)} from graded trades, once a month.`
-      : "Starting weights; they refit monthly once 60 trades are graded."
+      : "Starting weights; they refit monthly once 60 filled trades are graded."
   }</div></div>`;
 }
 

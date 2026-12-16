@@ -274,6 +274,8 @@ test("a moonshot that moves with one of today's open alerts is turned down", asy
     assert.equal(result.moonshotIdeas, 1);
     assert.equal(result.alerts.length, 0);
     assert.match(result.vetoed[0]?.reasons.join() ?? "", /moves with open TWIN long/);
+    // A moonshot turn-down also says what would flip it.
+    assert.ok(result.vetoed[0]?.flips?.some((f) => /no open trade it moves closely with/.test(f)));
   } finally {
     ledger.close();
     rmSync(dir, { recursive: true, force: true });

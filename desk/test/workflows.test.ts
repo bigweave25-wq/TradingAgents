@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
@@ -254,7 +255,47 @@ test("the clock can start every timed command, and the lab gets its long timeout
   assert.match(desk.jobs.desk["timeout-minutes"], /inputs\.command == 'lab' \|\|/);
 });
 
+test("every command in the Run workflow menu passes the run step's list, resume included", () => {
+  const desk = workflow("desk.yml") as {
+    on: { workflow_dispatch: { inputs: { command: { options: string[] } } } };
+    jobs: { desk: { steps: { id?: string; run?: string }[] } };
+  };
+  const options = desk.on.workflow_dispatch.inputs.command.options;
+  assert.ok(options.includes("resume"), "the hosted desk can clear the kill switch");
+  assert.ok(!options.some((o) => o.includes("--halt")), "the drawdown halt is never cleared from the menu");
+  const run = desk.jobs.desk.steps.find((s) => s.id === "run")?.run ?? "";
+  const allowed = [
+    ...(/case "\$COMMAND" in\s*\n\s*(.*?)\)\s*;;/.exec(run)?.[1] ?? "").matchAll(/"([^"]+)"/g),
+  ].map((m) => m[1]);
+  for (const o of options)
+    assert.ok(allowed.includes(o), `"${o}" is in the menu but the run step refuses it`);
+});
+
 test("dashboard deployments never overlap: a merge's and a timed run's take turns", () => {
   const { jobs } = deskJob();
   assert.deepEqual(jobs.pages?.concurrency, { group: "desk-pages", "cancel-in-progress": false });
+});
+
+test("tap-answer shifts never cancel each other, and a late night shift stops at once", () => {
+  const taps = workflow("taps.yml") as {
+    concurrency: { group: string; "cancel-in-progress": boolean };
+    jobs: { answer: { steps: { name?: string; run?: string }[] } };
+  };
+  assert.equal(taps.concurrency["cancel-in-progress"], false);
+  const run = taps.jobs.answer.steps.find((s) => s.name === "Answer taps")?.run ?? "";
+  // The window check, run in bash with a fake clock and a fake npm.
+  const shift = (hhmm: string, event = "schedule") => {
+    const [h, m] = hhmm.split(":");
+    const script = run
+      .replace("$(date -u +%H)", h ?? "")
+      .replace("$(date -u +%M)", m ?? "")
+      .replace("npm run desk -- telegram quick", "echo quick");
+    const r = spawnSync("bash", ["-c", script], { env: { EVENT: event, MINUTES: "350" }, encoding: "utf8" });
+    return r.stdout.trim();
+  };
+  assert.match(shift("05:41"), /outside the trading day/);
+  assert.match(shift("23:10"), /outside the trading day/);
+  assert.equal(shift("12:03"), "quick --minutes 350");
+  assert.equal(shift("20:00"), "quick --minutes 150", "stops by 22:30 UTC");
+  assert.equal(shift("05:41", "workflow_dispatch"), "quick --minutes 350", "a shift by hand runs");
 });

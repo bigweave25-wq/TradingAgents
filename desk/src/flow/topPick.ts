@@ -114,7 +114,8 @@ export function topPickLines(p: Proposal, score: number, outBy: string, rec: Top
   return [
     `⭐ TOP PICK TODAY: ${long ? "BUY" : "SELL SHORT"} ${p.symbol}`,
     `Entry ${usd(p.entryLow)} to ${usd(p.entryHigh)} · target ${usd(p.target1)} (then ${usd(p.target2)}) · stop ${usd(p.stop)}`,
-    `Same-day hold: in near the open, out by ${outBy}. Highest trade score this morning (${score.toFixed(1)}/10).`,
+    // The score is a preview: the one kept after the desk's vote, which its alert shows, can differ.
+    `Same-day hold: in near the open, out by ${outBy}. Highest trade score this morning: ${score.toFixed(1)}/10 before the desk's vote (its alert has the final score).`,
     topRecordLine(rec),
   ];
 }

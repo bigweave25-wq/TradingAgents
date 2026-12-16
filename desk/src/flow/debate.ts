@@ -168,3 +168,16 @@ export function weightLines(record: readonly VoteScore[]): string[] {
     `VOTE WEIGHTS: ${record.map((s) => `${SEATS[s.seat].title.split(",")[0]} ${voteWeight(s).toFixed(2)}`).join(", ")}.`,
   ];
 }
+
+/**
+ * The DESK VOTES board for the weekly report: each specialist's record, the deputy and the weights.
+ * Null while no seat has a graded vote (no AI key, or no votes graded yet), so the report stays short.
+ */
+export function deskVotesText(record: readonly VoteScore[]): string | null {
+  if (record.every((s) => s.take.n + s.pass.n === 0)) return null;
+  return [
+    "DESK VOTES (how each specialist's votes did):",
+    ...record.map(voteRecordLine),
+    ...weightLines(record),
+  ].join("\n");
+}

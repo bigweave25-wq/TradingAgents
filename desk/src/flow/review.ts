@@ -85,6 +85,7 @@ export async function review(
   const drawdown = state.peakEquity > 0 ? (state.peakEquity - state.equity) / state.peakEquity : 0;
   if (drawdown >= config.risk.drawdownHaltPct / 100 && ledger.getState("halted") !== "on") {
     ledger.setState("halted", "on");
+    ledger.logSafety("desk", `drawdown halt on: ${(drawdown * 100).toFixed(1)}% below the high`);
     result.halted = true;
   }
   return result;

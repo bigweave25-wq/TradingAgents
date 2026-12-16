@@ -1,3 +1,4 @@
+import type { Ledger } from "../core/db.ts";
 import type { Bar, Outcome, Proposal } from "../core/types.ts";
 
 /**
@@ -98,4 +99,14 @@ export function monthCardText(c: MonthCard): string {
 export function lastMonth(today: string): string {
   const [y, m] = today.split("-").map(Number) as [number, number];
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+}
+
+/** Whether the card for `month` ("2027-01") already reached the phone. */
+export function monthCardSent(ledger: Pick<Ledger, "getState">, month: string): boolean {
+  return ledger.getState(`monthcard:${month}`) !== null;
+}
+
+/** Marks the card for `month` sent: call only once the evening message carrying it went. */
+export function markMonthCardSent(ledger: Pick<Ledger, "setState">, month: string): void {
+  ledger.setState(`monthcard:${month}`, "sent");
 }

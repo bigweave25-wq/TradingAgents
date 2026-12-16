@@ -17,6 +17,7 @@ import {
   settleTickets,
 } from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
+import { harshPaperAdapter } from "../src/exec/paperCosts.ts";
 import { buildTicket, copyTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
 import { morningScan } from "../src/flow/morning.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
@@ -86,6 +87,7 @@ test("the copy-ready ticket lists symbol, side, size, stop-limit entry, stop and
       "Side: Buy",
       "Quantity: 25",
       "Order type: Stop limit, Day. Stop $100.00, limit $101.00",
+      "Cancel it if it opens above $101.00: the paper record counts that day as expired.",
       "Stop loss: Sell 25 at $99.00 (stop, Day)",
       "Target: Sell 12 at $105.00 and 13 at $107.00 (limit, Day)",
       "Out by: 1:45 PM MT. Cancel whatever is left and close the position.",
@@ -94,6 +96,7 @@ test("the copy-ready ticket lists symbol, side, size, stop-limit entry, stop and
   const short = copyTicket(buildTicket({ ...IDEA, side: "short" }, 10, CONFIG, T0));
   assert.match(short, /Side: Sell short\n.*\nOrder type: Stop limit, Day\. Stop \$101\.00, limit \$100\.00/);
   assert.match(short, /Buy to cover 5 at/);
+  assert.match(short, /Cancel it if it opens below \$100\.00/, "a short's gap is downward");
   assert.match(copyTicket(buildTicket(IDEA, 0, CONFIG, T0)), /size is 0 shares/);
   assert.equal(copyTicket(buildTicket(IDEA, 1, CONFIG, T0)).includes("Sell 1 at $107.00"), true);
 });
@@ -296,6 +299,23 @@ test("the gate verdict is the full test, not the trade count, and is saved per b
   const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
   assert.doesNotMatch(cli, /gatePassed:\s*gate\.trades/);
   assert.match(cli, /gatePassed: gate\.core\.passed/);
+});
+
+test("every run settles paper tickets at the harsh costs, the morning scan's and intraday's too", async () => {
+  const ledger = new Ledger(":memory:");
+  ledger.addProposal(IDEA, 25, "alerted");
+  const t = buildTicket(IDEA, 25, CONFIG, T0);
+  const bars = [bar("2024-07-01", 100, 100, 100, 100), bar("2024-07-02", 100.5, 104, 100.2, 103)];
+  const base = await PaperAdapter.fromConfig(CONFIG).settle(t, bars);
+  const harsh = await harshPaperAdapter(CONFIG, ledger, null).settle(t, bars);
+  assert.ok(base && harsh);
+  assert.ok((harsh?.fill ?? 0) > (base?.fill ?? 0), "a worse fill than the base guess");
+  assert.ok((harsh?.pnl ?? 0) < (base?.pnl ?? 0));
+  // The CLI builds every run's paper engine through the one harsh path, with the ledger.
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(cli, /paperAdapter\(config\)/, "no paper engine at base costs");
+  assert.doesNotMatch(cli, /PaperAdapter\.fromConfig/);
+  assert.equal((cli.match(/paperAdapter\(config, ledger\)/g) ?? []).length, 3, "scan, intraday and review");
 });
 
 test("each alert files a paper ticket, shown on the alert, and the next scan scores it", async () => {

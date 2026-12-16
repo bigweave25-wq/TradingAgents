@@ -13,7 +13,10 @@ export const html = (s: string) =>
 const usd = (x: number) => `$${x.toFixed(2)}`;
 
 export interface CaptionInput {
-  p: Pick<Proposal, "symbol" | "side" | "agent" | "entryLow" | "entryHigh" | "target1" | "stop" | "why">;
+  p: Pick<
+    Proposal,
+    "symbol" | "side" | "agent" | "entryLow" | "entryHigh" | "target1" | "stop" | "why" | "anchor"
+  >;
   /** The 1-10 score, shown as given. */
   score: number;
   /** Marks the score rough: too few graded trades behind it yet. */
@@ -89,16 +92,26 @@ export function alertButtons(taps: Button[], link: string | null): Buttons {
  * A bracket order written out for the top pick, to type into your own broker before 7:30 AM MT so the
  * exits run while you're at work. Text only: the desk sends nothing to any broker. The whole position
  * comes off at target 1 (the paper plan sells half there; one target is simpler to leave running).
+ *
+ * The entry is a stop-limit, the way the paper engine grades it: a buy starts once price trades up to the
+ * near end of the range, and never above the far end. A plain limit would fill on a gap down through the
+ * stop, and the stop would then fire at once. The order can't see the open, so the last line says to
+ * cancel it if the stock opens past the far end (the paper engine counts that as expired). Plans that
+ * enter at the open or on a pullback get no bracket: this order shape doesn't fit them.
  */
 export function bracketLines(
-  p: Pick<Proposal, "side" | "entryLow" | "entryHigh" | "target1" | "stop">,
+  p: Pick<Proposal, "side" | "entryLow" | "entryHigh" | "target1" | "stop" | "anchor">,
   shares: number,
 ): string[] {
+  if (p.anchor === "open" || p.anchor === "pullback") return [];
   const long = p.side === "long";
   return [
     "🕖 <b>Set before 7:30 AM MT</b> (bracket, Day):",
     long
-      ? `BUY ${shares} LIMIT ${usd(p.entryHigh)} · take profit SELL LIMIT ${usd(p.target1)} · stop loss SELL STOP ${usd(p.stop)}`
-      : `SELL SHORT ${shares} LIMIT ${usd(p.entryLow)} · take profit BUY LIMIT ${usd(p.target1)} · stop loss BUY STOP ${usd(p.stop)}`,
+      ? `BUY ${shares} STOP LIMIT · stop ${usd(p.entryLow)} · limit ${usd(p.entryHigh)} · take profit SELL LIMIT ${usd(p.target1)} · stop loss SELL STOP ${usd(p.stop)}`
+      : `SELL SHORT ${shares} STOP LIMIT · stop ${usd(p.entryHigh)} · limit ${usd(p.entryLow)} · take profit BUY LIMIT ${usd(p.target1)} · stop loss BUY STOP ${usd(p.stop)}`,
+    long
+      ? `Cancel it if it opens above ${usd(p.entryHigh)}.`
+      : `Cancel it if it opens below ${usd(p.entryLow)}.`,
   ];
 }

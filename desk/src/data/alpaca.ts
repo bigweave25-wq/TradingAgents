@@ -1,5 +1,5 @@
 import { zonedInstant } from "../core/calendar.ts";
-import { dataFetch } from "../core/guard.ts";
+import { dataFetch, GuardError } from "../core/guard.ts";
 import type { MinuteBar } from "../engine/gradeMinutes.ts";
 import { DataError } from "./provider.ts";
 
@@ -12,6 +12,24 @@ export interface MinuteBarsProvider {
 export interface AlpacaKeys {
   keyId: string;
   secret: string;
+}
+
+/**
+ * One request to Alpaca. A dropped connection or a timeout becomes a DataError, so the scan records an
+ * outage and goes on instead of crashing. A guard refusal is never hidden.
+ */
+async function reach(
+  get: typeof dataFetch,
+  url: string,
+  headers: Record<string, string>,
+  what: string,
+): Promise<Response> {
+  try {
+    return await get(url, headers);
+  } catch (error) {
+    if (error instanceof DataError || error instanceof GuardError) throw error;
+    throw new DataError(`Alpaca unreachable for ${what}: ${(error as Error).message}`);
+  }
 }
 
 /** The free market-data keys, when both are set. They read prices only; they cannot trade. */
@@ -47,7 +65,12 @@ export function alpacaMinutes(keys: AlpacaKeys, get: typeof dataFetch = dataFetc
         limit: "10000",
       });
       if (token) q.set("page_token", token);
-      const res = await get(`${BASE}/${encodeURIComponent(symbol)}/bars?${q}`, headers);
+      const res = await reach(
+        get,
+        `${BASE}/${encodeURIComponent(symbol)}/bars?${q}`,
+        headers,
+        `${symbol} minute bars`,
+      );
       if (res.status === 403 && feed === "sip") return "forbidden";
       if (!res.ok) throw new DataError(`Alpaca answered ${res.status} for ${symbol} minute bars`);
       const body = (await res.json()) as {
@@ -122,7 +145,7 @@ export async function alpacaPreMarket(
         sort: "asc",
       });
       if (token) q.set("page_token", token);
-      const res = await get(`${BASE}/bars?${q}`, headers);
+      const res = await reach(get, `${BASE}/bars?${q}`, headers, "pre-market bars");
       if (res.status === 403 && feed === "sip") {
         // The plan doesn't include delayed SIP: start this chunk again on IEX.
         feed = "iex";
@@ -174,7 +197,7 @@ export async function alpacaSnapshots(
   for (let i = 0; i < symbols.length; i += 100) {
     const chunk = symbols.slice(i, i + 100);
     const q = new URLSearchParams({ symbols: chunk.join(","), feed: "iex" });
-    const res = await get(`${BASE}/snapshots?${q}`, headers);
+    const res = await reach(get, `${BASE}/snapshots?${q}`, headers, "snapshots");
     if (!res.ok) throw new DataError(`Alpaca answered ${res.status} for snapshots`);
     const body = (await res.json()) as Record<
       string,
@@ -246,7 +269,12 @@ export async function alpacaDayMinutes(
         limit: "10000",
       });
       if (token) q.set("page_token", token);
-      const res = await get(`${BASE}/${encodeURIComponent(symbol)}/bars?${q}`, headers);
+      const res = await reach(
+        get,
+        `${BASE}/${encodeURIComponent(symbol)}/bars?${q}`,
+        headers,
+        `${symbol} minute bars`,
+      );
       if (res.status === 403 && feed === "sip") {
         forbidden = true;
         break;

@@ -7,8 +7,9 @@ import { holdBlackout } from "../data/earnings.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
 import { moodBars, readMood } from "../risk/mood.ts";
-import { regimeOn, regimeVeto } from "../risk/regime.ts";
+import { regimeOn, swingRegimeVeto } from "../risk/regime.ts";
 import { rule } from "../risk/riskDesk.ts";
+import { panelLine } from "./panel.ts";
 import { deskState } from "./state.ts";
 
 /**
@@ -173,7 +174,8 @@ const usd = (x: number) => `$${x.toFixed(2)}`;
 
 /**
  * The bracket ticket to type into your own app. The entry is a stop-limit good for the next session
- * only, so a hand-placed order fills as the paper grade does. Stop and targets are good-till-cancelled
+ * only. It says to cancel it after a gap past the far end, which the paper grade counts as expired (a
+ * working stop-limit could still fill on a pullback that day). Stop and targets are good-till-cancelled
  * because the trade is held overnight; whatever is left is sold at the close of the last session.
  */
 export function swingTicket(p: Proposal, shares: number, holdDays: number): string {
@@ -198,7 +200,7 @@ export function swingTicket(p: Proposal, shares: number, holdDays: number): stri
     `Symbol: ${p.symbol}`,
     `Side: ${long ? "Buy" : "Sell short"}`,
     `Quantity: ${shares}`,
-    `Entry: Stop limit, Day, ${dayLabel(first)} only. Stop ${usd(near)}, limit ${usd(far)}. Not filled that day: cancel it.`,
+    `Entry: Stop limit, Day, ${dayLabel(first)} only. Stop ${usd(near)}, limit ${usd(far)}. Cancel it if it opens ${long ? "above" : "below"} ${usd(far)}, or if it is not filled that day.`,
     `Stop loss: ${exit} ${shares} at ${usd(p.stop)} (stop, GTC), placed once the entry fills.`,
     `Targets: ${targets}`,
     `Valid until: the close of ${dayLabel(last)} (session ${holdDays}). Whatever is left then, ${long ? "sell it" : "buy it back"} at the close and cancel the rest.`,
@@ -318,8 +320,7 @@ export async function swingScan(opts: {
       swingConfig,
     );
     const reasons = [...ruling.vetoes];
-    const swingLongs = result.alerts.filter((a) => a.proposal.side === "long").length;
-    const mood = regime ? regimeVeto(proposal.side, regime, swingLongs) : null;
+    const mood = regime ? swingRegimeVeto(proposal.side, regime) : null;
     if (mood) reasons.push(mood);
     if (openSymbols.has(proposal.symbol) || sentToday.has(proposal.symbol))
       reasons.push(`${proposal.symbol} already has a swing trade on`);
@@ -344,6 +345,9 @@ export async function swingScan(opts: {
       reason: "sent as an after-close swing alert: its own paper record, never in the day-trade account",
     });
     markAlerted(ledger, proposal.id);
+    // The bars and recipe it was drawn from, so `desk replay` can show it again.
+    const series = bars.get(proposal.symbol);
+    if (series) ledger.saveSnapshot(proposal.id, recipe, series);
     sentToday.add(proposal.symbol);
     const bucket = record.find((b) => b.holdDays === holdDays && b.side === proposal.side);
     const far = proposal.side === "long" ? proposal.entryHigh : proposal.entryLow;
@@ -355,6 +359,12 @@ export async function swingScan(opts: {
       `OVERNIGHT RISK: sized at half the usual risk, about ${usd(atStop)} at the stop. A gap can open past the stop; the paper grade then exits at the open, so a loss can be bigger than 1R. Open swing trades: ${open.length + result.alerts.length + 1} of ${SWING.maxOpen}.`,
     ].join("\n");
     result.alerts.push({ proposal, shares: ruling.shares, holdDays, text });
+  }
+  // The strategy panel's count, once every swing recipe has logged its view of today's bars.
+  const all = ledger.proposals();
+  for (const a of result.alerts) {
+    const row = ledger.proposal(a.proposal.id);
+    if (row) a.text = `${a.text}\n${panelLine(all, row)}`;
   }
   ledger.finishRun(runId, `${result.alerts.length} swing alerts, ${result.skipped.length} held back`);
   return result;

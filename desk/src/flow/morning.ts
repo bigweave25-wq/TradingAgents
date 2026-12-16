@@ -24,7 +24,7 @@ import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
 import { heldBack } from "../lab/moodGate.ts";
-import { flips } from "../risk/flip.ts";
+import { flips, LINK_FLIP, moonshotFlips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
 import { type Mood, moodBars, readMood } from "../risk/mood.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
@@ -329,9 +329,7 @@ export async function morningScan(opts: {
         reasons: [...ruling.vetoes, ...(mood ? [mood] : []), ...(link ? [link] : [])],
         flips: [
           ...flips(proposal, state, config, holdOf(proposal.recipeId), regime),
-          ...(link
-            ? ["Risk Desk: no open trade it moves closely with (close or skip the linked one first)"]
-            : []),
+          ...(link ? [LINK_FLIP] : []),
         ],
       });
       continue;
@@ -410,7 +408,11 @@ export async function morningScan(opts: {
           kind: "veto",
           reason: reasons.join("; "),
         });
-        result.vetoed.push({ proposal, reasons });
+        result.vetoed.push({
+          proposal,
+          reasons,
+          flips: [...moonshotFlips(proposal, state, config, regime), ...(link ? [LINK_FLIP] : [])],
+        });
         continue;
       }
       await issueAlert(

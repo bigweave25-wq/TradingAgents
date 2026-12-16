@@ -162,8 +162,9 @@ export function settleMinutes(
       status,
       fill: round4(fill),
       exit: round4(exit),
-      r: Math.round((perShare / risk) * 1000) / 1000,
-      pnl: Math.round(pnl * 100) / 100,
+      // `|| 0`: a short out at its fill price is a flat 0, never -0.
+      r: Math.round((perShare / risk) * 1000) / 1000 || 0,
+      pnl: Math.round(pnl * 100) / 100 || 0,
     },
     finished: outAll,
   };

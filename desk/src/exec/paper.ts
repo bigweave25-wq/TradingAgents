@@ -62,9 +62,11 @@ export class PaperAdapter implements ExecutionAdapter {
       ...t.plan,
     };
     let outcome: Outcome | null = null;
+    let dayHasMinutes = false;
     if (this.minutes) {
       try {
         const all = await this.minutes.minuteBars(t.symbol, session.date);
+        dayHasMinutes = all.length > 0;
         // An idea spotted during the session only starts at its alert: earlier minutes can't fill it.
         const from = new Date(t.createdAt).getTime();
         const bars = spottedIntraday(t.proposalId) ? all.filter((m) => new Date(m.t).getTime() >= from) : all;
@@ -74,6 +76,25 @@ export class PaperAdapter implements ExecutionAdapter {
       } catch (error) {
         this.lastFallback = `${t.symbol}: ${(error as Error).message}`;
       }
+    }
+    // An idea spotted during the session is graded only from the minutes after its alert, like the
+    // idea itself (flow/review.ts). The daily bar holds prices from before the alert, so it waits.
+    // With the day's minutes in hand but none left after the alert, it simply never filled.
+    if (!outcome && spottedIntraday(t.proposalId)) {
+      if (!dayHasMinutes) {
+        this.lastFallback = `${t.symbol}: intraday ticket waits for minute bars`;
+        return null;
+      }
+      outcome = {
+        proposalId: t.proposalId,
+        order: "worst",
+        tradeDate: session.date,
+        status: "no_fill",
+        fill: null,
+        exit: null,
+        r: 0,
+        pnl: 0,
+      };
     }
     const basis = outcome ? "minute" : "daily";
     outcome ??= gradeDay(t.proposalId, plan, session, costs, "worst");

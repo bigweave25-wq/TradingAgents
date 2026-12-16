@@ -40,10 +40,11 @@ DEFAULTS: dict = {
         # many percent since the day's first reading, or is under its floor. The floor is the larger of
         # min_net_liquidation dollars and min_net_liquidation_pct_of_high percent of the highest value the bridge
         # has seen for this account (deposits raise that high; after a withdrawal run `reset-high`).
-        # Live sets min_net_liquidation to 0 (below), so a small live account trades down to half its high.
+        # 75 means close-only after a 25% drop from the high (the owner's rule: pause at a 20-25% drawdown).
+        # Live sets min_net_liquidation to 0 (below), so a small live account trades down to 75% of its high.
         "max_day_loss_pct": 2.0,
         "min_net_liquidation": 2000,
-        "min_net_liquidation_pct_of_high": 50,
+        "min_net_liquidation_pct_of_high": 75,
         # Order legs a ticket sends: 6 (two brackets of three). A runaway guard, well above the day's caps.
         "max_orders_per_hour": 30,
         # Pause for the day after this many trades that each lost more than big_loss_r R.
@@ -97,8 +98,8 @@ DEFAULTS: dict = {
         # Live caps on top of "limits"; the smaller wins.
         "max_new_tickets_per_day": 1,
         "max_notional_per_ticket": 2000,
-        # No fixed-dollar floor live: the floor is half the account's high (min_net_liquidation_pct_of_high),
-        # so a $1,500 account can trade and goes close-only under $750.
+        # No fixed-dollar floor live: the floor is 75% of the account's high (min_net_liquidation_pct_of_high),
+        # so a $1,500 account can trade and goes close-only under $1,125.
         "min_net_liquidation": 0,
     },
 }
