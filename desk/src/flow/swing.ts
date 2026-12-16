@@ -341,6 +341,9 @@ export async function swingScan(opts: {
       reason: "sent as an after-close swing alert: its own paper record, never in the day-trade account",
     });
     markAlerted(ledger, proposal.id);
+    // The bars and recipe it was drawn from, so `desk replay` can show it again.
+    const series = bars.get(proposal.symbol);
+    if (series) ledger.saveSnapshot(proposal.id, recipe, series);
     sentToday.add(proposal.symbol);
     const bucket = record.find((b) => b.holdDays === holdDays && b.side === proposal.side);
     const far = proposal.side === "long" ? proposal.entryHigh : proposal.entryLow;

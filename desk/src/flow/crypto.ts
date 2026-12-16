@@ -219,6 +219,16 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     }
     budget--;
     symbolsToday.add(proposal.symbol);
+    // The bars and recipe it was drawn from, so `desk replay` can show it again (stand-ins: with the
+    // share floor off, as standInSetup ran it).
+    const recipe = champions.find((r) => r.id === idea.recipeId);
+    const series = bars.get(proposal.symbol);
+    if (recipe && series)
+      ledger.saveSnapshot(
+        proposal.id,
+        cls.dollarFloor ? { ...recipe, genes: { ...recipe.genes, minAvgVolume: 0 } } : recipe,
+        series,
+      );
     const verb = proposal.side === "long" ? "BUY" : "SELL SHORT";
     const stands = cls.names.get(proposal.symbol);
     const text = [

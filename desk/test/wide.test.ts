@@ -197,6 +197,8 @@ test("crypto ideas keep their own record: sized in fractions, graded next UTC da
     assert.ok(idea.quantity > 0 && idea.riskDollars <= (CONFIG.account.size * 0.25) / 100 + 0.01);
     assert.match(idea.text, /^CRYPTO IDEA \(paper, own record\): BUY BTC\/USD/);
     assert.equal(ledger.alertsFor(last).length, 0, "no stock alert spent");
+    // The sent idea keeps its bars and recipe for `desk replay`; the one over budget doesn't need them.
+    assert.equal(ledger.snapshot(idea.proposal.id)?.bars.at(-1)?.date, last);
 
     // The next UTC day's bar grades it; the stock account doesn't move.
     const next = new Date(`${last}T12:00:00Z`);
@@ -248,6 +250,8 @@ test("futures ideas use ETF stand-ins, say so, size whole shares and keep out of
     assert.ok(Number.isInteger(idea.quantity) && idea.quantity > 0);
     assert.match(idea.text, /^FUTURES\/COMMODITY IDEA .*BUY GLD \(stand-in for gold futures\)/);
     assert.match(idea.text, /no free futures prices/);
+    // Kept for `desk replay`, with the share floor off as the stand-in ran it.
+    assert.equal(ledger.snapshot(idea.proposal.id)?.recipe.genes.minAvgVolume, 0);
 
     // GLD stays out of the all-stocks list: it lives in its own record.
     ledger.setState("universe:2026-12-07", JSON.stringify(["AAPL", "GLD"]));
