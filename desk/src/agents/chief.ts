@@ -214,8 +214,8 @@ export function chiefHealth(opts: {
 /** One line for the phone or the log. */
 export function healthLine(h: Health): string {
   const head = h.ok
-    ? "CHIEF: all clear."
-    : `CHIEF: ${h.problems.length} to look at: ${h.problems.join("; ")}.`;
+    ? "HELM (CAPTAIN): all clear."
+    : `HELM (CAPTAIN): ${h.problems.length} to look at: ${h.problems.join("; ")}.`;
   return `${head} Gate: ${h.gate.done} of ${h.gate.target} paper trades; ${h.graded.total} ideas graded.`;
 }
 
@@ -229,7 +229,7 @@ function newWarnings(ledger: Ledger, h: Health): string[] {
   } catch {
     sent = [];
   }
-  return h.problems.filter((p) => !sent.includes(p)).map((p) => `CHIEF: ${p}.`);
+  return h.problems.filter((p) => !sent.includes(p)).map((p) => `HELM (CAPTAIN): ${p}.`);
 }
 
 /**

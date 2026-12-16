@@ -32,7 +32,10 @@ test("the deputy is the best earned weight with enough votes; none until someone
   assert.equal(deputyOf([score("dayLong", 10, 2), score("week", 30, -0.2)]), null);
   const d = deputyOf([score("dayLong", 10, 3), score("week", 40, 0.6), score("twoDay", 60, 0.3)]);
   assert.equal(d?.seat, "week");
-  assert.match(weightLines([score("week", 40, 0.6)])[0] ?? "", /DEPUTY: .*the Chief keeps the final say/);
+  assert.match(
+    weightLines([score("week", 40, 0.6)])[0] ?? "",
+    /DEPUTY: .*Helm, the Captain, keeps the final say/,
+  );
 });
 
 test("weighted votes count weight times conviction", () => {

@@ -163,7 +163,7 @@ export function weightLines(record: readonly VoteScore[]): string[] {
   const d = deputyOf(record);
   return [
     d
-      ? `DEPUTY: ${SEATS[d.seat].title} (vote weight ${d.weight.toFixed(2)}); the Chief keeps the final say.`
+      ? `DEPUTY: ${SEATS[d.seat].title} (vote weight ${d.weight.toFixed(2)}); Helm, the Captain, keeps the final say.`
       : `DEPUTY: none yet (needs ${WEIGHT.deputyMin} graded votes and a better-than-even record).`,
     `VOTE WEIGHTS: ${record.map((s) => `${SEATS[s.seat].title.split(",")[0]} ${voteWeight(s).toFixed(2)}`).join(", ")}.`,
   ];

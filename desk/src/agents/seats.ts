@@ -59,7 +59,7 @@ const specialist = (title: string, book: string): Seat => ({
 
 export const SEATS: Record<SeatName, Seat> = {
   chief: {
-    title: "The Chief",
+    title: "Helm, the Captain",
     job: "moderates: tallies each debate, writes the evening recap and the weekly memo (health, gate, votes, league, your taps)",
     when: "after the close, and Saturdays",
     callsPerMonth: 25,
@@ -276,7 +276,7 @@ export class AiDesk {
     if (crossed === undefined || crossed <= sent) return null;
     return {
       at: crossed,
-      text: `CHIEF: the AI seats have spent $${spend.total.toFixed(2)}, over ${Math.round(crossed * 100)}% of this month's $${budget} budget. They go quiet if it reaches the budget.`,
+      text: `HELM (CAPTAIN): the AI seats have spent $${spend.total.toFixed(2)}, over ${Math.round(crossed * 100)}% of this month's $${budget} budget. They go quiet if it reaches the budget.`,
     };
   }
 

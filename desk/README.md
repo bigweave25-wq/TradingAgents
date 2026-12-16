@@ -473,7 +473,7 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   capped between 0.5 and 2 so no seat can dominate. The tally on each alert shows the weighted take share
   once any seat has earned a different say, and the trade score's agreement check uses the same weights.
   The best seat with at least 20 graded votes and a better-than-even record is the deputy, named in the
-  weekly report. The Chief, the overseer, keeps the final say: the weights only shape the score and the
+  weekly report. Helm, the Captain (formerly "the Chief", the overseer), keeps the final say: the weights only shape the score and the
   tally, never the rules, and no agent can trade.
 - **Trade score, journal and outlier reviews.** Every alert gets a score from 0 to 10 to two places
   (9.56/10), labelled rough until 50 trades are graded. It weighs seven checks: setup strength, the
@@ -577,13 +577,13 @@ past: the rules, the grading and every entry, stop and target are code.
 The lab takes up to two hours, so `lab --force` refuses to run on weekdays between 11:00 and 22:00 UTC,
 when it would hold up the market-hours scans.
 
-## The desk team: the Chief, the learning loop and eight AI agents
+## The desk team: Helm the Captain, the learning loop and eight AI agents
 
 The desk is two layers. The code bots (the recipes, the Risk Desk, the grader, the league) make every
 decision and run free. The AI agents debate, vote and write notes on top, in plain words, labeled "AI draft". None of them
 can place, change or approve a trade, and every one is off until you add a key.
 
-- **The Chief** (code, always on). After every run it checks that the morning scan (by 9:00 New York)
+- **Helm, the Captain** (code, always on; called "the Chief" in the code). After every run it checks that the morning scan (by 9:00 New York)
   and the after-close review (by 6:30 PM) ran, and that the 15-minute scan hasn't gone quiet for 45
   minutes in the session. Each missed run is sent to your phone once. Its health report (runs, gate,
   benched and probation recipes, kill switch, AI spend) goes into `desk.json` beside the dashboard, with
@@ -607,7 +607,7 @@ can place, change or approve a trade, and every one is off until you add a key.
   address the SEC can reach; it asks for one in each request), each stock alert gets a line on its 8-Ks and insider Form 4s from
   the last 3 days. The guard allows only the SEC's ticker list, filing histories and filed documents.
 
-The eight AI agents are six strategy specialists, Ivan and the Chief (`npm run desk -- team` lists
+The eight AI agents are six strategy specialists, Ivan and Helm, the Captain (`npm run desk -- team` lists
 them, whether each is on, and the month's spend). Each specialist owns a book of strategies by style and
 hold length, and the league's code-bot challengers are bred underneath it, trying to beat its champions
 through the hold-out, Monte Carlo and forward tests. Winners are promoted, and losers are benched
@@ -622,7 +622,7 @@ through the Doctor, School and probation loop above.
 | Wes, week-long swings   | holds of 4 sessions or more     | votes in each debate; weekly note on its book                  |
 | Mo, moonshots           | the high-risk moonshot list     | votes in each debate; weekly note on its book                  |
 | Ivan, the case against  | (no book)                       | the strongest reason not to take each alert                    |
-| The Chief               | (no book)                       | evening recap; weekly memo on health, votes, league, your taps |
+| Helm, the Captain       | (no book)                       | evening recap; weekly memo on health, votes, league, your taps |
 
 **The debate.** Before a batch of alerts goes to your phone (at most one debate in each of four windows, New
 York time: the pre-market list, after the open to noon, the afternoon and after the close; up to
@@ -635,10 +635,10 @@ and every Saturday the desk sends the DESK VOTES board. A specialist that keeps 
 with numbers.
 
 **Cost.** At Claude Opus 5.5 prices ($4 a million input tokens, $20 output) the estimate is about $13 a
-month: Ivan about $3.84, each specialist about $1.40, and the Chief about $1. A debate happens only when
+month: Ivan about $3.84, each specialist about $1.40, and Helm, the Captain, about $1. A debate happens only when
 alerts that already passed every code check are going out; with a debate in all four windows every
 trading day it could reach about $20. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $500 (spend
-stays near the estimate; the cap is a ceiling, not a target): once the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so.
+stays near the estimate; the cap is a ceiling, not a target): once the month's spend reaches the cap every agent goes quiet until the 1st, and Helm, the Captain, says so.
 `ai.dailyBudgetUsd` caps a single day at $20: past that, every agent goes quiet until the next day
 (UTC). Your phone gets one warning when the month passes half of its cap, and one more at 80%. Turn one
 agent off with `"ai": { "seats": { "week": false } }`.

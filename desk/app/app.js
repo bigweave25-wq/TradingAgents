@@ -270,7 +270,7 @@ function deskCheck() {
     p.length
       ? `<ul>${p.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
       : `<div>All scheduled runs fired. No problems found.</div>`
-  }<div class="muted">From the Chief after each run. Next run due by ${esc(
+  }<div class="muted">From Helm, the Captain, after each run. Next run due by ${esc(
     feed.health
       ? new Date(feed.health.nextUpdateBy).toLocaleString([], {
           weekday: "short",
