@@ -631,6 +631,8 @@ test("an intraday idea that moves with one of today's open alerts is turned down
     });
     assert.equal(r.alerts.length, 0);
     assert.match(r.vetoed[0]?.reasons.join() ?? "", /moves with open TWIN long/);
+    // A turn-down here also says what would flip it, as the morning list's do.
+    assert.ok(r.vetoed[0]?.flips?.some((f) => /no open trade it moves closely with/.test(f)));
   } finally {
     ledger.close();
   }
@@ -644,6 +646,7 @@ test("at most 2 day trades are open at once; a finished one frees its place", as
     const r = await run(ledger, at("11:00"));
     assert.equal(r.alerts.length, 0);
     assert.match(r.vetoed[0]?.reasons.join() ?? "", /2 day trades are already open today \(the limit is 2\)/);
+    assert.ok(r.vetoed[0]?.flips?.some((f) => /one of today's 2 open day trades finishing first/.test(f)));
   } finally {
     ledger.close();
   }

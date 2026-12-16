@@ -178,9 +178,19 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays
  * its own price and volume floors, and its own daily budget in place of the normal one.
  */
 export function ruleMoonshot(p: Proposal, state: DeskState, config: DeskConfig): RiskRuling {
-  const m = config.moonshot;
-  if (!m)
+  const view = moonshotView(state, config);
+  if (!view)
     return { approved: false, shares: 0, riskDollars: 0, vetoes: ["moonshots are off"], watchOnly: null };
+  return rule(p, view.state, view.config);
+}
+
+/** The state and limits a moonshot is ruled on: its own risk, price, volume and alert budget. */
+export function moonshotView(
+  state: DeskState,
+  config: DeskConfig,
+): { state: DeskState; config: DeskConfig } | null {
+  const m = config.moonshot;
+  if (!m) return null;
   const risk = {
     ...config.risk,
     riskPerTradePct: m.riskPerTradePct,
@@ -190,5 +200,5 @@ export function ruleMoonshot(p: Proposal, state: DeskState, config: DeskConfig):
   };
   // Moonshots have their own small budget: the day-trade cap counts morning plans and intraday ideas.
   const { openDayTrades: _day, ...rest } = state;
-  return rule(p, { ...rest, alertsToday: state.moonshotsToday ?? 0 }, { ...config, risk });
+  return { state: { ...rest, alertsToday: state.moonshotsToday ?? 0 }, config: { ...config, risk } };
 }

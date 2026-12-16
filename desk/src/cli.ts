@@ -1112,8 +1112,10 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
   }
   if (result.watchOnly) console.log(`WATCH-ONLY: ${result.watchOnly}. Ideas are logged, none is sent.`);
   for (const alert of result.alerts) console.log(`\n${alert.text}`);
-  for (const v of result.vetoed)
+  for (const v of result.vetoed) {
     console.log(`  turned down: ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
+    for (const f of v.flips ?? []) console.log(`    would flip it: ${f}`);
+  }
   console.log(
     `Intraday: ${result.ideas} setups on today's prices, ${result.repeats} already logged, ${result.alerts.length} new alerts.`,
   );
