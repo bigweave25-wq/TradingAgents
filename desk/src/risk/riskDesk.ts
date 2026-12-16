@@ -20,7 +20,7 @@ export interface DeskState {
   alertsToday: number;
   /** Moonshot alerts today, which have their own budget (counted apart from `alertsToday`). */
   moonshotsToday?: number;
-  /** Intraday alerts today (pre-market and in-session), which have their own budget (flow/state.ts). */
+  /** Intraday alerts today (pre-market and in-session), also in `alertsToday`: their share (flow/state.ts). */
   intradayAlertsToday?: number;
   /** Names the budget `alertsToday` counts against in the watch-only reason, e.g. "intraday". */
   budgetName?: string;

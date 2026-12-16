@@ -7,34 +7,63 @@ import { estimatedEarnings, loadCatalysts } from "../data/catalysts.ts";
 import { earningsBlackout } from "../data/earnings.ts";
 import { econDay } from "../data/econ.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
-import type { DeskState } from "../risk/riskDesk.ts";
+import { DEFAULT_MAX_OPEN_DAY_TRADES, type DeskState } from "../risk/riskDesk.ts";
 import { onProbation } from "./probation.ts";
 import { watchPingsOn } from "./watchList.ts";
 
 /**
  * The paper account and today's limits, read from the ledger. Only alerted ideas count toward the
  * account: vetoed and shadow ideas are graded too, but nobody would have traded them. Every bucket's
- * alerts count toward the account and its daily and weekly stops; moonshots and intraday ideas each
- * have their own alert budget (intradayBudget), apart from the morning plans' `risk.maxAlertsPerDay`.
+ * alerts count toward the account and its daily and weekly stops; moonshots have their own alert budget.
+ * Morning plans, intraday ideas and watch-list pings share `risk.maxAlertsPerDay`; intraday ideas may use
+ * at most their share of it (intradayBudget), so the pre-market run never spends the morning's places.
  */
-/** Intraday ideas a day when `intraday.maxAlertsPerDay` is not set. */
+/** Intraday ideas a day when `intraday.maxAlertsPerDay` is not set: their share of `risk.maxAlertsPerDay`. */
 export const DEFAULT_INTRADAY_ALERTS = 2;
 
-/** The intraday ideas' own daily alert budget (pre-market and in-session together). */
-export function intradayBudget(config: Pick<DeskConfig, "intraday">): number {
-  return config.intraday?.maxAlertsPerDay ?? DEFAULT_INTRADAY_ALERTS;
+/**
+ * The intraday ideas' share of the daily alert budget (pre-market and in-session together). A share, not
+ * a budget of their own: the morning plans and intraday ideas together never pass `risk.maxAlertsPerDay`.
+ */
+export function intradayBudget(config: Pick<DeskConfig, "intraday" | "risk">): number {
+  return Math.min(config.intraday?.maxAlertsPerDay ?? DEFAULT_INTRADAY_ALERTS, config.risk.maxAlertsPerDay);
 }
 
 /**
- * The state the morning plans are ruled with: intraday ideas out today (the pre-market run's) hold none
- * of the morning's alerts (deskState leaves them out) and none of its open day-trade places. Intraday
- * ideas still count every open day trade, the morning's included, against `risk.maxOpenDayTrades`.
+ * The state and config an intraday idea is ruled with: the shared daily budget first (morning plans,
+ * intraday ideas and watch-list pings, `risk.maxAlertsPerDay`), then the intraday share inside it. Whichever
+ * is spent names the watch-only reason.
  */
-export function morningState(state: DeskState): DeskState {
-  const open = state.openDayTrades;
-  if (!open) return state;
-  return { ...state, openDayTrades: new Set([...open].filter((id) => bucketOf(id) !== "intraday")) };
+export function intradayRuling(
+  state: DeskState,
+  config: DeskConfig,
+): { state: DeskState; config: DeskConfig } {
+  const share = intradayBudget(config);
+  const used = state.intradayAlertsToday ?? 0;
+  if (state.alertsToday >= config.risk.maxAlertsPerDay || used < share) return { state, config };
+  return {
+    state: { ...state, alertsToday: used, budgetName: "intraday" },
+    config: { ...config, risk: { ...config.risk, maxAlertsPerDay: share } },
+  };
 }
+
+/** Open day-trade places the pre-market run leaves to the morning plans. */
+export const MORNING_DAY_TRADE_PLACES = 1;
+
+/**
+ * Why a pre-market idea must leave its day-trade place to the morning plans, or null. Every open day trade
+ * still counts against `risk.maxOpenDayTrades` (the Risk Desk's rule); before the open, intraday ideas may
+ * hold at most that cap less MORNING_DAY_TRADE_PLACES of them, so the morning list keeps a place without
+ * the cap ever growing.
+ */
+export function morningPlaceHold(state: DeskState, config: DeskConfig): string | null {
+  const cap = config.risk.maxOpenDayTrades ?? DEFAULT_MAX_OPEN_DAY_TRADES;
+  const places = Math.max(0, cap - MORNING_DAY_TRADE_PLACES);
+  const open = [...(state.openDayTrades ?? [])].filter((id) => bucketOf(id) === "intraday").length;
+  if (open < places) return null;
+  return `before the open, intraday ideas may hold ${places} of the ${cap} day-trade places (${open} open): the rest are kept for the morning plans`;
+}
+
 /** A council pick carries its hold in its id ("council-h3"); everything else is a day trade. */
 const councilHold = (recipeId: string) => Number(/^council-h(\d+)$/.exec(recipeId)?.[1] ?? 1);
 
@@ -108,8 +137,8 @@ export function deskState(
       if (p) capitalInUse += value(p, a.shares);
     }
   }
-  // Moonshots have their own small daily budget; they don't spend the normal one. Intraday ideas
-  // (pre-market and in-session) have their own too, so the pre-market run can't use up the morning's.
+  // Moonshots have their own small daily budget; they don't spend the normal one. Intraday ideas spend
+  // the normal one too, and are also counted apart for their share of it (intradayBudget).
   const moonshots = alertsThisSession.filter((a) => bucketOf(a.proposalId) === "moonshot").length;
   const intraday = alertsThisSession.filter((a) => bucketOf(a.proposalId) === "intraday").length;
   // Day trades alerted today, morning plans and intraday ideas: open until they finish (flow/today.ts).
@@ -134,8 +163,8 @@ export function deskState(
     pnlToday,
     pnlThisWeek,
     lossesToday,
-    // Watch-list pings (flow/stockChecks.ts) spend the same daily budget as the morning's alerts.
-    alertsToday: alertsThisSession.length - moonshots - intraday + watchPingsOn(ledger, today),
+    // Watch-list pings (flow/stockChecks.ts) spend the same daily budget as alerts.
+    alertsToday: alertsThisSession.length - moonshots + watchPingsOn(ledger, today),
     moonshotsToday: moonshots,
     intradayAlertsToday: intraday,
     longsToday,

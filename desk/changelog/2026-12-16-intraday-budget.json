@@ -1,6 +1,6 @@
 {
   "date": "2026-12-16",
   "change": "changed",
-  "what": "Intraday ideas (pre-market and in-session) have their own budget of 2 alerts a day, apart from the morning plans' 5, and the morning plans no longer lose their open day-trade places to pre-market ideas.",
+  "what": "Intraday ideas (pre-market and in-session) may use at most 2 of the day's 5 alerts, and before the open they leave the morning plans one of the 2 day-trade places. Morning and intraday alerts together still stop at 5, and every open day trade still counts against the 2.",
   "why": "The pre-market run used up the daily budget, so the morning scan sent no core idea and the bridge had nothing to trade."
 }

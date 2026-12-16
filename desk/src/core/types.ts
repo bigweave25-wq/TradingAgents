@@ -312,8 +312,9 @@ export interface IntradaySettings {
   /** No new intraday idea this many minutes before the out-by time: too little day left. */
   stopBeforeOutByMinutes: number;
   /**
-   * Intraday alerts a day, pre-market and in-session together: their own budget, so the pre-market run
-   * never uses up the morning plans' `risk.maxAlertsPerDay`. Default 2 (flow/state.ts).
+   * Intraday alerts a day, pre-market and in-session together: their share of `risk.maxAlertsPerDay`
+   * (never above it), so the pre-market run never uses up the morning plans' alerts. Morning and intraday
+   * alerts together stay within `risk.maxAlertsPerDay`. Default 2 (flow/state.ts).
    */
   maxAlertsPerDay?: number;
   /**

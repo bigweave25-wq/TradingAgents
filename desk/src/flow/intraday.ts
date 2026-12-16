@@ -19,7 +19,7 @@ import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { budgetOnly, highConvictionExtra, issueAlert, memoProvider } from "./morning.ts";
 import { holdsOf } from "./review.ts";
 import { isBenched } from "./selfReview.ts";
-import { deskState, intradayBudget } from "./state.ts";
+import { deskState, intradayRuling, morningPlaceHold } from "./state.ts";
 import { type ClosedToday, closedToday, withClosedToday } from "./today.ts";
 
 /** A quote older than this is not used: the free feed can go quiet on a thin name. */
@@ -237,23 +237,20 @@ export async function intradayScan(opts: {
     result.regime ?? null,
   );
 
-  // Intraday ideas spend their own daily budget, never the morning plans' (flow/state.ts).
-  const budgetConfig = { ...config, risk: { ...config.risk, maxAlertsPerDay: intradayBudget(config) } };
-  const intradayState = () => ({
-    ...state,
-    alertsToday: state.intradayAlertsToday ?? 0,
-    budgetName: "intraday",
-  });
+  // Intraday ideas share the daily budget with the morning plans and may use only their share of it;
+  // before the open they also leave the morning plans a day-trade place (flow/state.ts).
   for (const c of ordered) {
     const { proposal } = c;
     if (ledger.hasProposal(proposal.recipeId, proposal.symbol, session)) continue;
+    const ruled = intradayRuling(state, config);
     const ruling = c.moonshot
       ? ruleMoonshot(proposal, state, config)
-      : rule(proposal, intradayState(), budgetConfig);
+      : rule(proposal, ruled.state, ruled.config);
     result.watchOnly ??= ruling.watchOnly;
     const mood = result.regime ? regimeVeto(proposal.side, result.regime, state.longsToday ?? 0) : null;
     const link = linked(proposal);
-    if (!c.moonshot && !ruling.approved && !mood && !link && budgetOnly(ruling)) {
+    const place = preMarket && !c.moonshot ? morningPlaceHold(state, config) : null;
+    if (!c.moonshot && !ruling.approved && !mood && !link && !place && budgetOnly(ruling)) {
       const ctx = {
         ledger,
         config,
@@ -276,15 +273,21 @@ export async function intradayScan(opts: {
           extra: true,
           recipe: c.recipe,
         });
+        state.alertsToday++;
         state.intradayAlertsToday = (state.intradayAlertsToday ?? 0) + 1;
         state.openDayTrades?.add(proposal.id);
         held.push(proposal);
         continue;
       }
     }
-    if (!ruling.approved || mood || link) {
+    if (!ruling.approved || mood || link || place) {
       ledger.addProposal(proposal, ruling.shares, "vetoed");
-      const reasons = [...ruling.vetoes, ...(mood ? [mood] : []), ...(link ? [link] : [])];
+      const reasons = [
+        ...ruling.vetoes,
+        ...(mood ? [mood] : []),
+        ...(link ? [link] : []),
+        ...(place ? [place] : []),
+      ];
       ledger.addVerdict({
         proposalId: proposal.id,
         by: "risk-desk",
@@ -319,6 +322,7 @@ export async function intradayScan(opts: {
     );
     if (c.moonshot) state.moonshotsToday = (state.moonshotsToday ?? 0) + 1;
     else {
+      state.alertsToday++;
       state.intradayAlertsToday = (state.intradayAlertsToday ?? 0) + 1;
       state.openDayTrades?.add(proposal.id);
     }

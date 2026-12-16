@@ -108,6 +108,10 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
   const intradayAlerts = config.intraday?.maxAlertsPerDay;
   if (intradayAlerts !== undefined && !Number.isInteger(intradayAlerts))
     fail('"intraday.maxAlertsPerDay" must be a whole number');
+  if (intradayAlerts !== undefined && intradayAlerts > (config.risk?.maxAlertsPerDay ?? 0))
+    fail(
+      '"intraday.maxAlertsPerDay" must not be above "risk.maxAlertsPerDay": it is the intraday share of the daily budget',
+    );
   for (const [name, value] of [
     ["preMarketStart", preMarketStart],
     ["digestAt", digestAt],
