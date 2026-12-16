@@ -290,6 +290,56 @@ def test_half_of_one_share_is_skipped(tickets, settings):
     assert fit.ticket is None and "under 1 share" in fit.note
 
 
+def twenty_dollar(tickets, quantity=75):
+    """The fixture ticket moved to a $20 stock (far end $20, stop $19.20, targets $21.60 and $22.40)."""
+    first = quantity // 2
+    return parse_ticket({**tickets[0].raw, "quantity": quantity, "entry": {"at": "open", "low": 19.9, "high": 20.0},
+                         "stop": 19.2, "riskDollars": round(quantity * 0.8, 2),
+                         "targets": [{"price": 21.6, "quantity": first}, {"price": 22.4, "quantity": quantity - first}]})
+
+
+def test_half_size_halves_what_the_10pct_cap_allows_on_the_small_live_account(tmp_path, tickets):
+    # Live, high $1,500, NetLiquidation $1,190: 20.7% under the high (half size) and above the 75% floor.
+    # 10% of $1,190 is $119: 5 shares of a $20 stock at full size, so half size is 2, not 5.
+    from ibkr_bridge.guards import half_size
+    from ibkr_bridge.sizing import Room, fit_to_caps
+
+    s = settings_with(tmp_path, {"mode": "live"})
+    state = ledger(s)
+    state.high_value(high_key("live", "U1"), 1_500.0)
+    b = FakeBroker()
+    b.netliq = 1_190.0
+    p = SimpleNamespace(broker=b, account="U1", state=state, settings=s, send=True, session=SESSION)
+    why = half_size(p, 1_190.0)
+    state.close()
+    assert why and "half size" in why
+    t = twenty_dollar(tickets)
+    room = Room(1_190.0, 1_190.0)
+    assert fit_to_caps(t, s, room).ticket.quantity == 5
+    fit = fit_to_caps(t, s, room, why)
+    assert fit.ticket is not None and fit.ticket.quantity == 2, fit.note
+    assert "half size" in fit.note and "NetLiquidation" in fit.note
+
+
+def test_half_size_halves_what_the_live_2000_cap_allows(tmp_path, tickets):
+    from ibkr_bridge.sizing import Room, fit_to_caps
+
+    s = settings_with(tmp_path, {"mode": "live"})
+    big = parse_ticket({**tickets[0].raw, "quantity": 200,
+                        "targets": [{"price": 104.9, "quantity": 100}, {"price": 107.3, "quantity": 100}]})
+    room = Room(79_000.0, 79_000.0)
+    assert fit_to_caps(big, s, room).ticket.quantity == 19  # $2,000 / $100.50
+    assert fit_to_caps(big, s, room, "half size: test").ticket.quantity == 9
+
+
+def test_half_of_a_one_share_cap_is_skipped(tmp_path, tickets):
+    from ibkr_bridge.sizing import Room, fit_to_caps
+
+    s = settings_with(tmp_path, {"mode": "live"})
+    fit = fit_to_caps(twenty_dollar(tickets), s, Room(300.0, 300.0), "half size: test")  # 10% = $30: 1 share
+    assert fit.ticket is None and "half of 1 share(s) is under 1 share" in fit.note
+
+
 # --- 5. IBKR's DayTradesRemaining ---------------------------------------------------------------------------
 
 
@@ -491,7 +541,7 @@ def test_the_watchdog_at_1250_on_a_normal_day_does_not_even_connect(settings):
     assert code == 0 and connected == []
 
 
-# --- 9. the open gets 20 minutes, and the day's report counts "open unknown" cancels ---------------------------
+# --- 9. the open gets 2 minutes (paper may wait longer, live never), and the report counts "open unknown" ------
 
 
 def test_the_report_counts_entries_cancelled_for_an_unknown_open(settings, tickets):
@@ -499,12 +549,43 @@ def test_the_report_counts_entries_cancelled_for_an_unknown_open(settings, ticke
 
     b = FakeBroker()
     cycle(b, settings, tickets[:1], at(9, 0))
-    cycle(b, settings, tickets[:1], at(9, 51))  # no open by 9:50: cancelled
-    cycle(b, settings, tickets[:1], at(9, 52))  # nothing left at IBKR: finished
+    cycle(b, settings, tickets[:1], at(9, 33))  # no open by 9:32: cancelled
+    cycle(b, settings, tickets[:1], at(9, 34))  # nothing left at IBKR: finished
     state = State(settings.path("state_db"))
     text = report_text(state.rows(SESSION))
     state.close()
     assert "Entries cancelled because today's open could not be read (market data?): 1" in text
+
+
+def test_an_unknown_open_cancels_the_entry_after_2_minutes_by_default(settings, tickets):
+    assert settings.open_grace() == 2
+    b = FakeBroker()  # no opening price
+    cycle(b, settings, tickets[:1], at(9, 0))
+    cycle(b, settings, tickets[:1], at(9, 33))
+    assert b.cancelled == [(tickets[0].id, True)]
+
+
+def test_live_never_waits_more_than_2_minutes_for_the_open(tmp_path):
+    s = settings_with(tmp_path, {"mode": "live", "times": {"open_unknown_cancel_minutes": 20}})
+    assert s.open_grace() == 2
+    (tmp_path / "p").mkdir()
+    p = settings_with(tmp_path / "p", {"times": {"open_unknown_cancel_minutes": 20}})
+    assert p.open_grace() == 20  # paper may wait for delayed data
+
+
+def test_an_unknown_open_with_the_price_past_the_far_end_cancels_at_once(tmp_path, tickets):
+    # Paper set to wait 20 minutes for delayed data: the stock gapped to $103 past the far end $100.50, so the
+    # entry goes now, not after a pullback into the range at 9:40.
+    s = settings_with(tmp_path, {"limits": {"allow_short": True}, "times": {"open_unknown_cancel_minutes": 20}})
+    b = FakeBroker()
+    cycle(b, s, tickets[:1], at(9, 0))
+    b.quotes["AAPL"] = Quote(price=100.3, prior_close=100.0)  # inside the range: keep waiting for the open
+    cycle(b, s, tickets[:1], at(9, 31))
+    assert b.cancelled == []
+    b.quotes["AAPL"] = Quote(price=103.0, prior_close=100.0)
+    lines = cycle(b, s, tickets[:1], at(9, 32))
+    assert b.cancelled == [(tickets[0].id, True)]
+    assert any("already trades at 103.00, past the far end 100.50" in line for line in lines)
 
 
 # --- 10. a late ticket already past its range is not sent ----------------------------------------------------

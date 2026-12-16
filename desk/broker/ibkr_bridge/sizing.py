@@ -6,7 +6,8 @@ A ticket is cut to the most whole shares that fit every cap, split between its t
 - at send time, from IBKR: `max_pct_of_netliq_per_ticket` percent of the account's NetLiquidation (the owner's
   rule, 10% a trade) and `max_pct_of_available_funds_per_ticket` percent of IBKR's AvailableFunds, less the
   entries still working today (room for commissions, so IBKR does not refuse the order);
-- at half size when the account is far under its high (guards.half_size): half the shares, before the caps.
+- at half size when the account is far under its high (guards.half_size): half of what the caps allow, after
+  the caps (so half size still halves the order when a cap binds, as it nearly always does on a small account).
 It is skipped instead when not even 1 share fits, or when at the smaller size target 1 no longer pays
 `minRewardToCost` times the round-trip cost (the desk's own rule, desk/src/risk/riskDesk.ts, with the desk's
 costs from desk.json, plus IBKR's minimum commission per order, which weighs more on a few shares).
@@ -59,27 +60,30 @@ def fit_to_caps(t: Ticket, settings, room: Room | None = None, half: str | None 
     `tickets` command). `half`: why the ticket goes at half size, or None."""
     if room is not None and settings.limit("max_pct_of_available_funds_per_ticket") and room.available_funds is None:
         return Fit(None, "IBKR has not reported the account's AvailableFunds: nothing is sent without it")
-    want = t.quantity // 2 if half else t.quantity
-    if half and want < 1:
-        return Fit(None, f"{half}, and half of {t.quantity} share(s) is under 1 share")
     cap, cap_name = notional_caps(settings, room)[0]
     by_notional = math.floor(cap / t.far) if t.far > 0 else 0
     by_shares = settings.limit("max_shares_per_ticket")
-    fits = min(want, by_shares, by_notional)
-    if fits >= t.quantity:
-        return Fit(t)
-    if fits < 1:
+    capped = min(t.quantity, by_shares, by_notional)
+    if capped < 1:
         why = "the per-ticket caps" if by_shares < 1 else cap_name
         return Fit(None, (f"{half}; " if half else "") + f"not even 1 share fits {why}")
+    # Half size halves what the caps allow, not the desk's raw size: the desk sizes for its own account, so on a
+    # small account a cap nearly always binds, and halving before the caps would change nothing.
+    fits = capped // 2 if half else capped
+    if fits < 1:
+        return Fit(None, f"{half}, and half of {capped} share(s) is under 1 share")
+    if fits >= t.quantity:
+        return Fit(t)
     smaller = shrink(t, fits)
     why = reward_problem(smaller, settings)
     if why:
         return Fit(None, f"shrunk to {fits} shares to fit the caps, {why}")
-    if fits == want and half:
+    if capped == t.quantity:
         note = f"shrunk from {t.quantity} to {fits} shares: {half}"
     else:
-        binding = "the per-ticket caps" if fits == by_shares else cap_name
-        note = f"shrunk from {t.quantity} to {fits} shares to fit {binding}" + (f"; {half}" if half else "")
+        binding = "the per-ticket caps" if capped == by_shares else cap_name
+        note = f"shrunk from {t.quantity} to {capped} shares to fit {binding}" + (
+            f", then to {fits}: {half}" if half else "")
     return Fit(smaller, note)
 
 

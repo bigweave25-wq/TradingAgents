@@ -523,10 +523,15 @@ def entry_too_late(p: Pass, t: Ticket | None, tl: Tally, long: bool) -> str | No
 
 def open_problem(p: Pass, t: Ticket, long: bool) -> str | None:
     """Fail closed on the open: an entry is cancelled when the stock opened past the far end of the range, or
-    when today's open still cannot be read a few minutes after 9:30 (no market data): never traded blind."""
+    when today's open still cannot be read a few minutes after 9:30 (no market data): never traded blind. While
+    the open is unknown, an entry whose stock already trades past the far end is cancelled at once (a gap past
+    the range: left working, it would fill on a pullback, a trade the paper engine calls expired)."""
     opened = p.broker.session_open(t.symbol, p.session)
     if opened is None:
-        grace = p.settings["times"]["open_unknown_cancel_minutes"]
+        grace = p.settings.open_grace()
+        price = p.broker.quote(t.symbol).price
+        if price is not None and ((price > t.far) if long else (price < t.far)):
+            return f"{OPEN_UNKNOWN}, and {t.symbol} already trades at {price:.2f}, past the far end {t.far:.2f}"
         minutes_open = (p.clock.ny.hour * 60 + p.clock.ny.minute) - (MARKET_OPEN.hour * 60 + MARKET_OPEN.minute)
         if minutes_open < grace:
             return None

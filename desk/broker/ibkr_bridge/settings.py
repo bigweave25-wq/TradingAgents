@@ -52,8 +52,9 @@ DEFAULTS: dict = {
         "max_day_loss_pct": 2.0,
         "min_net_liquidation": 0,
         "min_net_liquidation_pct_of_high": 75,
-        # Half size: when NetLiquidation is under this percent of the high, each new ticket's shares are halved
-        # (before the caps above). 80 means half size after a 20% drop from the high (the owner's rule).
+        # Half size: when NetLiquidation is under this percent of the high, each new ticket goes at half of what
+        # the caps above allow (halved after the caps, so it still bites when a cap binds). 80 means half size
+        # after a 20% drop from the high (the owner's rule).
         "half_size_below_pct_of_high": 80,
         # Order legs a ticket sends: 6 (two brackets of three). A runaway guard, well above the day's caps.
         "max_orders_per_hour": 30,
@@ -79,10 +80,11 @@ DEFAULTS: dict = {
         # trades after 1:30 PM MT).
         "no_new_entries_after": "13:30",
         # Minutes after 9:30 ET: an unfilled entry is cancelled if IBKR still cannot give today's opening price
-        # (no market data), because then the bridge cannot tell whether the stock gapped past the range. Delayed
-        # data (a paper account without subscriptions) can take several minutes, so 20. The day's report counts
-        # these cancels.
-        "open_unknown_cancel_minutes": 20,
+        # (no market data), because then the bridge cannot tell whether the stock gapped past the range. While
+        # the open is unknown, an entry is cancelled at once if the last price is already past the far end.
+        # 2 minutes. Paper may wait longer for delayed data (a paper account without subscriptions); live never
+        # waits more than 2 (OPEN_UNKNOWN_LIVE_MAX). The day's report counts these cancels.
+        "open_unknown_cancel_minutes": 2,
         # Minutes after the last out-by time before Telegram warns that something is still open.
         "still_open_warning_minutes": 5,
     },
@@ -128,6 +130,9 @@ LIVE_PHRASE = "I accept real-money risk"
 
 # Live never goes past these, whatever settings.json says (the owner's rules).
 LIVE_CEILINGS = {"max_new_tickets_per_day": 3}
+# Live never waits longer than this for today's open before cancelling an unfilled entry (a pre-open entry left
+# working can fill after a gap past the range, a trade the paper engine calls expired).
+OPEN_UNKNOWN_LIVE_MAX = 2
 # Limits where the larger value is the stricter one: floors and the half-size line.
 FLOORS = frozenset({"min_net_liquidation", "min_net_liquidation_pct_of_high", "half_size_below_pct_of_high"})
 
@@ -174,6 +179,12 @@ class Settings:
         """A floor: the larger of "limits" and the mode's block wins, so a mode can tighten it, never loosen it."""
         values = self._values(key)
         return max(values) if values else None
+
+    def open_grace(self) -> int:
+        """Minutes after 9:30 ET an unfilled entry may wait for IBKR to give today's open: settings.json's value,
+        never more than OPEN_UNKNOWN_LIVE_MAX live."""
+        v = int(self.data["times"]["open_unknown_cancel_minutes"])
+        return min(v, OPEN_UNKNOWN_LIVE_MAX) if self.live else v
 
     def state_path(self) -> Path:
         """This mode's ledger: state_db for paper; live's own file (live.state_db, or state_db with "-live")."""

@@ -70,7 +70,7 @@ early-close day every time below moves earlier, see "Holidays and early closes")
 | When                                       | What the bridge does                                                                                                                                                                                                                          |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | From `place_from_ny` (8:00 ET)             | Sends each of today's tickets that passes every check: two brackets per ticket (one per target), stop-limit entry, DAY                                                                                                                        |
-| After the open                             | Cancels an unfilled entry if the stock opened past the far end of the range: the paper engine calls that expired. If IBKR cannot give the opening price by 9:50 (`open_unknown_cancel_minutes`, 20; no market data), the entry is cancelled too: the bridge does not trade blind. A ticket first sent after the open is skipped for good if the stock already trades past the far end of its range |
+| After the open                             | Cancels an unfilled entry if the stock opened past the far end of the range: the paper engine calls that expired. If IBKR cannot give the opening price by 9:32 (`open_unknown_cancel_minutes`, 2; no market data), the entry is cancelled too, and at once if the last price already trades past the far end: the bridge does not trade blind. A ticket first sent after the open is skipped for good if the stock already trades past the far end of its range |
 | `no_new_entries_after` (1:30 PM desk time) | Cancels entries that never filled                                                                                                                                                                                                             |
 | The ticket's out-by time (1:45 PM MT)      | Cancels what is left and closes the ticket's shares: a limit 1% through the last price, then 3%, then at market, a minute apart. Only that ticket's shares, never your other holdings                                                         |
 | Once flat                                  | Records entry, exit and P&L in `desk/data/broker.db` (live: `broker-live.db`), copies the fill to the desk's `my_fills`, and sends a Telegram line                                                                                                                     |
@@ -91,11 +91,15 @@ stop and target at IBKR, and tells you in Telegram. If a close is rejected or ca
 sends it again on its next pass. If one ticket cannot be flattened, the others still are, and the message
 names the one left open.
 
-Without market data the opening price cannot be read, so every entry still unfilled at 9:50 is cancelled.
-A paper account uses the live account's market-data subscriptions; delayed data can take several minutes,
-hence the 20 minutes. The day's report counts these cancels ("Entries cancelled because today's open could
-not be read"). If that number keeps coming up, most tickets will never fill: check your market-data
-subscriptions first. (The desk's ticket carries no opening price the bridge could fall back on.)
+Without market data the opening price cannot be read, so every entry still unfilled at 9:32 is cancelled
+(at once if IBKR's last price is already past the far end of the range). A paper account uses the live
+account's market-data subscriptions, and delayed data can take several minutes: on paper you may raise
+`times.open_unknown_cancel_minutes` (say to 20) so the open has time to arrive; live never waits more than 2
+minutes whatever settings.json says, because an entry left working after a gap past the range can fill on a
+pullback, a trade the paper engine calls expired. The day's report counts these cancels ("Entries cancelled
+because today's open could not be read"). If that number keeps coming up, most tickets will never fill: check
+your market-data subscriptions first. (The desk's ticket carries no opening price the bridge could fall back
+on.)
 
 Why the entry is a stop-limit: it fills the way the paper engine grades the ticket. Stop at the near end of
 the range, limit at the far end: it fills at the open if the stock opens inside the range, fills when
@@ -117,7 +121,7 @@ is the one step that needs the bridge running: keep the PC awake until then, or 
 | Per ticket               | 500 shares and $10,000, and at send time 10% of the account's NetLiquidation (`max_pct_of_netliq_per_ticket`) and 90% of IBKR's AvailableFunds less today's entries still working (`max_pct_of_available_funds_per_ticket`). A bigger ticket is shrunk to the shares that fit; under 1 share it is skipped and the reason said |
 | Per day                  | $25,000 of new entries                                                                                                                    |
 | Day loss                 | close-only when the account is down 2% since the morning, or under its floor: 75% of its highest value, i.e. a 25% drop from the high (and, on paper only, $2,000). Nothing new, unfilled entries cancelled; after a withdrawal run `python -m ibkr_bridge reset-high`. The morning value and the high are kept per mode and account |
-| Half size                | under 80% of the high (a 20% drop, `half_size_below_pct_of_high`), each new ticket goes at half its shares, before the caps; the Telegram line says so |
+| Half size                | under 80% of the high (a 20% drop, `half_size_below_pct_of_high`), each new ticket goes at half of what the caps allow (after the caps, so it still halves the order when the 10% or $2,000 cap binds); the Telegram line says so |
 | Floors                   | the dollar floor, the % of the high and the half-size line: the larger of `limits` and the mode's block (`paper`, `live`) wins, so a mode can raise them, never lower them |
 | Day trades               | IBKR's own `DayTradesRemaining` decides (no counter of the bridge's own): at 0, or no more than today's tickets still open, no new ticket; -1 is no limit; a missing value is logged and does not block |
 | Holidays, early closes   | no order on a market holiday; on a 1 PM day sending ends 12:30 ET and the out-by close runs by 12:45 ET (`ibkr_bridge/calendar.py`, 2026 to 2028) |
