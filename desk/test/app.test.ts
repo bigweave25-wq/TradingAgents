@@ -209,6 +209,8 @@ test("each build stamps a hash of the app's files into the offline cache name, s
   const sw = readFileSync(join(site, "app", "sw.js"), "utf8");
   assert.match(sw, new RegExp(`const CACHE = "desk-app-${appBuildHash()}"`));
   assert.doesNotMatch(sw, /desk-app-v1/);
+  // The new cache is filled past the browser's HTTP cache, or it could hold the last build's files.
+  assert.match(sw, /addAll\(SHELL\.map\(\(u\) => new Request\(u, \{ cache: "reload" \}\)\)\)/);
   // A change to any app file changes the name.
   const copy = mkdtempSync(join(tmpdir(), "appsrc-"));
   const src = join(import.meta.dirname, "..", "app");
