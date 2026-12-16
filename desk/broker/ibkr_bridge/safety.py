@@ -90,3 +90,18 @@ def ticket_problems(
     if tickets_sent_today >= settings.limit("max_new_tickets_per_day"):
         out.append(f"today's {settings.limit('max_new_tickets_per_day')} tickets are already sent")
     return out
+
+
+def paper_record_problems(rows, min_sessions: int) -> list[str]:
+    """Live unlocks only after the bridge itself ran cleanly on paper: at least `min_sessions` trading days with
+    tickets sent in paper mode, and every one of those tickets finished (none left sent, working or flat).
+    This tests the plumbing, not the strategy: the desk's money gate judges the strategy."""
+    paper = [r for r in rows if r["mode"] == "paper"]
+    sessions = {r["session"] for r in paper}
+    stuck = [r for r in paper if r["status"] in ("sent", "working", "flat")]
+    out = []
+    if len(sessions) < min_sessions:
+        out.append(f"the bridge has {len(sessions)} paper session(s) with orders; live needs {min_sessions}")
+    if stuck:
+        out.append(f"{len(stuck)} paper ticket(s) never finished cleanly; see `python -m ibkr_bridge report`")
+    return out

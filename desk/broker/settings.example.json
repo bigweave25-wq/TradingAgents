@@ -28,6 +28,7 @@
     "enabled": false,
     "account": "",
     "confirm_env": "IBKR_LIVE_CONFIRM",
+    "min_paper_sessions": 10,
     "max_new_tickets_per_day": 1,
     "max_notional_per_ticket": 2000
   }

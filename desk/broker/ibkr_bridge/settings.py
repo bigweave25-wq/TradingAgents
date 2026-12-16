@@ -52,6 +52,9 @@ DEFAULTS: dict = {
         "account": "",
         # The environment variable that must hold the phrase below, set in the shell that runs the bridge.
         "confirm_env": "IBKR_LIVE_CONFIRM",
+        # Paper trading days (with orders sent, all finished cleanly) the bridge needs before live unlocks.
+        # 10 is about two weeks.
+        "min_paper_sessions": 10,
         # Live caps on top of "limits"; the smaller wins.
         "max_new_tickets_per_day": 1,
         "max_notional_per_ticket": 2000,

@@ -6,6 +6,7 @@
   run       cycle every --every seconds until the last ticket's out-by time has passed
   flatten   now: cancel every order the bridge sent today and close the shares it holds
   status    what the bridge has sent, from its own ledger
+  report    the go-live scorecard: trades, R, P&L, entry slippage, and whether every day ended flat
 
 Nothing is sent to IBKR without --send. Without it the bridge connects read-only and prints what it would do.
 """
@@ -20,7 +21,7 @@ import json
 
 from .cycle import NY, hhmm, run_cycle, tally
 from .orders import brackets_for, describe
-from .safety import Refusal, choose_account, ticket_problems
+from .safety import Refusal, choose_account, paper_record_problems, ticket_problems
 from .settings import load_settings
 from .state import State
 from .tickets import desk_kill_switch, load_from_desk, load_from_json
@@ -37,7 +38,7 @@ def _kill(settings) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ibkr_bridge", description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("command", choices=["check", "tickets", "cycle", "run", "flatten", "status"])
+    ap.add_argument("command", choices=["check", "tickets", "cycle", "run", "flatten", "status", "report"])
     ap.add_argument("--send", action="store_true", help="actually send orders to IBKR (default: dry run)")
     ap.add_argument("--settings", default=None, help="settings file (default: desk/broker/settings.json)")
     ap.add_argument("--every", type=int, default=60, help="seconds between cycles for `run` (default 60)")
@@ -48,6 +49,13 @@ def main(argv: list[str] | None = None) -> int:
     session = now.astimezone(NY).date().isoformat()
     banner = f"IBKR bridge, {settings['mode'].upper()} mode, {'SENDING ORDERS' if args.send else 'dry run'}"
     print(banner)
+
+    if args.command == "report":
+        from .report import report_text
+
+        state = State(settings.path("state_db"))
+        print(report_text(state.rows()))
+        return 0
 
     if args.command == "status":
         state = State(settings.path("state_db"))
@@ -91,6 +99,15 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     state = State(settings.path("state_db"))
+    # Only the commands that open trades are locked: check and flatten always work, so a live position can
+    # always be closed.
+    if settings.live and args.command in ("cycle", "run"):
+        problems = paper_record_problems(state.rows(), settings["live"]["min_paper_sessions"])
+        if problems:
+            print("REFUSED: live trading is locked: " + "; ".join(problems))
+            state.close()
+            broker.close_connection()
+            return 3
     notify = telegram(settings.root.parent.parent / ".env") if settings["telegram"] and args.send else (lambda _t: None)
     try:
         if args.command == "check":
@@ -123,6 +140,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         def one_pass() -> None:
+            if not broker.ensure_connected():
+                print("Lost the connection to TWS/IB Gateway and could not reconnect; trying again next pass."
+                      " Stops and targets are still held at IBKR.")
+                return
             stamp = datetime.now(timezone.utc)
             for line in run_cycle(broker, state, settings, tickets, account, stamp,
                                   send=args.send, kill=_kill(settings), notify=notify):

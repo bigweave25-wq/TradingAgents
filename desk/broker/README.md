@@ -70,7 +70,9 @@ python -m ibkr_bridge run --send              # sends, then manages every minute
 | Once flat                                  | Records entry, exit and P&L in `desk/data/broker.db`, copies the fill to the desk's `my_fills`, and sends a Telegram line |
 
 Other commands: `cycle` (one pass, for Task Scheduler or cron every few minutes), `flatten --send`
-(cancel and close everything the bridge holds today, now), `status` (what was sent and how it ended).
+(cancel and close everything the bridge holds today, now), `status` (what was sent and how it ended),
+`report` (the go-live scorecard: plumbing, win rate, average R, P&L and entry slippage). If TWS or the
+Gateway drops the connection, `run` reconnects on its next pass; stops and targets stay at IBKR meanwhile.
 
 Why the entry is a stop-limit: it fills the way the paper engine grades the ticket. Stop at the near end of
 the range, limit at the far end: it fills at the open if the stock opens inside the range, fills when
@@ -98,12 +100,19 @@ is the one step that needs the bridge running: keep the PC awake until then, or 
 The desk's own Risk Desk (0.5% risk a trade, daily and weekly stops, losing-streak pause, earnings
 blackout, and so on) has already sized and filtered every ticket before the bridge sees it.
 
-## Going live (a cash account), later
+## Going live (a cash account), in stages
 
-The blueprint's rule stands: real money only after the desk's money gate passes (`npm run desk -- status`):
-50+ filled paper trades, a positive average R whose cautious floor clears zero, still positive with costs
-doubled, drawdown under the limit, and a return above SPY's. Then run the bridge on paper beside it for a
-few more weeks: the broker's real fills (in `my_fills`) should match the paper engine's.
+1. **Weeks 1 to 2, paper.** Run `run --send` every trading day. This proves the plumbing: orders go in,
+   fills come back, everything is flat by the out-by time. `python -m ibkr_bridge report` shows it.
+2. **Live unlocks after 10 clean paper sessions.** The bridge refuses `cycle` and `run` in live mode until its
+   own ledger shows at least 10 paper trading days with orders sent and no ticket left unfinished
+   (`live.min_paper_sessions`). Then live starts small: 1 ticket a day, at most $2,000 a ticket. Several
+   traders on r/algotrading give that advice: start with the smallest amount that shows the strategy
+   working, then scale up (see [RESEARCH.md](RESEARCH.md)).
+3. **Scale up only after the desk's money gate passes** (`npm run desk -- status`): 50+ filled trades, a
+   positive average R whose cautious floor clears zero, still positive with costs doubled, drawdown under
+   the limit, and a return above SPY's. Two weeks is enough to test the plumbing, not the strategy: about
+   10 to 30 trades can be luck either way. Raise the `live` caps in settings.json yourself when it passes.
 
 Live is locked behind four switches, all required: `"mode": "live"`, `"live": {"enabled": true}`, your
 exact account in `"live.account"`, and the environment variable `IBKR_LIVE_CONFIRM` set to
@@ -141,6 +150,7 @@ cash it needs (`src/risk/settled.ts`).
 Common advice from traders who run these bots: paper for weeks before real money; keep stops at the
 broker, not in the script; a paper account shares the live account's market-data subscriptions (none means
 delayed data); TWS restarts once a day, so reconnect; and mind IBKR's pacing limits on historical data.
+Quotes and links: [RESEARCH.md](RESEARCH.md).
 
 ## Tests
 

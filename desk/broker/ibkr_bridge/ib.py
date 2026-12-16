@@ -17,9 +17,23 @@ from .tickets import Ticket
 class IbBroker:
     def __init__(self, host: str, port: int, client_id: int, *, readonly: bool):
         self.ib = IB()
+        self._args = dict(host=host, port=port, clientId=client_id, readonly=readonly, timeout=10)
         # Read-only when not sending: then even a bug cannot place an order.
-        self.ib.connect(host, port, clientId=client_id, readonly=readonly, timeout=10)
+        self.ib.connect(**self._args)
         self._contracts: dict[str, Stock] = {}
+
+    def ensure_connected(self, tries: int = 3) -> bool:
+        """Reconnects after TWS or IB Gateway restarts or drops the socket. Orders already at IBKR are not
+        affected; the bridge only needs the connection to send, cancel and close."""
+        for attempt in range(tries):
+            if self.ib.isConnected():
+                return True
+            try:
+                self.ib.disconnect()
+                self.ib.connect(**self._args)
+            except Exception:  # noqa: BLE001
+                self.ib.sleep(5 * (attempt + 1))
+        return self.ib.isConnected()
 
     def close_connection(self) -> None:
         self.ib.disconnect()

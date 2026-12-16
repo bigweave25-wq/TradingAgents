@@ -229,3 +229,30 @@ def test_out_by_closes_only_the_tickets_own_shares(settings, tickets):
 def test_tally_for_a_short():
     t = tally([FillRow("x|e1", "SELL", 10, 100.0), FillRow("x|s1", "BUY", 10, 102.0, commission=1.0)], long=False)
     assert (t.net, t.pnl) == (0, -21.0)
+
+
+def test_report_separates_plumbing_from_results(settings, tickets):
+    from ibkr_bridge.report import report_text
+
+    state = State(settings.path("state_db"))
+    aapl = tickets[0]
+    state.record_sent(aapl, "DU1", "paper", json.dumps(aapl.raw))
+    state.update(aapl.id, status="done", entry_avg=100.15, exit_avg=101.0, pnl=21.25)
+    text = report_text(state.rows())
+    assert "Tickets not finished cleanly: 0" in text
+    assert "Win rate: 1/1" in text and "+5.0 cents" in text
+    assert "not the strategy" in text
+    state.close()
+
+
+def test_live_unlocks_only_after_clean_paper_sessions():
+    from ibkr_bridge.safety import paper_record_problems
+
+    def row(session, status="done", mode="paper"):
+        return {"session": session, "status": status, "mode": mode}
+
+    nine = [row(f"2026-12-{d:02d}") for d in range(1, 10)]
+    assert any("9 paper session" in p for p in paper_record_problems(nine, 10))
+    ten = nine + [row("2026-12-10")]
+    assert paper_record_problems(ten, 10) == []
+    assert any("never finished" in p for p in paper_record_problems(ten + [row("2026-12-11", "flat")], 10))
