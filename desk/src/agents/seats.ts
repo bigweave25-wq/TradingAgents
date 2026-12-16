@@ -23,7 +23,8 @@ export type SeatName =
   | "twoDay"
   | "threeDay"
   | "week"
-  | "moonshot";
+  | "moonshot"
+  | "rules";
 
 export interface Seat {
   title: string;
@@ -76,6 +77,14 @@ export const SEATS: Record<SeatName, Seat> = {
   threeDay: specialist("Tre, 3-day swings", "the 3-session holds, long and short"),
   week: specialist("Wes, week-long swings", "the holds of 4 sessions or more"),
   moonshot: specialist("Mo, moonshots", "the high-risk moonshot list"),
+  rules: {
+    title: "The rule writer",
+    job: "turns the trading rules you text in plain English (/rule) into the checked form the lab tests; never judges them",
+    when: "each /rule you send, tested that night",
+    callsPerMonth: 10,
+    inTokens: 1_500,
+    outTokens: 1_500,
+  },
 };
 
 /** The six specialists, in debate order. */
@@ -242,6 +251,11 @@ export class AiDesk {
       AI_ERROR_KEY,
       JSON.stringify({ at: this.now().toISOString(), seat, what: aiErrorWhat(error) }),
     );
+  }
+
+  /** The raw call for a seat that needs its own structured answer, or null when that seat is off. */
+  caller(seat: SeatName): CreateFn | null {
+    return this.seatOn(seat) ? this.client() : null;
   }
 
   /** The SDK call, through the paper-only guard's AI fetch. */
