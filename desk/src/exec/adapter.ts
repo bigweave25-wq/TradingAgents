@@ -19,9 +19,10 @@ export interface TicketResult {
 
 /**
  * The one place an execution venue plugs in. The desk files tickets with an adapter, then asks it what
- * happened. Only the paper adapter exists. A broker adapter would be new code, written and reviewed on
- * purpose, and the desk refuses any adapter that is not paper (see `requirePaper`), so adding one also
- * means changing that rule in plain sight. Real trades are placed by a person, by hand.
+ * happened. Only the paper adapter exists, and the desk refuses any adapter that is not paper (see
+ * `requirePaper`). AI decides, code enforces, the bridge executes within locks; the desk itself still
+ * never places orders; the bridge is a separate program under desk/broker. It reads the tickets the
+ * desk writes and is never imported here.
  */
 export interface ExecutionAdapter {
   /** Shown on the dashboard and stored with each ticket. */

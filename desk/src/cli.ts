@@ -177,7 +177,7 @@ import { deskFeed } from "./report/feed.ts";
 import { journalFeed } from "./report/journal.ts";
 import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
-// lab. It never trades: you place every order yourself.
+// lab. The desk itself never places orders; the IBKR bridge (desk/broker) is a separate program.
 import { lessonsHtml } from "./report/lessons.ts";
 import { lastMonth, type MonthCard, monthCard, monthCardText } from "./report/monthCard.ts";
 import type { Review } from "./report/tradeScore.ts";

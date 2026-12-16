@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "changed",
+  "what": "AI decides, code enforces, the bridge executes within locks; the desk itself still never places orders; the bridge is a separate program under desk/broker. The bridge places the desk's tickets on an Interactive Brokers paper account by itself, under hard limits in plain code that no AI can change. The old rule, 'It never trades', is replaced in the README, blueprint.md and the adapter header.",
+  "why": "The IBKR bridge was added without a written decision, so the docs still said the desk never trades while the bridge placed orders. The policy is now written down in one place."
+}

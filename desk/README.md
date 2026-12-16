@@ -1,9 +1,13 @@
 # The desk
 
 Part 1 of [blueprint.md](../blueprint.md): a research desk that sends day trade alerts with an entry, a
-stop and targets, keeps a paper journal of every idea, and grades itself. **It never trades.** You place
-every real order yourself, in Webull, or run the separate [IBKR bridge](broker/README.md), which places
-the desk's tickets on an Interactive Brokers paper account with the stop and targets held at the broker.
+stop and targets, keeps a paper journal of every idea, and grades itself.
+
+**Who does what:** AI decides, code enforces, the bridge executes within locks. The desk itself still
+never places orders. The bridge is a separate program under [desk/broker](broker/README.md): it places
+the desk's tickets on an Interactive Brokers paper account, with the stop and targets held at the broker,
+under hard limits no AI can change. Any other real order you place yourself, in Webull. No AI model ever
+gets a broker call. (Decision of 2026-12-16, in `desk/changelog`.)
 
 Built so far: **step 0** (the foundation) and **step 1** (Rico v0, the morning scanner). Each later step
 adds one agent; see [the build plan](#build-plan).
