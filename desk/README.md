@@ -632,6 +632,39 @@ the plain URL after a good run, `/fail` after a failed one. Healthchecks then al
 run fails or when runs stop coming, even if GitHub never starts them. Set the check's period to 1 day and
 its grace to 2 hours.
 
+## Top-pick edges, event days and the opening check
+
+All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage). None of them places an order.
+
+- **Edges for the top pick.** The morning list's top pick leans toward stocks with a **small float**
+  (50M shares or fewer, from Alpha Vantage's company overview, cached for 30 days), **fresh news** in the
+  last day (Alpaca's free news feed) and **heavy volume** (twice the 20-day average). On a **strong day**,
+  a long in one of the three leading sectors also gets an edge. Each edge adds half a point to the ranking,
+  and the morning list names the edges under the top pick. Without an Alpha Vantage key, the float and
+  sector edges are left out.
+- **Sectors.** The morning list ranks the 11 sector ETFs (XLK, XLV, XLF and the rest) by their 5-day
+  move and counts how many sit above their 20-day average. It's a strong day when SPY is above its own
+  average and at least 60% of the sectors are above theirs.
+- **Event days.** On Fed decision, CPI and jobs-report days the Risk Desk halves new paper trades, and
+  the morning list says so. To change that, set `econGuard` in `config/desk.json`, for example
+  `{"fomc": "skip", "cpi": "halve", "jobs": "off"}`. `skip` turns down new day trades that day, and swing
+  trades still go through. The 2027 dates come from the Fed and the Bureau of Labor Statistics and are
+  stored in `src/data/econ.ts`, so no FRED key is needed. The run log warns 45 days before the dates run
+  out.
+- **Wash-sale warning.** A new BUY alert on a stock you logged a losing exit on in the last 30 days
+  carries a warning line. It reads only the fills you reply with on Telegram, and the warning goes to
+  Telegram only.
+- **Opening check.** Between 7:15 and 7:29 AM MT (9:15 to 9:29 New York), the first intraday or
+  `telegram check` run sends one message on the day's top pick: **still good**, **skip** or **no read**.
+  It looks at the pre-market price against the entry, stop and target (more than halfway to the target
+  counts as chasing), SPY's pre-market move (1% against the trade means skip), the pre-market VWAP and
+  pre-market volume. True opening-imbalance data isn't in Alpaca's free feed, so the check doesn't use
+  it. The free pre-market prices run about 15 minutes behind, and the message says as of when. In winter,
+  the 7:18 AM MT intraday run sends it. From mid-March, while daylight saving time is on, no scheduled run
+  falls in that window. To get it at 7:26, add a schedule line of your own to `.github/workflows/desk.yml`:
+  `26 14 * * 1-5` in winter, `26 13 * * 1-5` in summer. A schedule the workflow doesn't recognize runs
+  `telegram check`, which includes the opening check.
+
 ## The intraday scan and moonshots
 
 - **Intraday** (`npm run desk -- intraday`, every 15 minutes in Actions). From 15 minutes after the open

@@ -29,8 +29,9 @@ const CSV = [
 ].join("\r\n");
 const ok = (body: string) => async () => new Response(body, { status: 200 });
 
-test("the guard allows only a GET of the earnings calendar", () => {
+test("the guard allows only a GET of the earnings calendar or a company overview", () => {
   assert.ok(checkEarningsRequest(`https://www.alphavantage.co/query?function=EARNINGS_CALENDAR&apikey=x`));
+  assert.ok(checkEarningsRequest(`https://www.alphavantage.co/query?function=OVERVIEW&symbol=AAPL&apikey=x`));
   for (const bad of [
     "https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&apikey=x",
     "http://www.alphavantage.co/query?function=EARNINGS_CALENDAR",

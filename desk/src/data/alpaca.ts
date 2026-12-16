@@ -78,6 +78,8 @@ export interface LiveQuote {
   last: number;
   /** When the last trade printed, as an ISO instant. */
   at: string;
+  /** Volume-weighted average price so far, when the bars carry it (pre-market only). */
+  vwap?: number;
 }
 
 /**
@@ -103,7 +105,7 @@ export async function alpacaPreMarket(
   const startAt = zonedInstant(date, "04:00", "America/New_York");
   const start = startAt.toISOString();
   const delayedEnd = new Date(now.getTime() - 16 * 60_000);
-  type Raw = { t: string; o: number; h: number; l: number; c: number; v: number };
+  type Raw = { t: string; o: number; h: number; l: number; c: number; v: number; vw?: number };
   const bars = new Map<string, Raw[]>();
   let feed: "sip" | "iex" = delayedEnd > startAt ? "sip" : "iex";
   for (let i = 0; i < symbols.length; i += 100) {
@@ -155,6 +157,7 @@ export async function alpacaPreMarket(
       },
       last: last.c,
       at: last.t,
+      ...vwapOf(list),
     });
   }
   return out;
@@ -202,4 +205,18 @@ export async function alpacaSnapshots(
     }
   }
   return out;
+}
+
+/** Volume-weighted average of 5-minute bars, using each bar's own VWAP when Alpaca sends it. */
+function vwapOf(list: readonly { h: number; l: number; c: number; v: number; vw?: number }[]): {
+  vwap?: number;
+} {
+  let pv = 0;
+  let vol = 0;
+  for (const b of list) {
+    if (!(b.v > 0)) continue;
+    pv += (b.vw ?? (b.h + b.l + b.c) / 3) * b.v;
+    vol += b.v;
+  }
+  return vol > 0 ? { vwap: Math.round((pv / vol) * 10_000) / 10_000 } : {};
 }

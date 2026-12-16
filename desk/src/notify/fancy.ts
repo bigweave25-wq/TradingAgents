@@ -24,6 +24,8 @@ export interface CaptionInput {
   hold?: string;
   /** The day's top pick: a gold line leads the caption. */
   top?: boolean;
+  /** A private warning shown above the hold line, e.g. a wash-sale note. */
+  warn?: string | undefined;
 }
 
 /** Score as text: whole numbers plain, anything else to two places. */
@@ -37,7 +39,7 @@ export const scoreText = (score: number) => (Number.isInteger(score) ? String(sc
  *   🛑 Out at $187.00
  * then the range, why, and hold. The why is shortened so the whole caption fits Telegram's limit.
  */
-export function alertCaption({ p, score, range, hold, rough, top }: CaptionInput): string {
+export function alertCaption({ p, score, range, hold, rough, top, warn }: CaptionInput): string {
   const long = p.side === "long";
   const head = `${long ? "🟢" : "🟣"} <b>${html(p.symbol)} · ${long ? "BUY" : "SHORT"}</b> · score <b>${scoreText(score)}/10</b>${rough ? " (rough)" : ""}`;
   const lines = [
@@ -48,7 +50,7 @@ export function alertCaption({ p, score, range, hold, rough, top }: CaptionInput
     `🛑 Out at <b>${usd(p.stop)}</b>`,
   ];
   if (range) lines.push(`📏 Likely ${range.days}-day range ${usd(range.low)}–${usd(range.high)}`);
-  const tail = [`⏰ ${html(hold ?? "Day trade")} · paper only`];
+  const tail = [...(warn ? [html(warn)] : []), `⏰ ${html(hold ?? "Day trade")} · paper only`];
   const why = p.why.replace(/\s+/g, " ").trim();
   const fixed = [...lines, "💡 <i></i>", ...tail].join("\n").length;
   const room = Math.max(0, CAPTION_MAX - fixed - 20);

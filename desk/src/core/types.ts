@@ -195,6 +195,8 @@ export interface RiskLimits {
 export interface DeskConfig {
   /** The desk's clock: alerts show times here. US stocks still trade on New York hours. */
   timezone: string;
+  /** Fed, CPI and jobs-report sessions (data/econ.ts): "halve" (the default), "skip" or "off" for each. */
+  econGuard?: Partial<Record<"fomc" | "cpi" | "jobs", "halve" | "skip" | "off">>;
   /** How alerts name that time zone, e.g. "MT". */
   timezoneLabel: string;
   outBy: string;
