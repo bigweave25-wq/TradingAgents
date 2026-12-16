@@ -75,8 +75,11 @@ python -m ibkr_bridge run --send              # sends, then manages every minute
 | Once flat                                  | Records entry, exit and P&L in `desk/data/broker.db`, copies the fill to the desk's `my_fills`, and sends a Telegram line                                                                                                                     |
 
 Other commands: `cycle` (one pass, for Task Scheduler or cron every few minutes), `flatten --send`
-(cancel and close everything the bridge holds today, now), `status` (what was sent and how it ended),
-`report` (the go-live scorecard: plumbing, win rate, average R, P&L and entry slippage). If TWS or the
+(cancel and close everything the bridge holds today, now; add `--all-sessions` for trades left from
+earlier days; while `run` is running it asks `run` to do it), `watchdog` (after the out-by time: warn
+about anything still open and, with `--send`, close it; the cloud server runs it at 3:50 PM ET),
+`status` (what was sent and how it ended), `report` (the go-live scorecard: plumbing, win rate, average R,
+P&L and entry slippage vs the trigger). `check` and `flatten` work while `run` is running. If TWS or the
 Gateway drops the connection, `run` reconnects on its next pass; stops and targets stay at IBKR meanwhile.
 
 Why the entry is a stop-limit: it fills the way the paper engine grades the ticket. Stop at the near end of
@@ -102,7 +105,7 @@ is the one step that needs the bridge running: keep the PC awake until then, or 
 | Bad day                  | two trades that each lost more than 1.5R: no new tickets for the rest of the day                                                          |
 | Pace                     | at most 30 orders an hour (a ticket is 6)                                                                                                 |
 | Halts and big moves      | a stock halted now, or 15% or more from yesterday's close, is skipped (when IBKR's market data shows it)                                  |
-| Shorts                   | off (`allow_short`): a cash account cannot short                                                                                          |
+| Shorts                   | off (`allow_short`): shorts stay off until the margin-account checks (borrow, SSR, day-trade rule) are built                              |
 | Plans a bracket can't do | skipped: open-anchored entries, trailing or time exits, half size on gaps                                                                 |
 | Repeats                  | each ticket is sent once: written to the ledger before sending, and checked against IBKR's orders and fills                               |
 | One bridge               | a lock file stops a second bridge on the same computer; at startup IBKR is compared with the ledger                                       |
@@ -135,7 +138,7 @@ exact account in `"live.account"`, and the environment variable `IBKR_LIVE_CONFI
 `I accept real-money risk` in the shell that runs the bridge. Port 7496 (TWS live) or 4001 (Gateway live).
 Live mode caps the day at 1 ticket of at most $2,000 until you raise `live` limits on purpose.
 
-Cash-account notes: no shorting; buys settle T+1, so cash from a sale can't fund another buy until the next
+Cash-account notes: shorts stay off (see Shorts above); buys settle T+1, so cash from a sale can't fund another buy until the next
 day without a good-faith violation. The desk's sizing never reuses the day's proceeds, and each alert says how much settled
 cash it needs (`src/risk/settled.ts`).
 

@@ -60,12 +60,12 @@ useful as warnings, not as proof. Scores are Reddit upvotes when read.
 
 ## What the bridge does about each
 
-| Reported problem                                   | In the bridge                                                                                                                          |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Market orders slip; paper lies on thin stocks      | Entries are stop-limit with a hard ceiling; the desk only trades stocks over $5 and 1M shares a day                                    |
-| A stop or exit lost when the gateway restarts      | Stops and targets are bracket legs held by IBKR, not by the script; day trades are flat by 1:45 PM MT, long before the nightly restart |
-| One month of paper profit mistaken for an edge     | `report` separates plumbing from results and says when a sample is too small; the desk's money gate asks for 50 trades                 |
-| Untested AI-written order code                     | Dry run and read-only connection by default; tests with a fake broker; paper account check                                             |
-| Start live small                                   | Live caps: 1 ticket a day, $2,000 a ticket                                                                                             |
-| Measure paper against live like the team above did | `report` shows entry slippage in cents and R; fills also go to the desk's real-versus-paper scorecard                                  |
-| The flatten at out-by needs the bridge running     | Still true: keep the PC awake until 1:45 PM MT, or close the position in TWS                                                           |
+| Reported problem                                   | In the bridge                                                                                                                                                                             |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Market orders slip; paper lies on thin stocks      | Entries are stop-limit with a hard ceiling; the out-by close is a limit order first, market only on the third try; the desk only trades stocks over $5 and 1M shares a day                |
+| A stop or exit lost when the gateway restarts      | Stops and targets are bracket legs held by IBKR, good until cancelled, not by the script; day trades are flat by 1:45 PM MT, long before the nightly restart                              |
+| One month of paper profit mistaken for an edge     | `report` separates plumbing from results and says when a sample is too small; the desk's money gate asks for 50 trades                                                                    |
+| Untested AI-written order code                     | Dry run and read-only connection by default; tests with a fake broker; paper account check                                                                                                |
+| Start live small                                   | Live unlocks only after 10 clean paper sessions with 10 real trades; then 1 ticket a day, $2,000 a ticket; close-only after a 2% down day                                                 |
+| Measure paper against live like the team above did | `report` shows entry slippage in cents and R; fills also go to the desk's real-versus-paper scorecard                                                                                     |
+| The flatten at out-by needs the bridge running     | On the cloud server a separate watchdog checks IBKR at 3:50 PM ET and closes what is left, even if the bridge died. On a PC: keep it awake until 1:45 PM MT, or close the position in TWS |

@@ -180,7 +180,7 @@ def test_caps_and_shorts(tickets, settings, tmp_path):
     p = tmp_path / "cash.json"
     p.write_text(json.dumps({"desk_config": settings["desk_config"]}))
     cash = load_settings(p)
-    assert any("cannot short" in x for x in ticket_problems(tsla, cash, **ok))
+    assert any("shorts stay off" in x for x in ticket_problems(tsla, cash, **ok))
 
 
 # --- the cycle -----------------------------------------------------------------------------------------

@@ -34,7 +34,7 @@ DEFAULTS: dict = {
         "max_notional_per_ticket": 10000,
         "max_notional_per_day": 25000,
         "min_price": 5,
-        # A cash account cannot short. Leave false unless the account is a margin account.
+        # Shorts stay off until the margin-account checks (borrow, SSR, day-trade rule) are built. Keep false.
         "allow_short": False,
         # Close-only (nothing new; unfilled entries cancelled) when the account's NetLiquidation is down this
         # many percent since the day's first reading, or is under this many dollars.

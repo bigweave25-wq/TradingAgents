@@ -85,7 +85,8 @@ def ticket_problems(
     if t.quantity < 1:
         out.append("size is 0 shares")
     if not t.long and not settings.limit("allow_short"):
-        out.append('a short, and "allow_short" is off (a cash account cannot short)')
+        out.append('a short, and "allow_short" is off: shorts stay off until the margin-account checks'
+                   ' (borrow, SSR, day-trade rule) are built')
     if t.near < settings.limit("min_price"):
         out.append(f"price under ${settings.limit('min_price')}")
     if t.quantity > settings.limit("max_shares_per_ticket"):
