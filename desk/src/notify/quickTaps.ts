@@ -13,6 +13,7 @@ export const QUICK_REPLIES: Record<string, string> = {
   take: "Got it. The desk logs your paper trade at its next run (every 15 minutes in market hours). Your tap places no order.",
   pass: "Got it. The desk logs your pass at its next run, then asks why.",
   kill: "Kill switch received. It takes effect at the desk's next run, before that run sends any alert. IBKR orders: send /stop to the bridge bot.",
+  resume: "Got it. The kill switch goes off at the desk's next run (within 15 minutes in market hours).",
   details:
     "The full details come in a message at the desk's next run (within 15 minutes in market hours). Open card shows them now.",
 };

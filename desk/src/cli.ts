@@ -127,7 +127,7 @@ import {
   scoreIsRough,
 } from "./flow/scoring.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
-import { deskState, phoneStop } from "./flow/state.ts";
+import { deskState, killSwitchOn, phoneStop, resumeDesk } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
 import { isEligible, pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
@@ -241,7 +241,8 @@ Dashboard:
   dashboard   write the public dashboard page (--out <dir>, default desk/data/site)
 Safety:
   kill        kill switch: stop all alerts until "resume"
-  resume      clear the kill switch and the drawdown halt
+  resume      clear the kill switch (also from the Run workflow menu, or /resume on Telegram)
+              --halt: also clear the drawdown halt, by hand after a review
 
 Options:
   --db <file>          ledger (default desk/data/desk.db)
@@ -280,6 +281,7 @@ async function main(): Promise<number> {
       out: { type: "string" },
       send: { type: "boolean" },
       force: { type: "boolean" },
+      halt: { type: "boolean" },
       minutes: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -544,14 +546,13 @@ async function main(): Promise<number> {
       case "telegram":
         return await telegram(positionals[1], ledger, config);
       case "kill":
-        ledger.setState("kill_switch", "on");
+        killSwitchOn(ledger);
         console.log('Kill switch on: no alerts until you run "resume".');
         console.log("IBKR orders: send /stop to the bridge bot.");
         return 0;
       case "resume":
-        ledger.setState("kill_switch", "off");
-        ledger.setState("halted", "off");
-        console.log("Kill switch off and drawdown halt cleared. Alerts resume at the next scan.");
+        // The kill switch only; the drawdown halt needs --halt, by hand after a review (flow/state.ts).
+        console.log(resumeDesk(ledger, values.halt ?? false));
         return 0;
       default:
         throw new ConfigError(`unknown command "${command}"\n\n${USAGE}`);
@@ -596,7 +597,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   printSettled(result.execution);
   if (result.review.halted)
     console.log(
-      `\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high. Run "resume" after a review.`,
+      `\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high. Run "resume --halt" on the desk after a review.`,
     );
   for (const e of result.dataErrors) console.error(`  data: ${e}`);
   if (result.closed) {

@@ -254,6 +254,22 @@ test("the clock can start every timed command, and the lab gets its long timeout
   assert.match(desk.jobs.desk["timeout-minutes"], /inputs\.command == 'lab' \|\|/);
 });
 
+test("every command in the Run workflow menu passes the run step's list, resume included", () => {
+  const desk = workflow("desk.yml") as {
+    on: { workflow_dispatch: { inputs: { command: { options: string[] } } } };
+    jobs: { desk: { steps: { id?: string; run?: string }[] } };
+  };
+  const options = desk.on.workflow_dispatch.inputs.command.options;
+  assert.ok(options.includes("resume"), "the hosted desk can clear the kill switch");
+  assert.ok(!options.some((o) => o.includes("--halt")), "the drawdown halt is never cleared from the menu");
+  const run = desk.jobs.desk.steps.find((s) => s.id === "run")?.run ?? "";
+  const allowed = [
+    ...(/case "\$COMMAND" in\s*\n\s*(.*?)\)\s*;;/.exec(run)?.[1] ?? "").matchAll(/"([^"]+)"/g),
+  ].map((m) => m[1]);
+  for (const o of options)
+    assert.ok(allowed.includes(o), `"${o}" is in the menu but the run step refuses it`);
+});
+
 test("dashboard deployments never overlap: a merge's and a timed run's take turns", () => {
   const { jobs } = deskJob();
   assert.deepEqual(jobs.pages?.concurrency, { group: "desk-pages", "cancel-in-progress": false });

@@ -142,6 +142,39 @@ export function phoneStop(ledger: Ledger): string | null {
   return null;
 }
 
+/**
+ * Clears the kill switch you set, from the desk ("resume"), the Run workflow menu or a confirmed /resume
+ * on Telegram. It never clears the drawdown halt: that is a risk rule, cleared only by "resume --halt"
+ * run by hand on the desk after a review (`halt`). Even then the live drawdown check in the Risk Desk
+ * still applies. Returns what changed, in plain words.
+ */
+export function resumeDesk(ledger: Ledger, halt = false): string {
+  const wasKilled = ledger.getState("kill_switch") === "on";
+  ledger.setState("kill_switch", "off");
+  ledger.deleteState(RESUME_ASK);
+  const lines = [wasKilled ? "Kill switch off." : "The kill switch was already off."];
+  if (ledger.getState("halted") === "on") {
+    if (halt) {
+      ledger.setState("halted", "off");
+      lines.push("Drawdown halt cleared.");
+    } else
+      lines.push(
+        'The drawdown halt is still on: only "resume --halt", run by hand on the desk after a review, clears it.',
+      );
+  }
+  lines.push(phoneStop(ledger) ? "Still watch-only." : "New trade ideas start again at the next run.");
+  return lines.join(" ");
+}
+
+/** The /resume question waiting for its confirm tap (its message id), in the ledger's state. */
+export const RESUME_ASK = "resume_ask";
+
+/** Turns the kill switch on, and voids any /resume question still waiting for its tap. */
+export function killSwitchOn(ledger: Ledger): void {
+  ledger.setState("kill_switch", "on");
+  ledger.deleteState(RESUME_ASK);
+}
+
 /** The calendar's blackout, plus SEC-estimated report dates for stocks the calendar doesn't cover. */
 function withEstimates(known: Map<string, string>, session: string, today: string): Map<string, string> {
   if (!session) return known;

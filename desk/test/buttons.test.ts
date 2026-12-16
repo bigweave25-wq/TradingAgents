@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
 import type { Alert } from "../src/core/types.ts";
+import { killSwitchOn, resumeDesk } from "../src/flow/state.ts";
 import {
   BRIDGE_KILL_LINE,
   type ButtonDesk,
@@ -193,6 +194,66 @@ test("/kill typed in your chat also turns it on", async () => {
   assert.match(sent, /IBKR orders: send \/stop to the bridge bot\./);
   assert.match(QUICK_REPLIES.kill ?? "", /IBKR orders: send \/stop to the bridge bot\./);
   assert.ok((QUICK_REPLIES.kill ?? "").length <= 200, "a tap answer holds 200 characters");
+});
+
+const typed = (text: string, chatId = Number(ME)): TgUpdate => ({
+  update_id: updateId++,
+  message: { message_id: 5, chat: { id: chatId, type: "private" }, text },
+});
+
+test("/resume asks first; the Yes tap clears the kill switch but never the drawdown halt", async () => {
+  const { desk, ledger, queue, calls } = setup();
+  ledger.setState("kill_switch", "on");
+  ledger.setState("halted", "on");
+  queue.push(typed("/resume"));
+  assert.deepEqual(await handleUpdates(desk), ["asked to confirm /resume"]);
+  assert.equal(ledger.getState("kill_switch"), "on", "nothing changes before the tap");
+  const ask = calls.filter((c) => c.method === "sendMessage").at(-1);
+  assert.match(ask?.params.get("text") ?? "", /Turn the kill switch off\?.*drawdown halt stays on/);
+  assert.match(ask?.params.get("reply_markup") ?? "", /Yes, resume/);
+  const askId = 100;
+  queue.push(tap(askId, "resume"));
+  assert.deepEqual(await handleUpdates(desk), ["kill switch off from your phone (/resume)"]);
+  assert.equal(ledger.getState("kill_switch"), "off");
+  assert.equal(ledger.getState("halted"), "on", "the drawdown halt is a risk rule: /resume leaves it");
+  const said =
+    calls
+      .filter((c) => c.method === "sendMessage")
+      .at(-1)
+      ?.params.get("text") ?? "";
+  assert.match(said, /Kill switch off\. The drawdown halt is still on.*Still watch-only\./);
+  // A second tap on the same question changes nothing.
+  queue.push(tap(askId, "resume"));
+  assert.deepEqual(await handleUpdates(desk), ["an old /resume tap, ignored"]);
+});
+
+test("a kill after /resume voids the waiting question, and a resume tap on an alert does nothing", async () => {
+  const { desk, ledger, queue } = setup();
+  await sendAlerts(desk, [ALERT]); // message 100
+  ledger.setState("kill_switch", "on");
+  queue.push(typed("/resume")); // message 101
+  await handleUpdates(desk);
+  queue.push(typed("/kill"), tap(101, "resume"), tap(100, "resume"));
+  const log = await handleUpdates(desk);
+  assert.equal(log[1], "an old /resume tap, ignored");
+  assert.equal(ledger.getState("kill_switch"), "on");
+  queue.push(typed("/resume", STRANGER));
+  assert.deepEqual(await handleUpdates(desk), []);
+  // With the switch off, /resume just says so.
+  ledger.setState("kill_switch", "off");
+  queue.push(typed("/resume"));
+  assert.deepEqual(await handleUpdates(desk), ["/resume: the kill switch was already off"]);
+  assert.match(QUICK_REPLIES.resume ?? "", /kill switch goes off/);
+});
+
+test("resume on the desk clears the kill switch; only resume --halt clears the halt", () => {
+  const ledger = new Ledger(":memory:");
+  killSwitchOn(ledger);
+  ledger.setState("halted", "on");
+  assert.match(resumeDesk(ledger), /^Kill switch off\. The drawdown halt is still on/);
+  assert.equal(ledger.getState("halted"), "on");
+  assert.match(resumeDesk(ledger, true), /Drawdown halt cleared\. New trade ideas start again/);
+  assert.equal(ledger.getState("halted"), "off");
 });
 
 test("taps and replies from any other chat change nothing", async () => {

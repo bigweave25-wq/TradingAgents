@@ -76,7 +76,7 @@ Plain code in `src/risk/riskDesk.ts`, with the limits from the blueprint in `con
 | Day trades open at once                                      | 2: a day trade alerted today counts until it hits its stop or both targets, or the day ends (moonshots have their own budget)                                                                                                  |
 | Stop for the day / the week                                  | 1.5% / 3% of the account: watch-only until the next period                                                                                                                                                                     |
 | Losing trades a day                                          | 2, then watch-only                                                                                                                                                                                                             |
-| Drawdown halt                                                | 8% below the account's high: watch-only until `resume`                                                                                                                                                                         |
+| Drawdown halt                                                | 8% below the account's high: watch-only until `resume --halt`, run by hand on the desk after a review                                                                                                                          |
 | Smallest stock                                               | $5 and 1,000,000 shares a day on average                                                                                                                                                                                       |
 | Target 1                                                     | at least 2x the stop distance, and 2x the round-trip cost                                                                                                                                                                      |
 | One entry per stock per day, no re-entry after a stop-out    | always                                                                                                                                                                                                                         |
@@ -276,9 +276,9 @@ failed send is reported and never stops the scan.
 | Button         | What it does                                                                                      |
 | -------------- | ------------------------------------------------------------------------------------------------- |
 | Paper trade it | Logs that you paper traded the alert. Your tap places no order                                    |
-| Pass           | Logs that you passed, then asks why; reply with a few words ("in a meeting") and Coach reads them |
+| Pass           | Logs that you passed, then asks why; reply with a few words ("in a meeting"), kept with the alert |
 |                | (Paper trade it also asks for your own fill by reply; see "Your own fills" above)                 |
-| Kill switch    | Turns the kill switch on: no new trade ideas until you run `npm run desk -- resume` on the desk   |
+| Kill switch    | Turns the kill switch on: no new trade ideas until you send `/resume` and tap Yes                 |
 
 Each alert arrives as a chart card: the last 60 daily candles with the entry range in blue, the stop
 in red and both targets in green, plus the ticker, direction, desk member, hold window and the day
@@ -286,7 +286,11 @@ the alert is valid. The alert text is the caption and the buttons sit under it. 
 drawn, the alert goes as text. Cards are drawn with resvg and the bundled Inter font
 (`assets/fonts`, SIL Open Font License).
 
-Typing `/kill` to the bot does the same as the Kill switch button. Only taps and replies from
+Typing `/kill` to the bot does the same as the Kill switch button. To turn it off, send `/resume`: the
+bot asks first, and the switch goes off when you tap Yes (at the desk's next run). You can also pick
+`resume` in the Run workflow menu on GitHub, or run `npm run desk -- resume` on your own machine.
+None of these clears the drawdown halt: only `npm run desk -- resume --halt`, after a review, does, and
+the 8% check still applies after that. Only taps and replies from
 `TELEGRAM_CHAT_ID` count; anyone else's are ignored. The alert's buttons change to show your choice,
 and `journal` shows each alert's tap and your taps in all. Tapping the same button twice answers
 "Already logged" and logs nothing twice.

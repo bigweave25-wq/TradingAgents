@@ -102,6 +102,8 @@ on:
           - futures
           - lab
           - lab --force
+          # Turns the kill switch off (never the drawdown halt; that needs "resume --halt" by hand).
+          - resume
 
 permissions:
   contents: read
@@ -271,7 +273,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           case "$COMMAND" in
-            "scan" | "intraday" | "review" | "crypto" | "futures" | "status" | "weekly" | "lab" | "lab --force" | "telegram test" | "telegram check" | "telegram chat-id --send") ;;
+            "scan" | "intraday" | "review" | "crypto" | "futures" | "status" | "weekly" | "lab" | "lab --force" | "telegram test" | "telegram check" | "telegram chat-id --send" | "resume") ;;
             *) echo "Unknown command: $COMMAND"; exit 2 ;;
           esac
           # This log is public: the desk's own output (tickers, levels, ideas) goes to a file kept with the

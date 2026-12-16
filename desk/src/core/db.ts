@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS my_fills (
 `;
 
 /** A Telegram message the desk sent: the alert itself, or a question you can reply to. */
-export type MessageKind = "alert" | "why" | "fill";
+export type MessageKind = "alert" | "why" | "fill" | "resume";
 
 /** Where a fill came from: your Telegram reply, or the IBKR bridge on its paper or live account. */
 export type FillSource = "telegram" | "ibkr-paper" | "ibkr-live";

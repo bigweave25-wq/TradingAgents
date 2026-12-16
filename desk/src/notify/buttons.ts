@@ -1,11 +1,13 @@
 // The phone alert's buttons (blueprint.md step 2): Paper trade it, Pass and Kill switch. A tap is
 // logged against its alert in the ledger; after a pass the bot asks why, and your reply becomes the
-// note Coach reads. The kill switch stops all alerts until "resume" on the desk. Only taps and replies
+// note kept with the alert. The kill switch stops all alerts until /resume (confirmed with a tap) or
+// "resume" on the desk. Only taps and replies
 // from TELEGRAM_CHAT_ID count. Nothing here can trade: "Paper trade it" only records your choice.
 
 import type { Ledger } from "../core/db.ts";
 import type { Alert } from "../core/types.ts";
 import { queueRule, RULES, rulesText } from "../flow/rules.ts";
+import { killSwitchOn, RESUME_ASK, resumeDesk } from "../flow/state.ts";
 import { lastScores, parseTicker, queueAsk, unwatch, WATCH, watch, watchList } from "../flow/watchList.ts";
 import { realVsPaper, scorecardText } from "../report/scorecard.ts";
 import { alertButtons } from "./fancy.ts";
@@ -39,7 +41,10 @@ const KILLED: [string, string] = ["Kill switch is ON", "done"];
  * without its exit.
  */
 const KILL_TEXT =
-  'KILL SWITCH ON. No new trade ideas until you run "npm run desk -- resume" on the desk. Exit cues for paper trades already open, and the evening results, still come';
+  "KILL SWITCH ON. No new trade ideas until you send /resume and confirm it. Exit cues for paper trades already open, and the evening results, still come";
+
+/** The confirm button under the /resume question. */
+const RESUME_YES: Button = ["Yes, resume", "resume"];
 
 const OFFSET_KEY = "telegram_offset";
 
@@ -211,6 +216,7 @@ async function handleTap(
     return `ignored a tap from chat ${message?.chat.id ?? "unknown"}`;
   }
   const found = ledger.alertMessage(chatId, message.message_id);
+  if (found?.kind === "resume" && tap.data === "resume") return resumeTap(desk, tap.id, message.message_id);
   if (found?.kind !== "alert") {
     await bot.answerTap(tap.id, "That alert isn't in this desk's ledger.");
     return null;
@@ -267,7 +273,7 @@ async function handleTap(
       await bot.answerTap(tap.id, `Logged: you passed on ${symbol}.`);
       const ask = await bot.send(
         chatId,
-        `Passed on ${symbol}. Reply to this message with a few words why, like "in a meeting" or "already ran". Optional; Coach reads them.`,
+        `Passed on ${symbol}. Reply to this message with a few words why, like "in a meeting" or "already ran". Optional; it is kept with the alert.`,
         { askReply: "Why you passed" },
       );
       ledger.addAlertMessage(chatId, ask, alertId, "why");
@@ -286,7 +292,7 @@ async function handleTap(
         await bot.answerTap(tap.id, "Already logged: the kill switch is on.");
         return `kill switch already on (alert ${symbol})`;
       }
-      ledger.setState("kill_switch", "on");
+      killSwitchOn(ledger);
       ledger.addUserAction(alertId, "kill");
       await bot.setButtons(chatId, message.message_id, withLinks(message, [KILLED]));
       await bot.answerTap(tap.id, "Kill switch ON. No new trade ideas.");
@@ -303,10 +309,11 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
   if (String(m.chat.id) !== chatId) return null;
   const text = (m.text ?? "").trim();
   if (/^\/kill(@\w+)?$/i.test(text)) {
-    ledger.setState("kill_switch", "on");
+    killSwitchOn(ledger);
     await bot.send(chatId, `${KILL_TEXT}.\n${BRIDGE_KILL_LINE}`);
     return "KILL SWITCH ON from your phone (/kill)";
   }
+  if (/^\/resume(@\w+)?$/i.test(text)) return askResume(desk);
   const command = /^\/(ask|watch|unwatch|watchlist|help)(?:@\w+)?(?:\s+(.*))?$/i.exec(text);
   if (command) return stockCommand(desk, (command[1] as string).toLowerCase(), command[2] ?? "");
   const rule = /^\/(rules?)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text);
@@ -341,6 +348,41 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
   return null;
 }
 
+/**
+ * /resume: asks first, with a Yes button, so a stray message can't turn the kill switch off. Only the
+ * latest question counts, and a new kill voids it. It never clears the drawdown halt.
+ */
+async function askResume(desk: ButtonDesk): Promise<string> {
+  const { ledger, bot, chatId } = desk;
+  if (ledger.getState("kill_switch") !== "on") {
+    await bot.send(chatId, "The kill switch is already off.");
+    return "/resume: the kill switch was already off";
+  }
+  const halted = ledger.getState("halted") === "on";
+  const id = await bot.send(
+    chatId,
+    `Turn the kill switch off? New trade ideas start again at the desk's next run.${halted ? " The drawdown halt stays on: only a review on the desk clears it." : ""} Tap Yes to confirm.`,
+    { buttons: [RESUME_YES] },
+  );
+  ledger.addAlertMessage(chatId, id, RESUME_ASK, "resume");
+  ledger.setState(RESUME_ASK, String(id));
+  return "asked to confirm /resume";
+}
+
+/** The Yes tap under the /resume question. */
+async function resumeTap(desk: ButtonDesk, tapId: string, messageId: number): Promise<string> {
+  const { ledger, bot, chatId } = desk;
+  if (ledger.getState(RESUME_ASK) !== String(messageId)) {
+    await bot.answerTap(tapId, "This question has expired. Send /resume again.").catch(() => undefined);
+    return "an old /resume tap, ignored";
+  }
+  const said = resumeDesk(ledger);
+  await bot.setButtons(chatId, messageId, [["✓ Resumed", "done"]]);
+  await bot.answerTap(tapId, "Kill switch off.").catch(() => undefined);
+  await bot.send(chatId, said);
+  return "kill switch off from your phone (/resume)";
+}
+
 const HELP = [
   "What I understand:",
   "/ask TSLA: a score out of 10, why, and whether a setup exists now",
@@ -351,6 +393,7 @@ const HELP = [
   "/rule buy when ...: a trading rule in plain words, tested by the lab tonight",
   "/rules: the rules you've sent and how each did",
   "/kill: stop all alerts",
+  "/resume: turn the kill switch off again (asks you to confirm)",
   "Answers come on the desk's next run: within 15 minutes in market hours, else the next morning scan.",
 ].join("\n");
 

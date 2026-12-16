@@ -51,7 +51,7 @@ export interface DeskState {
    */
   openDayTrades?: Set<string>;
   killSwitch: boolean;
-  /** Set when the account fell `drawdownHaltPct` from its high; only `desk resume` clears it. */
+  /** Set when the account fell `drawdownHaltPct` from its high; only `resume --halt` clears it. */
   halted: boolean;
 }
 
@@ -80,7 +80,7 @@ export function deskStop(state: DeskState, config: DeskConfig): string | null {
   const base = config.account.size;
   if (state.killSwitch) return "the kill switch is on";
   if (state.halted)
-    return `the paper account fell ${pct(r.drawdownHaltPct)} from its high; run "desk resume" to restart`;
+    return `the paper account fell ${pct(r.drawdownHaltPct)} from its high; run "resume --halt" on the desk after a review`;
   if (
     state.peakEquity > 0 &&
     (state.peakEquity - state.equity) / state.peakEquity >= r.drawdownHaltPct / 100
