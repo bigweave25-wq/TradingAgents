@@ -2,6 +2,7 @@ import { zonedInstant } from "../core/calendar.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Costs, GradePlan } from "../engine/grade.ts";
 import { gradeMinutes, type MinuteBar } from "../engine/gradeMinutes.ts";
+import { stopTooTight } from "../risk/riskDesk.ts";
 
 /**
  * The wait-for-the-open test: each graded day trade is graded again as if no entry were allowed
@@ -58,6 +59,30 @@ export function openR(
   const fromOpen = minutes.filter((m) => new Date(m.t).getTime() >= from);
   const o = gradeMinutes(id, plan, fromOpen, outBy, costs);
   return o ? o.r : 0;
+}
+
+const PRUNED_KEY = "waitopen:tight-pruned";
+
+/**
+ * Once: drops the trades whose stop was only cents from the entry (cash-like funds such as SHV, whose
+ * cost alone was several R) from the record, so they stop skewing the comparison. A trade whose idea is
+ * no longer in the ledger is kept. Returns how many were dropped; later calls do nothing.
+ */
+export function dropTightStops(ledger: Ledger, minStopPct?: number): number {
+  if (ledger.getState(PRUNED_KEY)) return 0;
+  const rec = waitRecord(ledger);
+  let dropped = 0;
+  for (const id of Object.keys(rec.trades)) {
+    const p = ledger.proposal(id);
+    if (!p) continue;
+    if (stopTooTight(p.side === "long" ? p.entryHigh : p.entryLow, p.stop, minStopPct)) {
+      delete rec.trades[id];
+      dropped++;
+    }
+  }
+  if (dropped) ledger.setState(KEY, JSON.stringify(rec));
+  ledger.setState(PRUNED_KEY, new Date().toISOString());
+  return dropped;
 }
 
 export function saveWait(ledger: Ledger, id: string, deskR: number, wait: number): void {

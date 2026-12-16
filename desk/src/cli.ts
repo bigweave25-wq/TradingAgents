@@ -148,7 +148,7 @@ import {
   type Trigger,
   triggerLine,
 } from "./flow/trigger.ts";
-import { openR, saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
+import { dropTightStops, openR, saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
 import { isQuietTime, quietPings, takeQuietPings } from "./flow/watchList.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
@@ -2382,6 +2382,8 @@ async function waitOpenTest(
   graded: readonly { proposal: ProposalRow; worst: Outcome }[],
   keys: AlpacaKeys | null,
 ): Promise<string | null> {
+  const dropped = dropTightStops(ledger, config.risk.minStopPct);
+  if (dropped) console.log(`Wait test: dropped ${dropped} cash-fund trades with a stop only cents away.`);
   if (!keys) return null;
   const holdOf = holdsOf(recipes);
   const minutes = alpacaMinutes(keys);
