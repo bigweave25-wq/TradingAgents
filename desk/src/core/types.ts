@@ -53,7 +53,10 @@ export interface Genes {
    * next session on (a break-even stop). Within one day the order is unknown, so it never acts the same day.
    */
   breakEvenR?: number;
-  /** Half size when the stock opens past the entry range (a gapper): half the risk, half the R. */
+  /**
+   * Half size when the stock opens inside the entry range, past its near end (a gapper): half the risk,
+   * half the R. An open past the far end still skips the trade.
+   */
   gapHalf?: true;
   /** Strategy-library settings (lab/library.ts), by name, e.g. { rsiBelow: 10 }. */
   params?: Record<string, number>;

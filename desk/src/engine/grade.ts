@@ -17,7 +17,7 @@ export interface GradePlan {
   exit?: "targets" | "time" | "trail" | undefined;
   /** Multi-day holds: the stop moves to the entry once a session went this many R your way (Genes.breakEvenR). */
   breakEvenR?: number | undefined;
-  /** Half size when it opens past the entry range (Genes.gapHalf). */
+  /** Half size when it opens inside the entry range, past its near end (Genes.gapHalf). */
   gapHalf?: true | undefined;
 }
 
@@ -317,7 +317,8 @@ export function gradeHold(
     half * (dir * (a - fill)) +
     (plan.shares - half) * (dir * (b - fill)) -
     (2 * costs.commissionPerShare + borrow) * plan.shares;
-  // Half size on a gapper (Genes.gapHalf): it opened past the entry range on the entry day.
+  // Half size on a gapper (Genes.gapHalf): it opened inside the entry range, past its near end, on the
+  // entry day. An open past the far end skips the trade instead.
   const nearEntry = plan.side === "long" ? plan.entryLow : plan.entryHigh;
   const gapped = !anchored && plan.anchor !== "pullback" && past(first0.open, nearEntry) > 0;
   const size = plan.gapHalf && gapped ? 0.5 : 1;
