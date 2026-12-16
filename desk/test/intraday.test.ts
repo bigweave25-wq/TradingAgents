@@ -16,7 +16,7 @@ import { PaperAdapter } from "../src/exec/paper.ts";
 import { buildTicket } from "../src/exec/ticket.ts";
 import { morningDelivery } from "../src/flow/digest.ts";
 import { intradayScan } from "../src/flow/intraday.ts";
-import { withClosedToday } from "../src/flow/today.ts";
+import { closedToday, withClosedToday } from "../src/flow/today.ts";
 import { deskStop, rule } from "../src/risk/riskDesk.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -403,8 +403,23 @@ test("an alert a failed send left behind goes out with the morning list", async 
   }
 });
 
+/** One minute of today: its New York start time, then open, high, low and close. */
+type Minute = [hhmm: string, open: number, high: number, low: number, close: number];
+
 /** Two morning alerts on other stocks, both filled at the open and stopped out by 10:00 New York. */
 function morningLosers(ledger: Ledger): MinuteBarsProvider {
+  return morningAlerts(ledger, [
+    ["09:30", 50.2, 50.4, 50.0, 50.1],
+    ["09:45", 50.1, 50.2, 49.5, 49.6],
+    ["10:00", 49.6, 49.7, 48.6, 48.8],
+  ]);
+}
+
+/**
+ * Two morning alerts on other stocks (AAA and BBB: buy 30 between $50 and $50.50, stop $49, targets $51
+ * and $54), with both stocks trading through `day`'s minutes.
+ */
+function morningAlerts(ledger: Ledger, day: readonly Minute[]): MinuteBarsProvider {
   for (const symbol of ["AAA", "BBB"]) {
     const p: Proposal = {
       id: `${SESSION}:${symbol}:${LONG.id}`,
@@ -417,7 +432,7 @@ function morningLosers(ledger: Ledger): MinuteBarsProvider {
       entryLow: 50,
       entryHigh: 50.5,
       stop: 49,
-      target1: 53,
+      target1: 51,
       target2: 54,
       atr: 1,
       lastClose: 49.8,
@@ -436,20 +451,10 @@ function morningLosers(ledger: Ledger): MinuteBarsProvider {
       createdAt: new Date().toISOString(),
     });
   }
-  const minute = (hhmm: string, open: number, high: number, low: number, close: number) => ({
-    t: at(hhmm).toISOString(),
-    open,
-    high,
-    low,
-    close,
-  });
   return {
     name: "fake",
-    minuteBars: async () => [
-      minute("09:30", 50.2, 50.4, 50.0, 50.1),
-      minute("09:45", 50.1, 50.2, 49.5, 49.6),
-      minute("10:00", 49.6, 49.7, 48.6, 48.8),
-    ],
+    minuteBars: async () =>
+      day.map(([hhmm, open, high, low, close]) => ({ t: at(hhmm).toISOString(), open, high, low, close })),
   };
 }
 
@@ -619,4 +624,135 @@ test("at most 2 day trades are open at once; a finished one frees its place", as
   );
   const desk = JSON.parse(readFileSync(new URL("../config/desk.json", import.meta.url), "utf8"));
   assert.equal(desk.risk.maxOpenDayTrades, 2);
+});
+
+test("a trade that hit target 1 and then stopped out on the rest counts as closed, and as a loss", async () => {
+  // Filled at the $50.20 open, half sold at target 1 ($51), the rest stopped at $49 by 10:00 New York.
+  const day: Minute[] = [
+    ["09:30", 50.2, 50.4, 50.0, 50.1],
+    ["09:45", 50.1, 51.3, 50.0, 51.2],
+    ["10:00", 51.2, 51.2, 48.8, 48.9],
+  ];
+  const roomy: DeskConfig = { ...DESK, risk: { ...DESK.risk, maxOpenDayTrades: 5 } };
+  const ledger = new Ledger(":memory:");
+  try {
+    const minutes = morningAlerts(ledger, day);
+    const now = at("11:00");
+    const { closed, skipped } = await closedToday(ledger, roomy, SESSION, TODAY, now, minutes);
+    assert.deepEqual(skipped, []);
+    assert.equal(closed.length, 2, "both positions are out");
+    for (const c of closed) {
+      assert.equal(c.status, "target1");
+      assert.equal(c.pnl, -6, "15 shares +$0.80, 15 shares -$1.20");
+    }
+    // Two losing trades: the 2-losses rule makes the next scan watch-only.
+    const r = await intradayScan({
+      ledger,
+      config: roomy,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async () => quote(now),
+      now,
+      minutes,
+    });
+    assert.equal(r.alerts.length, 0);
+    assert.match(r.watchOnly ?? "", /2 losing trades today/);
+  } finally {
+    ledger.close();
+  }
+  // Half out at target 1 with the rest still on: not finished, so not counted yet.
+  const still = new Ledger(":memory:");
+  try {
+    const minutes = morningAlerts(still, day.slice(0, 2));
+    const { closed } = await closedToday(still, DESK, SESSION, TODAY, at("11:00"), minutes);
+    assert.deepEqual(closed, []);
+  } finally {
+    still.close();
+  }
+});
+
+test("morning alerts that expired at the open free their day-trade places", async () => {
+  // Both open at $52, past the $50.50 top of the range: the entries expired, no position was ever on.
+  const ledger = new Ledger(":memory:");
+  try {
+    const minutes = morningAlerts(ledger, [
+      ["09:30", 52, 52.4, 51.8, 52.1],
+      ["09:45", 52.1, 52.2, 51.9, 52],
+    ]);
+    const now = at("11:00");
+    const { closed } = await closedToday(ledger, DESK, SESSION, TODAY, now, minutes);
+    assert.deepEqual(
+      closed.map((c) => [c.status, c.pnl]),
+      [
+        ["expired", 0],
+        ["expired", 0],
+      ],
+    );
+    const r = await intradayScan({
+      ledger,
+      config: DESK,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async () => quote(now),
+      now,
+      minutes,
+    });
+    assert.equal(r.alerts.length, 1, "room under the cap of 2 for an intraday idea");
+    assert.equal(r.watchOnly, null);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("a morning entry not reached yet keeps its day-trade place: its order is still working", async () => {
+  // Opened at $49.60, under the range, and has not traded up to $50 yet.
+  const ledger = new Ledger(":memory:");
+  try {
+    const minutes = morningAlerts(ledger, [
+      ["09:30", 49.6, 49.8, 49.3, 49.5],
+      ["09:45", 49.5, 49.9, 49.4, 49.7],
+    ]);
+    const now = at("11:00");
+    const { closed } = await closedToday(ledger, DESK, SESSION, TODAY, now, minutes);
+    assert.deepEqual(closed, []);
+    const r = await intradayScan({
+      ledger,
+      config: DESK,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async () => quote(now),
+      now,
+      minutes,
+    });
+    assert.equal(r.alerts.length, 0);
+    assert.match(r.vetoed[0]?.reasons.join() ?? "", /2 day trades are already open today/);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("an expired or unfilled trade frees its place without touching P&L or the loss count", () => {
+  const base = {
+    equity: 10_000,
+    peakEquity: 10_000,
+    pnlToday: 0,
+    pnlThisWeek: 0,
+    lossesToday: 0,
+    alertsToday: 2,
+    openTrades: 0,
+    symbolsToday: new Set<string>(),
+    stoppedToday: new Set<string>(),
+    killSwitch: false,
+    halted: false,
+    openDayTrades: new Set(["a", "b"]),
+  };
+  const s = withClosedToday(base, [
+    { proposalId: "a", symbol: "A", status: "expired", pnl: 0 },
+    { proposalId: "b", symbol: "B", status: "no_fill", pnl: 0 },
+  ]);
+  assert.equal(s.openDayTrades?.size, 0);
+  assert.equal(s.pnlToday, 0);
+  assert.equal(s.lossesToday, 0);
+  assert.equal(s.equity, 10_000);
+  assert.equal(s.stoppedToday.size, 0);
 });

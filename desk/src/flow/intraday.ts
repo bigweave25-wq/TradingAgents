@@ -143,8 +143,9 @@ export async function intradayScan(opts: {
     const spy = daily.get(config.regime.symbol);
     result.regime = spy ? regimeOn(config.regime.symbol, spy, config.regime.days, session) : null;
   }
-  // Today's alerts that already hit a stop or both targets count now, not only after the evening review:
-  // the daily stop, the 2-losses rule and no re-entry after a stop have to work during the session.
+  // Today's alerts that are already over (the whole position out, or an entry that expired) count now, not
+  // only after the evening review: the daily stop, the 2-losses rule, no re-entry after a stop and the
+  // day-trade cap have to work during the session.
   let closed: ClosedToday[] = [];
   if (!preMarket && opts.minutes) {
     const settled = await closedToday(ledger, config, session, today, now, opts.minutes);
