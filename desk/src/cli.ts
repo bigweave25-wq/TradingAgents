@@ -124,6 +124,7 @@ import {
   reviewNote,
   scoreGraded,
   scoreIsRough,
+  unsentReviews,
 } from "./flow/scoring.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState, killSwitchOn, phoneStop, resumeDesk } from "./flow/state.ts";
@@ -200,7 +201,14 @@ import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. The desk itself never places orders; the IBKR bridge (desk/broker) is a separate program.
 import { lessonsHtml } from "./report/lessons.ts";
-import { lastMonth, type MonthCard, monthCard, monthCardText } from "./report/monthCard.ts";
+import {
+  lastMonth,
+  type MonthCard,
+  markMonthCardSent,
+  monthCard,
+  monthCardSent,
+  monthCardText,
+} from "./report/monthCard.ts";
 import type { Review } from "./report/tradeScore.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
 import { deskStop } from "./risk/riskDesk.ts";
@@ -2167,7 +2175,7 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
       .provider.dailyBars("SPY")
       .catch(() => null),
   );
-  if (report) evening.add(report);
+  if (report) evening.add(report.text);
   const freeze = freezeStatus(config, ledger.recentRuns(5000));
   if (freeze) evening.add(freezeLine(freeze));
   const wait = await waitOpenTest(ledger, config, recipes, result.graded, keys);
@@ -2178,7 +2186,9 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
     if (tookIt(ledger, g.proposal)) await sendFollowUp(desk, g.proposal, g.worst, text, base);
     else evening.add(followCaption(g.proposal, g.worst) ?? html(text));
   }
-  const reviews = await scoreAndReview(ledger, config);
+  const fresh = await scoreAndReview(ledger, config);
+  // Reviews an earlier evening message failed to deliver go again with tonight's.
+  const reviews = [...unsentReviews(ledger, new Date(), new Set(fresh.map((r) => r.proposalId))), ...fresh];
   for (const r of reviews) {
     const link = base ? reviewLink(base, r.proposalId) : null;
     evening.add(`${reviewNote(r)}${link ? `\n<a href="${html(link)}">📖 Full review</a>` : ""}`);
@@ -2204,7 +2214,11 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
         true,
       ),
     );
-    if (sent) for (const r of reviews) ledger.markReviewSent(r.proposalId);
+    if (sent) {
+      for (const r of reviews) ledger.markReviewSent(r.proposalId);
+      // The month's card counts as sent only once it reached the phone; else the next review tries again.
+      if (report) markMonthCardSent(ledger, report.month);
+    }
   }
   await secCatalysts(ledger, config);
   await afterCloseSwings(ledger, config, recipes, desk);
@@ -2248,10 +2262,9 @@ async function waitOpenTest(
  * The monthly report card (report/monthCard.ts), once, on the first evening of a new month: last month's
  * code-only ideas, AI-debated ideas and top picks against SPY. Saved for the app too.
  */
-function monthReport(ledger: Ledger, spy: Bar[] | null): string | null {
+function monthReport(ledger: Ledger, spy: Bar[] | null): { text: string; month: string } | null {
   const month = lastMonth(newYorkNow().date);
-  const key = `monthcard:${month}`;
-  if (ledger.getState(key)) return null;
+  if (monthCardSent(ledger, month)) return null;
   const card = monthCard(
     month,
     ledger.graded({ alertedOnly: true }).map((g) => ({ p: g.proposal, worst: g.worst })),
@@ -2259,9 +2272,8 @@ function monthReport(ledger: Ledger, spy: Bar[] | null): string | null {
     new Set(Object.values(topPicks(ledger))),
     spy,
   );
-  ledger.setState(key, "sent");
   ledger.setState("monthcard:last", JSON.stringify(card));
-  return monthCardText(card);
+  return { text: monthCardText(card), month };
 }
 
 /** Insider trades and estimated earnings dates for the watch list and recent ideas (data/catalysts.ts). */

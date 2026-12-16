@@ -200,6 +200,21 @@ export async function scoreGraded(
   return out;
 }
 
+/** How long a review that failed to reach the phone is offered again in the evening message. */
+export const REVIEW_RESEND_DAYS = 7;
+
+/**
+ * Reviews saved but never sent (the evening message that carried them failed), from the last
+ * REVIEW_RESEND_DAYS days, oldest first, leaving out `skip` (this run's new ones).
+ */
+export function unsentReviews(ledger: Ledger, now: Date, skip: ReadonlySet<string> = new Set()): Review[] {
+  const since = new Date(now.getTime() - REVIEW_RESEND_DAYS * 86_400_000).toISOString();
+  return ledger
+    .reviews()
+    .filter((r) => !r.sent && r.createdAt >= since && !skip.has(r.proposalId))
+    .map((r) => r.body as Review);
+}
+
 /** The short Telegram note for a new review, in Telegram HTML. */
 export function reviewNote(r: Review): string {
   const esc = (s: string) =>

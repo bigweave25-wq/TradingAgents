@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { Bar, Proposal } from "../src/core/types.ts";
@@ -6,10 +7,17 @@ import { AV_BUDGET, avAllowed, avBudgetNote, avCallsToday, budgeted } from "../s
 import { PAPER_EXTRA, paperCosts } from "../src/exec/paperCosts.ts";
 import { freezeLine, freezeStatus, onTimeDays } from "../src/flow/freeze.ts";
 import { noteTest, TEST_CAPS, testsLeft } from "../src/flow/rules.ts";
-import { blendWeights } from "../src/flow/scoring.ts";
+import { blendWeights, unsentReviews } from "../src/flow/scoring.ts";
 import { harshCosts } from "../src/lab/lab.ts";
 import { alertCaption, bracketLines } from "../src/notify/fancy.ts";
-import { lastMonth, monthCard, monthCardText, spyMonthPct } from "../src/report/monthCard.ts";
+import {
+  lastMonth,
+  markMonthCardSent,
+  monthCard,
+  monthCardSent,
+  monthCardText,
+  spyMonthPct,
+} from "../src/report/monthCard.ts";
 import { realVsPaper, scorecardText } from "../src/report/scorecard.ts";
 import { DEFAULT_WEIGHTS, FACTORS, SCORE } from "../src/report/tradeScore.ts";
 
@@ -207,4 +215,35 @@ test("the report card splits code-only, AI-debated and top picks, against SPY", 
   assert.equal(lastMonth("2027-01-05"), "2026-12");
   assert.equal(lastMonth("2027-03-01"), "2027-02");
   assert.equal(spyMonthPct([], "2027-01"), null);
+});
+
+test("the month's card is marked sent only after the evening message carrying it went", () => {
+  const ledger = new Ledger(":memory:");
+  assert.equal(monthCardSent(ledger, "2027-01"), false);
+  markMonthCardSent(ledger, "2027-01");
+  assert.equal(monthCardSent(ledger, "2027-01"), true);
+  assert.equal(monthCardSent(ledger, "2027-02"), false);
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  const report = cli.slice(cli.indexOf("function monthReport("));
+  assert.doesNotMatch(report.slice(0, report.indexOf("\n}\n")), /setState\(key, "sent"\)|markMonthCardSent/);
+  assert.match(
+    cli,
+    /if \(sent\) \{[^}]*markReviewSent[\s\S]{0,200}markMonthCardSent\(ledger, report\.month\)/,
+  );
+});
+
+test("reviews an evening message failed to deliver are offered again for a week", () => {
+  const ledger = new Ledger(":memory:");
+  ledger.saveReview("a", "missed", { proposalId: "a", title: "A" });
+  ledger.saveReview("b", "missed", { proposalId: "b", title: "B" });
+  ledger.markReviewSent("b");
+  const now = new Date(Date.now() + 60_000);
+  assert.deepEqual(
+    unsentReviews(ledger, now).map((r) => r.proposalId),
+    ["a"],
+  );
+  assert.deepEqual(unsentReviews(ledger, now, new Set(["a"])), [], "this run's new ones aren't doubled");
+  assert.deepEqual(unsentReviews(ledger, new Date(Date.now() + 8 * 86_400_000)), [], "a week old: dropped");
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.match(cli, /const reviews = \[\.\.\.unsentReviews\(ledger/);
 });
