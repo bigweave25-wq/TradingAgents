@@ -706,6 +706,10 @@ export class Ledger {
       .run(key, value, now());
   }
 
+  deleteState(key: string): void {
+    this.db.prepare("DELETE FROM state WHERE key = ?").run(key);
+  }
+
   /** Deletes state keys that start with `prefix` and were last written before `before` (ISO time). */
   pruneState(prefix: string, before: string): void {
     this.db

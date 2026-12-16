@@ -13,6 +13,7 @@ import {
   lastSlot,
   lateRefusal,
   readTrigger,
+  releaseSlot,
   slotKey,
   triggerLine,
 } from "../src/flow/trigger.ts";
@@ -129,4 +130,15 @@ test("the desk command: a late scan sends nothing, and the same slot a second ti
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a run that crashed gives its slot back, so the backup trigger can try again", () => {
+  const ledger = new Ledger(":memory:");
+  const slot = at("2026-12-16T21:17:00Z");
+  const t = { how: "dispatch" as const, cron: null, slot, lateMinutes: 0 };
+  assert.equal(claimSlot(ledger, "review", t, at("2026-12-16T21:17:10Z")), null);
+  releaseSlot(ledger, "review", t);
+  assert.equal(ledger.getState(slotKey("review", slot)), null);
+  assert.equal(claimSlot(ledger, "review", t, at("2026-12-16T22:17:10Z")), null, "the backup runs it");
+  ledger.close();
 });

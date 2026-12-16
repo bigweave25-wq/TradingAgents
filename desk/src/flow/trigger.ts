@@ -162,3 +162,8 @@ export function claimSlot(
   ledger.pruneState("slot:", new Date(now.getTime() - KEEP_DAYS * 86_400_000).toISOString());
   return null;
 }
+
+/** A run that crashed gives its slot back, so the backup trigger for the same slot can try again. */
+export function releaseSlot(ledger: Ledger, command: string, t: Trigger): void {
+  if (t.slot && SLOTTED.has(command)) ledger.deleteState(slotKey(command, t.slot));
+}

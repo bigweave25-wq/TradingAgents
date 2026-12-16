@@ -131,7 +131,15 @@ import { deskState, phoneStop } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
 import { isEligible, pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
-import { claimSlot, lateRefusal, readTrigger, SLOTTED, type Trigger, triggerLine } from "./flow/trigger.ts";
+import {
+  claimSlot,
+  lateRefusal,
+  readTrigger,
+  releaseSlot,
+  SLOTTED,
+  type Trigger,
+  triggerLine,
+} from "./flow/trigger.ts";
 import { saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
 import { quietPings, takeQuietPings } from "./flow/watchList.ts";
@@ -291,6 +299,7 @@ async function main(): Promise<number> {
   const ledger = new Ledger(values.db ?? join(DESK_ROOT, "data", "desk.db"));
   // The recipe files, plus the league's variants and its promote, demote and retire calls.
   const recipes = leagueRecipes(loadRecipes(), ledger);
+  let claimed: Trigger | null = null;
   try {
     if (SLOTTED.has(command)) {
       // Which trigger started this run and how late; a slot that already ran, or a scan that started
@@ -307,6 +316,7 @@ async function main(): Promise<number> {
         console.log(ran);
         return 0;
       }
+      claimed = trigger;
       const late = lateRefusal(command, trigger);
       if (late) {
         await refuseLate(ledger, command, late);
@@ -543,6 +553,9 @@ async function main(): Promise<number> {
       default:
         throw new ConfigError(`unknown command "${command}"\n\n${USAGE}`);
     }
+  } catch (error) {
+    if (claimed) releaseSlot(ledger, command, claimed);
+    throw error;
   } finally {
     ledger.close();
   }
@@ -1817,7 +1830,7 @@ async function stockChecks(ledger: Ledger, config: DeskConfig, desk: ButtonDesk 
 async function refuseLate(ledger: Ledger, command: string, why: string): Promise<void> {
   const desk = buttonDesk(ledger);
   await logTaps(desk);
-  console.log(why);
+  console.log(`Late run: ${why}`);
   if (command === "scan" && desk)
     await phone.send("late-scan note", () =>
       desk.bot.send(
