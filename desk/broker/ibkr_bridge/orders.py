@@ -1,0 +1,86 @@
+"""Turns one desk ticket into broker orders, without talking to any broker.
+
+The entry is a stop-limit, the same order desk/src/exec/ticket.ts (copyTicket) tells you to place by hand:
+the stop is the near end of the entry range and the limit the far end, so it fills at the open when the
+stock opens inside the range, when price reaches the range if it opens short of it, and not above the far
+end. Each half of the position gets its own bracket (entry, target, stop), so target 1 can take half off
+while the stop keeps guarding the other half. The stop and targets live at the broker, not in this program:
+if this computer goes to sleep, the position is still protected.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .tickets import Ticket
+
+
+@dataclass(frozen=True)
+class Leg:
+    role: str  # "entry" | "target" | "stop"
+    action: str  # "BUY" | "SELL"
+    order_type: str  # "STP LMT" | "LMT" | "STP"
+    quantity: int
+    limit: float | None = None
+    stop: float | None = None
+
+
+@dataclass(frozen=True)
+class Bracket:
+    entry: Leg
+    target: Leg
+    stop: Leg
+
+    @property
+    def legs(self) -> tuple[Leg, Leg, Leg]:
+        return (self.entry, self.target, self.stop)
+
+
+def tick(price: float) -> float:
+    """US stocks over $1 trade in whole cents; IBKR rejects sub-penny prices."""
+    return round(price + 0.0, 2)
+
+
+# Plan fields the bracket reproduces exactly. Anything else (an open-anchored entry, a trailing or time exit,
+# half size on a gap) the paper engine plays differently, so the bridge skips the ticket rather than trade a
+# different plan from the one being graded.
+SUPPORTED_PLAN = {"anchor": {"range"}, "exit": {"targets"}}
+
+
+def unsupported_plan(t: Ticket) -> str | None:
+    for key, value in t.plan.items():
+        if key == "breakEvenR":
+            continue  # multi-day holds only; a day trade never acts on it
+        allowed = SUPPORTED_PLAN.get(key)
+        if allowed is None or value not in allowed:
+            return f"plan {key}={value!r} is not something a broker bracket can do yet"
+    return None
+
+
+def brackets_for(t: Ticket) -> list[Bracket]:
+    if t.quantity < 1:
+        return []
+    open_side = "BUY" if t.long else "SELL"
+    close_side = "SELL" if t.long else "BUY"
+    halves = [tg for tg in t.targets if tg.quantity > 0]
+    out = []
+    for tg in halves:
+        out.append(
+            Bracket(
+                entry=Leg("entry", open_side, "STP LMT", tg.quantity, limit=tick(t.far), stop=tick(t.near)),
+                target=Leg("target", close_side, "LMT", tg.quantity, limit=tick(tg.price)),
+                stop=Leg("stop", close_side, "STP", tg.quantity, stop=tick(t.stop)),
+            )
+        )
+    return out
+
+
+def describe(t: Ticket, brackets: list[Bracket]) -> str:
+    verb = "BUY" if t.long else "SELL SHORT"
+    lines = [f"{t.symbol}: {verb} {t.quantity} (ticket {t.id}, out by {t.out_by})"]
+    for i, b in enumerate(brackets, 1):
+        lines.append(
+            f"  bracket {i}: {b.entry.action} {b.entry.quantity} stop-limit {b.entry.stop:.2f}/{b.entry.limit:.2f}"
+            f" -> target {b.target.limit:.2f}, stop {b.stop.stop:.2f}"
+        )
+    return "\n".join(lines)

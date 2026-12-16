@@ -1,0 +1,2 @@
+ib_async>=2.0
+tzdata; sys_platform == "win32"

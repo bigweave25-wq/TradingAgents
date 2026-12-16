@@ -1,0 +1,231 @@
+"""Bridge tests. No TWS needed: a fake broker stands in for IBKR. Run: python -m pytest desk/broker/tests"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+from ibkr_bridge.cycle import FillRow, run_cycle, tally  # noqa: E402
+from ibkr_bridge.orders import brackets_for  # noqa: E402
+from ibkr_bridge.safety import Refusal, choose_account, ticket_problems  # noqa: E402
+from ibkr_bridge.settings import LIVE_PHRASE, load_settings  # noqa: E402
+from ibkr_bridge.state import State  # noqa: E402
+from ibkr_bridge.tickets import TicketError, desk_kill_switch, load_from_json, parse_ticket  # noqa: E402
+
+NY = ZoneInfo("America/New_York")
+SESSION = "2026-12-16"
+FIXTURE = HERE / "desk_tickets.json"  # made by the desk's own buildTicket (desk/src/exec/ticket.ts)
+
+
+def at(hh: int, mm: int) -> datetime:
+    return datetime(2026, 12, 16, hh, mm, tzinfo=NY)
+
+
+@pytest.fixture
+def settings(tmp_path):
+    cfg = {
+        "desk_db": str(tmp_path / "desk.db"),
+        "desk_config": str(HERE.parent.parent / "config" / "desk.json"),
+        "state_db": str(tmp_path / "broker.db"),
+        "limits": {"allow_short": True},
+    }
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps(cfg))
+    return load_settings(p)
+
+
+@pytest.fixture
+def tickets():
+    ts, problems = load_from_json(FIXTURE, SESSION)
+    assert problems == []
+    return ts
+
+
+class FakeBroker:
+    def __init__(self):
+        self.placed, self.cancelled, self.closed = [], [], []
+        self.fill_rows: dict[str, list[FillRow]] = {}
+        self.positions: dict[str, float] = {}
+        self.opens: dict[str, float] = {}
+
+    def place(self, t, brackets, account):
+        self.placed.append((t.id, brackets, account))
+        return list(range(len(brackets) * 3))
+
+    def cancel(self, ticket_id, entries_only):
+        self.cancelled.append((ticket_id, entries_only))
+        return 1
+
+    def fills(self, ticket_id):
+        return self.fill_rows.get(ticket_id, [])
+
+    def position(self, symbol, account):
+        return self.positions.get(symbol, 0.0)
+
+    def session_open(self, symbol, session):
+        return self.opens.get(symbol)
+
+    def close(self, ticket_id, symbol, action, quantity, account):
+        self.closed.append((symbol, action, quantity))
+
+
+# --- tickets -------------------------------------------------------------------------------------------
+
+
+def test_reads_the_desks_own_tickets(tickets):
+    aapl, tsla = tickets
+    assert (aapl.symbol, aapl.long, aapl.quantity, aapl.near, aapl.far) == ("AAPL", True, 25, 100.1, 100.5)
+    assert (tsla.long, tsla.near, tsla.far) == (False, 100.5, 100.1)
+    assert aapl.bucket == "core" and aapl.out_by == "13:45"
+
+
+def test_a_stop_on_the_wrong_side_is_refused():
+    body = json.loads(FIXTURE.read_text())[0]
+    body["stop"] = 101.0
+    with pytest.raises(TicketError):
+        parse_ticket(body)
+
+
+def test_reads_tickets_and_kill_switch_from_the_desk_ledger(tmp_path):
+    db = tmp_path / "desk.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE tickets (id TEXT, body TEXT, status TEXT)")
+    con.execute("CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)")
+    for t in json.loads(FIXTURE.read_text()):
+        con.execute("INSERT INTO tickets VALUES (?, ?, 'working')", (t["id"], json.dumps(t)))
+    con.commit()
+    from ibkr_bridge.tickets import load_from_desk
+
+    ts, _ = load_from_desk(db, SESSION)
+    assert [t.symbol for t in ts] == ["AAPL", "TSLA"]
+    assert load_from_desk(db, "2026-12-17")[0] == []  # another day's tickets are left alone
+    assert not desk_kill_switch(db)
+    con.execute("INSERT INTO state VALUES ('kill_switch', 'on', 'x')")
+    con.commit()
+    assert desk_kill_switch(db)
+
+
+# --- orders --------------------------------------------------------------------------------------------
+
+
+def test_each_half_gets_its_own_bracket_with_the_stop_at_the_broker(tickets):
+    aapl, tsla = tickets
+    b1, b2 = brackets_for(aapl)
+    assert (b1.entry.action, b1.entry.order_type, b1.entry.stop, b1.entry.limit) == ("BUY", "STP LMT", 100.1, 100.5)
+    assert (b1.entry.quantity, b1.target.limit, b1.stop.stop) == (12, 104.9, 98.2)
+    assert (b2.entry.quantity, b2.target.limit) == (13, 107.3)
+    s1, _ = brackets_for(tsla)
+    assert (s1.entry.action, s1.entry.stop, s1.entry.limit, s1.stop.action) == ("SELL", 100.5, 100.1, "BUY")
+
+
+def test_a_plan_a_bracket_cannot_play_is_skipped(tickets, settings):
+    body = dict(tickets[0].raw, plan={"anchor": "open"})
+    problems = ticket_problems(parse_ticket(body), settings, session=SESSION, tickets_sent_today=0, notional_sent_today=0)
+    assert any("anchor" in p for p in problems)
+
+
+# --- safety --------------------------------------------------------------------------------------------
+
+
+def test_paper_mode_trades_only_a_paper_account(settings):
+    assert choose_account(settings, ["DU1234567"]) == "DU1234567"
+    with pytest.raises(Refusal, match="not a paper account"):
+        choose_account(settings, ["U7654321"])
+    with pytest.raises(Refusal, match="set \"account\""):
+        choose_account(settings, ["DU1", "DU2"])
+
+
+def test_live_needs_every_switch(tmp_path, monkeypatch):
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"mode": "live", "live": {"enabled": True, "account": "U7654321"}}))
+    s = load_settings(p)
+    monkeypatch.delenv("IBKR_LIVE_CONFIRM", raising=False)
+    with pytest.raises(Refusal, match="IBKR_LIVE_CONFIRM"):
+        choose_account(s, ["U7654321"])
+    monkeypatch.setenv("IBKR_LIVE_CONFIRM", LIVE_PHRASE)
+    assert choose_account(s, ["U7654321"]) == "U7654321"
+    with pytest.raises(Refusal):
+        choose_account(s, ["DU1234567"])  # a paper account in live mode
+    assert s.limit("max_new_tickets_per_day") == 1  # live caps are tighter
+
+
+def test_caps_and_shorts(tickets, settings, tmp_path):
+    aapl, tsla = tickets
+    ok = dict(session=SESSION, tickets_sent_today=0, notional_sent_today=0)
+    assert ticket_problems(aapl, settings, **ok) == []
+    assert any("day cap" in p for p in ticket_problems(aapl, settings, session=SESSION, tickets_sent_today=0, notional_sent_today=24000))
+    assert any("already sent" in p for p in ticket_problems(aapl, settings, session=SESSION, tickets_sent_today=3, notional_sent_today=0))
+    assert any("not today" in p for p in ticket_problems(aapl, settings, session="2026-12-17", tickets_sent_today=0, notional_sent_today=0))
+    p = tmp_path / "cash.json"
+    p.write_text(json.dumps({"desk_config": settings["desk_config"]}))
+    cash = load_settings(p)
+    assert any("cannot short" in x for x in ticket_problems(tsla, cash, **ok))
+
+
+# --- the cycle -----------------------------------------------------------------------------------------
+
+
+def cycle(broker, settings, tickets, when, send=True, kill=False):
+    state = State(settings.path("state_db"))
+    try:
+        return run_cycle(broker, state, settings, tickets, "DU1", when, send=send, kill=kill)
+    finally:
+        state.close()
+
+
+def test_dry_run_sends_nothing(settings, tickets):
+    b = FakeBroker()
+    lines = cycle(b, settings, tickets, at(9, 0), send=False)
+    assert b.placed == [] and any("would" in line for line in lines)
+
+
+def test_sends_once_and_never_twice(settings, tickets):
+    b = FakeBroker()
+    cycle(b, settings, tickets, at(9, 0))
+    cycle(b, settings, tickets, at(9, 5))
+    assert [p[0] for p in b.placed] == [t.id for t in tickets]
+
+
+def test_nothing_new_before_the_window_or_with_the_kill_switch(settings, tickets):
+    b = FakeBroker()
+    cycle(b, settings, tickets, at(7, 0))
+    cycle(b, settings, tickets, at(9, 0), kill=True)
+    assert b.placed == []
+
+
+def test_an_open_past_the_range_expires_the_entry(settings, tickets):
+    b = FakeBroker()
+    cycle(b, settings, tickets, at(9, 0))
+    b.opens["AAPL"] = 101.2  # above the far end 100.5
+    lines = cycle(b, settings, tickets, at(9, 35))
+    assert (tickets[0].id, True) in b.cancelled
+    assert any("opened at 101.20" in line for line in lines)
+
+
+def test_out_by_closes_only_the_tickets_own_shares(settings, tickets):
+    b = FakeBroker()
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill_rows[aapl.id] = [FillRow(aapl.id + "|e1", "BUY", 12, 100.2), FillRow(aapl.id + "|e2", "BUY", 13, 100.3)]
+    b.positions["AAPL"] = 125  # 100 more were already in the account: they must not be sold
+    cycle(b, settings, tickets[:1], at(10, 0))
+    assert b.closed == []
+    cycle(b, settings, tickets[:1], at(15, 46))  # 13:46 MT, past the 13:45 out-by
+    assert b.closed == [("AAPL", "SELL", 25)]
+    b.fill_rows[aapl.id].append(FillRow(aapl.id + "|flat", "SELL", 25, 101.0))
+    lines = cycle(b, settings, tickets[:1], at(15, 47))
+    assert any("closed" in line and "P&L $18.70" in line for line in lines)
+
+
+def test_tally_for_a_short():
+    t = tally([FillRow("x|e1", "SELL", 10, 100.0), FillRow("x|s1", "BUY", 10, 102.0, commission=1.0)], long=False)
+    assert (t.net, t.pnl) == (0, -21.0)

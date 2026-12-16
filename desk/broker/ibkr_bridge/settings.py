@@ -1,0 +1,106 @@
+"""The bridge's settings: desk/broker/settings.json, over these defaults. Paths are relative to that file."""
+
+from __future__ import annotations
+
+import copy
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULTS: dict = {
+    # "paper" (default) or "live". Live needs every switch in "live" below; see README.md.
+    "mode": "paper",
+    "host": "127.0.0.1",
+    # TWS paper 7497, TWS live 7496, IB Gateway paper 4002, IB Gateway live 4001.
+    "port": 7497,
+    "client_id": 17,
+    # Blank: the only account the login manages. Set it if you have more than one.
+    "account": "",
+    # IBKR paper account numbers start with DU.
+    "paper_account_prefixes": ["DU"],
+    "desk_db": "../data/desk.db",
+    "desk_config": "../config/desk.json",
+    # Read tickets from this JSON file instead of the desk's ledger (a list of tickets).
+    "tickets_json": None,
+    "state_db": "../data/broker.db",
+    # Which of the desk's buckets the bridge trades. "core" are the morning plans that the money gate scores.
+    "buckets": ["core"],
+    "limits": {
+        "max_new_tickets_per_day": 3,
+        "max_shares_per_ticket": 500,
+        "max_notional_per_ticket": 10000,
+        "max_notional_per_day": 25000,
+        "min_price": 5,
+        # A cash account cannot short. Leave false unless the account is a margin account.
+        "allow_short": False,
+    },
+    "times": {
+        # New York time: the earliest the bridge sends the day's entry orders.
+        "place_from_ny": "08:00",
+        # The desk's time zone: entries still unfilled at this time are cancelled (blueprint: no new day
+        # trades after 1:30 PM MT).
+        "no_new_entries_after": "13:30",
+    },
+    # Copy each finished trade's average entry and exit into the desk's `my_fills`, so the desk's
+    # real-versus-paper scorecard compares the broker's fills with its paper fills.
+    "record_fills_in_desk": True,
+    # Send a Telegram line for each order, fill and exit (uses TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID).
+    "telegram": True,
+    "live": {
+        "enabled": False,
+        # The exact live account number. The bridge refuses any other.
+        "account": "",
+        # The environment variable that must hold the phrase below, set in the shell that runs the bridge.
+        "confirm_env": "IBKR_LIVE_CONFIRM",
+        # Live caps on top of "limits"; the smaller wins.
+        "max_new_tickets_per_day": 1,
+        "max_notional_per_ticket": 2000,
+    },
+}
+
+LIVE_PHRASE = "I accept real-money risk"
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+@dataclass
+class Settings:
+    data: dict
+    root: Path
+
+    def __getitem__(self, key: str):
+        return self.data[key]
+
+    def path(self, key: str) -> Path | None:
+        v = self.data.get(key)
+        return None if v in (None, "") else (self.root / v).resolve()
+
+    @property
+    def live(self) -> bool:
+        return self.data["mode"] == "live"
+
+    def limit(self, key: str):
+        v = self.data["limits"].get(key)
+        if self.live and key in self.data["live"]:
+            v = min(v, self.data["live"][key]) if v is not None else self.data["live"][key]
+        return v
+
+    def desk_timezone(self) -> str:
+        p = self.path("desk_config")
+        if p and p.exists():
+            return json.loads(p.read_text()).get("timezone", "America/New_York")
+        return "America/New_York"
+
+
+def load_settings(path: str | Path | None = None) -> Settings:
+    p = Path(path) if path else Path(__file__).resolve().parent.parent / "settings.json"
+    over = json.loads(p.read_text()) if p.exists() else {}
+    data = _merge(DEFAULTS, over)
+    if data["mode"] not in ("paper", "live"):
+        raise ValueError(f'mode must be "paper" or "live", not {data["mode"]!r}')
+    return Settings(data, p.parent.resolve())

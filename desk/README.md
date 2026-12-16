@@ -2,7 +2,8 @@
 
 Part 1 of [blueprint.md](../blueprint.md): a research desk that sends day trade alerts with an entry, a
 stop and targets, keeps a paper journal of every idea, and grades itself. **It never trades.** You place
-every real order yourself, in Webull.
+every real order yourself, in Webull, or run the separate [IBKR bridge](broker/README.md), which places
+the desk's tickets on an Interactive Brokers paper account with the stop and targets held at the broker.
 
 Built so far: **step 0** (the foundation) and **step 1** (Rico v0, the morning scanner). Each later step
 adds one agent; see [the build plan](#build-plan).

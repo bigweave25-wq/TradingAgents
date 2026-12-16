@@ -10,3 +10,10 @@ desk/vault/
 # Local secrets: never commit
 .env.*
 !.env.example
+
+# IBKR bridge: local settings, kill file, Python caches
+desk/broker/settings.json
+desk/broker/STOP
+__pycache__/
+.venv/
+.pytest_cache/

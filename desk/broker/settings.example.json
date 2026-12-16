@@ -1,0 +1,34 @@
+{
+  "mode": "paper",
+  "host": "127.0.0.1",
+  "port": 7497,
+  "client_id": 17,
+  "account": "",
+  "paper_account_prefixes": ["DU"],
+  "desk_db": "../data/desk.db",
+  "desk_config": "../config/desk.json",
+  "tickets_json": null,
+  "state_db": "../data/broker.db",
+  "buckets": ["core"],
+  "limits": {
+    "max_new_tickets_per_day": 3,
+    "max_shares_per_ticket": 500,
+    "max_notional_per_ticket": 10000,
+    "max_notional_per_day": 25000,
+    "min_price": 5,
+    "allow_short": false
+  },
+  "times": {
+    "place_from_ny": "08:00",
+    "no_new_entries_after": "13:30"
+  },
+  "record_fills_in_desk": true,
+  "telegram": true,
+  "live": {
+    "enabled": false,
+    "account": "",
+    "confirm_env": "IBKR_LIVE_CONFIRM",
+    "max_new_tickets_per_day": 1,
+    "max_notional_per_ticket": 2000
+  }
+}
