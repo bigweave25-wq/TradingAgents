@@ -52,8 +52,17 @@ export function morningDelivery(
   return { hold: false, header: digestText(ledger, config, alerts, now), key, alerts };
 }
 
-/** The morning list: one line per idea that passed every check, each followed by its own alert. */
-export function digestText(ledger: Ledger, config: DeskConfig, alerts: readonly Alert[], now: Date): string {
+/**
+ * The morning list: one line per idea that passed every check, each followed by its own alert. With a
+ * top pick, its lines lead the list and its row is starred.
+ */
+export function digestText(
+  ledger: Ledger,
+  config: DeskConfig,
+  alerts: readonly Alert[],
+  now: Date,
+  top: { alertId: string; lines: readonly string[] } | null = null,
+): string {
   const tz = config.timezoneLabel;
   const head = `MORNING LIST (paper), ${clockLabel(wallClock(now, config.timezone))} ${tz}`;
   if (alerts.length === 0)
@@ -66,10 +75,11 @@ export function digestText(ledger: Ledger, config: DeskConfig, alerts: readonly 
     const kind = (a.text.split("\n")[0] ?? "").replace(/ \(paper\).*$/, "").toLowerCase();
     if (!p) return `${i + 1}. ${kind}`;
     const verb = p.side === "long" ? "BUY" : "SELL SHORT";
-    return `${i + 1}. ${verb} ${p.symbol} $${p.entryLow.toFixed(2)} to $${p.entryHigh.toFixed(2)} (${kind})`;
+    return `${i + 1}. ${a.id === top?.alertId ? "⭐ " : ""}${verb} ${p.symbol} $${p.entryLow.toFixed(2)} to $${p.entryHigh.toFixed(2)} (${kind})`;
   });
   return [
     head,
+    ...(top ? [...top.lines, ""] : []),
     `${alerts.length} idea${alerts.length === 1 ? "" : "s"} passed every check overnight and this morning:`,
     ...lines,
     "Each follows below with its order ticket and buttons. Paper only: nothing is ordered.",

@@ -25,7 +25,8 @@ import {
   recapNote,
   voteLine,
 } from "./agents/team.ts";
-import { dayLabel, newYorkNow } from "./core/clock.ts";
+import { outByFor } from "./core/calendar.ts";
+import { clockLabel, dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
@@ -52,7 +53,7 @@ import {
   voteWeights,
   weightLines,
 } from "./flow/debate.ts";
-import { type MorningContext, morningContextLines, morningDelivery } from "./flow/digest.ts";
+import { digestText, type MorningContext, morningContextLines, morningDelivery } from "./flow/digest.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
 import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
@@ -71,6 +72,7 @@ import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
+import { pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
@@ -407,6 +409,7 @@ async function main(): Promise<number> {
               return journalFeed(ledger, w.weights, w.fittedOn);
             })(),
             health,
+            topPicks: topPicks(ledger),
           }),
         );
         console.log(`Dashboard written to ${join(dir, "index.html")}, phone app to ${join(dir, "app")}`);
@@ -539,15 +542,41 @@ async function deliver(
       );
     return;
   }
+  let alerts = plan.alerts;
+  let topId: string | null = null;
   if (plan.header && plan.key) {
     if (!desk) {
       console.log("Phone alerts are off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.");
       return;
     }
+    // The top pick: the morning list's highest trade score, for a same-day hold. It leads the list,
+    // and its alert goes out first with a gold badge. Logged so it keeps its own record.
+    const today = newYorkNow(now).date;
+    let top: { alertId: string; lines: string[] } | null = null;
     try {
-      const extra = morningContextLines(await morningContext(ledger, config, plan.alerts, now));
-      await desk.bot.send(desk.chatId, [plan.header, ...extra].join("\n"));
-      console.log(`Sent the morning list (${plan.alerts.length} ideas).`);
+      const spy = await data()
+        .provider.dailyBars("SPY")
+        .catch(() => null);
+      const scoreOf = (p: ProposalRow) => preFor(ledger, config, p, spy);
+      const pick = pickTop(alerts, (id) => ledger.proposal(id), scoreOf);
+      const p = pick ? ledger.proposal(pick.proposalId) : null;
+      if (pick && p) {
+        saveTopPick(ledger, today, p.id);
+        topId = pick.id;
+        alerts = [pick, ...alerts.filter((a) => a.id !== pick.id)];
+        const outBy = `${clockLabel(outByFor(today, config.outBy, config.timezone))} ${config.timezoneLabel}`;
+        top = { alertId: pick.id, lines: topPickLines(p, scoreOf(p), outBy, topRecord(ledger)) };
+        console.log(`Top pick today: ${p.symbol}.`);
+      }
+    } catch (error) {
+      // The list goes out without a top pick rather than not at all.
+      console.error(`  morning list: no top pick (${(error as Error).message})`);
+    }
+    try {
+      const header = digestText(ledger, config, alerts, now, top);
+      const extra = morningContextLines(await morningContext(ledger, config, alerts, now));
+      await desk.bot.send(desk.chatId, [header, ...extra].join("\n"));
+      console.log(`Sent the morning list (${alerts.length} ideas).`);
     } catch (error) {
       // The alerts still go out below, each on its own: a failed list must not hold them back.
       console.error(`  telegram: morning list not sent: ${(error as Error).message}`);
@@ -555,7 +584,7 @@ async function deliver(
     // Once a day either way: a later run must not send a second, emptier list.
     ledger.setState(plan.key, now.toISOString());
   }
-  await sendToPhone(desk, ledger, config, plan.alerts, ai);
+  await sendToPhone(desk, ledger, config, alerts, ai, topId);
 }
 
 /**
@@ -673,6 +702,7 @@ function fancyOf(ledger: Ledger, input: CardInput, proposal: Proposal, hold?: st
       p: proposal,
       score: input.score ?? 5,
       rough: proposal.id === "test" || scoreIsRough(ledger),
+      top: input.topPick === true,
       range: input.range ?? null,
       hold: hold ?? input.hold,
     }),
@@ -687,6 +717,7 @@ async function sendToPhone(
   config: DeskConfig,
   alerts: readonly Alert[],
   ai: AiDesk | null = null,
+  topId: string | null = null,
 ): Promise<void> {
   if (alerts.length === 0) return;
   if (!desk) {
@@ -717,7 +748,8 @@ async function sendToPhone(
       b = data().provider.dailyBars(proposal.symbol);
       bars.set(proposal.symbol, b);
     }
-    return { proposal, input: cardInput(ledger, config, proposal, await b) };
+    const input = cardInput(ledger, config, proposal, await b);
+    return { proposal, input: alert.id === topId ? { ...input, topPick: true } : input };
   };
   const { sent, errors } = await sendAlerts(
     desk,

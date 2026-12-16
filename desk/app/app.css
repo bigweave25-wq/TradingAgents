@@ -544,3 +544,19 @@ a.linkcard {
   font: inherit;
   text-transform: uppercase;
 }
+
+/* The day's top pick (flow/topPick.ts): a gold edge and label. */
+.card.top {
+  border-color: var(--warn);
+  box-shadow: 0 0 0 1px var(--warn) inset;
+}
+.toppick {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--warn);
+  color: var(--bg);
+  font-weight: 700;
+  font-size: 13px;
+}

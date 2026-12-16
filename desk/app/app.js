@@ -305,8 +305,11 @@ function runLog() {
 }
 
 function ideaCard(i) {
-  return `<a class="card" href="#idea/${encodeURIComponent(i.id)}">
-<h3><span><span class="side-${i.side}">${sideWord(i)}</span> ${esc(i.symbol)}</span><span class="score" aria-label="Score ${fmtScore(i.score)} of 10">${fmtScore(i.score)}/10</span></h3>
+  const top = i.top
+    ? `<div class="toppick">★ Top pick today</div><div class="muted">Highest score this morning, for a same-day hold. Unproven until its picks are graded.</div>`
+    : "";
+  return `<a class="card${i.top ? " top" : ""}" href="#idea/${encodeURIComponent(i.id)}">
+${top}<h3><span><span class="side-${i.side}">${sideWord(i)}</span> ${esc(i.symbol)}</span><span class="score" aria-label="Score ${fmtScore(i.score)} of 10">${fmtScore(i.score)}/10</span></h3>
 <div class="levels">${levelsText(i)}</div>
 <div class="muted">${esc(i.reason)}</div>
 <div class="status st-${i.status.replace(/ /g, "-")}">${esc(i.status)}${i.r !== null && level() !== "simple" ? ` · ${i.r >= 0 ? "+" : ""}${i.r}R` : ""}</div>
@@ -333,7 +336,7 @@ ${waiting
   .map(
     (
       i,
-    ) => `<div class="need"><div>Decide on <b>${esc(i.symbol)}</b> before the ${term("cutoff", "cutoff")} at ${clock(feed.cutoff.time)} ${esc(feed.cutoff.label)}</div>
+    ) => `<div class="need"><div>Decide on ${i.top ? "★ " : ""}<b>${esc(i.symbol)}</b>${i.top ? " (top pick)" : ""} before the ${term("cutoff", "cutoff")} at ${clock(feed.cutoff.time)} ${esc(feed.cutoff.label)}</div>
 <div class="muted trade">${esc(tradeSentence(i))}</div>
 <div class="row"><button type="button" data-copy-trade="${esc(i.id)}" data-where="need">Copy trade</button><button type="button" class="ghost" data-call="took" data-id="${esc(i.id)}">I took it</button><button type="button" class="ghost" data-call="skipped" data-id="${esc(i.id)}">I skipped it</button></div>
 <div class="muted copied" data-copied="need-${esc(i.id)}"></div></div>`,

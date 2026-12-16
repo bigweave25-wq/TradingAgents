@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "changed",
+  "what": "README: the intraday scan times now match the workflow (3 and 33 past the hour early, then 3, 18, 33 and 48 past), after the timer edits made on Dec 15.",
+  "why": "The README still listed the old on-the-hour times."
+}

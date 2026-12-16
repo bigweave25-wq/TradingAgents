@@ -32,6 +32,8 @@ export interface CardInput {
   range?: LikelyRange | null;
   /** Marks the card as a test with made-up levels. */
   test?: boolean;
+  /** The day's top pick (flow/topPick.ts): a gold badge beside the Buy or Short badge. */
+  topPick?: boolean;
 }
 
 const W = 1200;
@@ -207,6 +209,13 @@ export function cardSvg(input: CardInput): string {
     `<text x="${badgeX + (long ? 52 : 68)}" y="77" font-size="24" font-weight="700" fill="${C.bg}" text-anchor="middle">${long ? "BUY ▲" : "SHORT ▼"}</text>`,
     `<text x="40" y="126" font-size="19" fill="${C.muted}">Called by <tspan fill="${C.heading}" font-weight="700">${esc(input.agent)}</tspan> · Reward to risk ${risk > 0 ? num(reward / risk) : "–"} : 1 · paper only</text>`,
   );
+  if (input.topPick) {
+    const x = badgeX + (long ? 104 : 136) + 14;
+    out.push(
+      `<rect x="${x}" y="46" width="196" height="46" rx="23" fill="${C.warn}"/>`,
+      `<text x="${x + 98}" y="77" font-size="22" font-weight="700" fill="${C.bg}" text-anchor="middle">★ TOP PICK</text>`,
+    );
+  }
   if (input.score !== undefined) out.push(scoreMeter(input.score));
   if (input.test)
     out.push(

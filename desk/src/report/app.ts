@@ -48,6 +48,8 @@ export interface AppIdea {
   session: string;
   /** Recent daily bars for the small chart, oldest first: [date, open, high, low, close]. */
   bars: [string, number, number, number, number][];
+  /** The day's top pick (flow/topPick.ts): the morning list's highest trade score, for a same-day hold. */
+  top: boolean;
 }
 
 export interface AppAgent {
@@ -172,6 +174,8 @@ export interface AppInput {
   journal?: JournalFeed | null;
   /** From the Chief (agents/chief.ts). */
   health?: { nextUpdateBy: string; problems: readonly string[] } | null;
+  /** Each session's top pick, by date (flow/topPick.ts). */
+  topPicks?: Readonly<Record<string, string>>;
   now?: Date;
 }
 
@@ -185,6 +189,7 @@ export function appFeed(input: AppInput): AppFeed {
   const scores = input.ideas.map((p) => p.score);
   const rank = (s: number) => scoreRank(scores, s);
   const entries = new Map((input.journal?.entries ?? []).map((e) => [e.id, e]));
+  const topIds = new Set(Object.values(input.topPicks ?? {}));
   const toIdea = (p: ProposalRow): AppIdea => {
     const g = gradedById.get(p.id);
     const bars = (input.bars.get(p.symbol) ?? []).filter((b) => b.date <= p.basedOn).slice(-40);
@@ -207,6 +212,7 @@ export function appFeed(input: AppInput): AppFeed {
       r: g && g.worst.fill !== null ? round2(g.worst.r) : null,
       session: nextTradingDay(p.basedOn),
       bars: bars.map((b) => [b.date, b.open, b.high, b.low, b.close]),
+      top: topIds.has(p.id),
     };
   };
   const alerts = input.ideas.filter((p) => p.status === "alerted");
@@ -216,7 +222,7 @@ export function appFeed(input: AppInput): AppFeed {
     .at(-1);
   const today = alerts
     .filter((p) => p.basedOn === latest)
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => Number(topIds.has(b.id)) - Number(topIds.has(a.id)) || b.score - a.score)
     .slice(0, TODAY_MAX);
   const recent = alerts
     .filter((p) => p.basedOn !== latest)
