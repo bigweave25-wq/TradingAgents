@@ -337,10 +337,25 @@ export interface AiSettings {
   /** Switch single seats off (true or absent means on, once the key is set). */
   seats?: Partial<
     Record<
-      "chief" | "ivan" | "dayLong" | "dayShort" | "twoDay" | "threeDay" | "week" | "moonshot" | "rules",
+      | "chief"
+      | "ivan"
+      | "dayLong"
+      | "dayShort"
+      | "twoDay"
+      | "threeDay"
+      | "week"
+      | "moonshot"
+      | "rules"
+      | "swarm",
       boolean
     >
   >;
   /** Desk debates a day, at most one per window (flow/debate.ts debateWindow). Default 4. */
   debatesPerDay?: number;
+  /**
+   * The nightly strategy swarm (agents/swarm.ts): the AI drafts new rules each night and the lab tests
+   * them. Off unless `enabled` is true. It stops for the month once it alone has spent `monthlyBudgetUsd`,
+   * and always once the whole desk's monthly budget is spent.
+   */
+  swarm?: { enabled: boolean; monthlyBudgetUsd: number; rulesPerNight: number };
 }

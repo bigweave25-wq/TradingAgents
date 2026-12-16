@@ -219,7 +219,7 @@ export function customSetup(symbol: string, bars: readonly Bar[], recipe: Recipe
 }
 
 /** A checked rule as a lab recipe. The name carries a short number so you can refer to it. */
-export function customRecipe(draft: RuleDraft, num: number): Recipe {
+export function customRecipe(draft: RuleDraft, num: number, prefix = "my-rule"): Recipe {
   const genes: Genes = {
     ...BASE_GENES,
     setup: "custom",
@@ -230,7 +230,7 @@ export function customRecipe(draft: RuleDraft, num: number): Recipe {
     ...(draft.holdDays > 1 ? { holdDays: draft.holdDays } : {}),
     rule: { conditions: draft.conditions },
   };
-  const name = `my-rule-${num}-${draft.side}`;
+  const name = `${prefix}-${num}-${draft.side}`;
   return {
     id: recipeId(name, genes),
     name,

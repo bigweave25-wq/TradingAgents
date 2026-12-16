@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "The nightly strategy swarm, switched off: with ai.swarm.enabled true, the AI drafts new rules each night in the checked rule form, the lab tests each, and only rules that pass are kept, sent by Telegram and added to the Saturday lab. It has its own monthly limit ($40 default, about $8 expected) inside the $500 cap.",
+  "why": "Big Weave approved a nightly swarm of AI-drafted strategies; it ships off so he chooses when it starts spending."
+}

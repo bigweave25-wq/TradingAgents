@@ -469,6 +469,16 @@ like any library strategy; it never alerts just because you wrote it. `/rules` l
 at a time, two are tested a night, and the rules stay in the ledger, never in the public app. About 10
 calls a month at most; it is off without the AI key and stops when the month's AI budget is spent.
 
+### The nightly strategy swarm (off until you switch it on)
+
+With `"swarm": { "enabled": true, ... }` in the `ai` block of `config/desk.json`, the nightly check also
+has the AI draft `rulesPerNight` new rules (8 by default) in the same checked form. It is shown the last 40
+drafts and why each failed, so it doesn't repeat itself. The lab tests every draft the same way it tests
+yours. Only rules that pass are kept, sent to your phone and added to the Saturday lab and the council;
+nothing alerts because the swarm found it. Every draft counts as a variant tried, so the luck filter gets
+stricter as the swarm tries more. It has its own monthly limit (`monthlyBudgetUsd`, $40 by default, about
+$8 expected) inside the desk's $500, and runs at most once a night.
+
 ## Strategy lab and council
 
 The lab (`npm run desk -- lab`, and every Saturday at 03:23 UTC in Actions; a full retest runs once a

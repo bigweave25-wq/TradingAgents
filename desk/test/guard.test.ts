@@ -80,6 +80,7 @@ test("the strategy lab and its rules import no AI agent: the past is graded by c
     ...sourceFiles(join(SRC, "lab")),
     join(SRC, "engine", "library.ts"),
     join(SRC, "engine", "levels.ts"),
+    join(SRC, "engine", "customRule.ts"),
   ];
   for (const file of lab) {
     const text = readFileSync(file, "utf8");
