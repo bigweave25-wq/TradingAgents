@@ -9,8 +9,8 @@ name: Weekly overseer
 # Needs the ANTHROPIC_API_KEY repository secret (the same one the desk's AI agents use). Without it the
 # run stops at the first step and costs nothing.
 #
-# Cost caps on each run: at most $3 of API spend (--max-budget-usd), 30 turns and 25 minutes. Weekly,
-# so at most about $13 a month; a typical run should cost well under that.
+# Cost caps on each run: at most $3 of API spend (--max-budget-usd), 30 turns and the job's 30-minute
+# time limit. Weekly, so at most about $13 a month; a typical run should cost well under that.
 #
 # For the draft pull request, Settings > Actions > General > "Allow GitHub Actions to create and approve
 # pull requests" must be on. Pull requests opened with the workflow token do not start other workflows,

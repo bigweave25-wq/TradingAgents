@@ -17,6 +17,8 @@ test("a scan with no market data is a problem for the Chief until prices come ba
   ]);
   noteDataOutage(ledger, "morning scan", null);
   assert.deepEqual(dataOutages(ledger), ["the crypto scan got no market data (no reason given)"]);
+  noteDataOutage(ledger, "intraday scan", ["all: no market data"]);
+  assert.ok(dataOutages(ledger).includes("the intraday scan got no market data (no market data)"));
 });
 
 test("every data request carries a time limit", async () => {

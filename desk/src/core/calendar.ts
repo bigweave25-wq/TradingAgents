@@ -99,6 +99,21 @@ export function nextTradingDay(date: string): string {
   return d;
 }
 
+/** The last trading day before `date`. */
+export function previousTradingDay(date: string): string {
+  let d = addDays(date, -1);
+  while (!isTradingDay(d)) d = addDays(d, -1);
+  return d;
+}
+
+/**
+ * The finished session whose plans trade on `today` (New York date): the trading day before it. On a
+ * weekend or holiday, the plans for the next trading day. Alerts are filed under this session.
+ */
+export function sessionTradedOn(today: string): string {
+  return previousTradingDay(isTradingDay(today) ? today : nextTradingDay(today));
+}
+
 /** "13:00" (New York time) on a 1 PM early-close day, else null. */
 export function earlyClose(date: string): string | null {
   if (!isTradingDay(date)) return null;

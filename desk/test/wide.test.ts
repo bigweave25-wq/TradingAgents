@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bucketOf } from "../src/core/buckets.ts";
+import { loadRecipes } from "../src/core/config.ts";
 import { Ledger } from "../src/core/db.ts";
 import { checkUniverseRequest, GuardError } from "../src/core/guard.ts";
 import type { Bar } from "../src/core/types.ts";
 import { alpacaDaily, type BatchDailyBars, withFallback } from "../src/data/alpacaDaily.ts";
 import { DataError } from "../src/data/provider.ts";
 import { parseDirectory, scanSymbols } from "../src/data/universe.ts";
-import { cryptoScan, futuresScan } from "../src/flow/crypto.ts";
+import {
+  CRYPTO_POSITION_MULTIPLE,
+  cryptoScan,
+  dollarVolume,
+  futuresScan,
+  standInSetup,
+} from "../src/flow/crypto.ts";
 import { deskState } from "../src/flow/state.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -196,6 +203,10 @@ test("crypto ideas keep their own record: sized in fractions, graded next UTC da
     assert.ok(idea.quantity > 0 && idea.riskDollars <= (CONFIG.account.size * 0.25) / 100 + 0.01);
     assert.match(idea.text, /^CRYPTO IDEA \(paper, own record\): BUY BTC\/USD/);
     assert.equal(ledger.alertsFor(last).length, 0, "no stock alert spent");
+    // The sent idea keeps its bars and recipe for `desk replay`; the one over budget doesn't need them.
+    assert.equal(ledger.snapshot(idea.proposal.id)?.bars.at(-1)?.date, last);
+    // The strategy panel's line, as on the morning list's alerts.
+    assert.match(idea.text, /\nPANEL: no other strategy flagged it\.$/);
 
     // The next UTC day's bar grades it; the stock account doesn't move.
     const next = new Date(`${last}T12:00:00Z`);
@@ -247,6 +258,9 @@ test("futures ideas use ETF stand-ins, say so, size whole shares and keep out of
     assert.ok(Number.isInteger(idea.quantity) && idea.quantity > 0);
     assert.match(idea.text, /^FUTURES\/COMMODITY IDEA .*BUY GLD \(stand-in for gold futures\)/);
     assert.match(idea.text, /no free futures prices/);
+    // Kept for `desk replay`, with the share floor off as the stand-in ran it.
+    assert.equal(ledger.snapshot(idea.proposal.id)?.recipe.genes.minAvgVolume, 0);
+    assert.match(idea.text, /\nPANEL: /);
 
     // GLD stays out of the all-stocks list: it lives in its own record.
     ledger.setState("universe:2026-12-07", JSON.stringify(["AAPL", "GLD"]));
@@ -257,6 +271,139 @@ test("futures ideas use ETF stand-ins, say so, size whole shares and keep out of
       { now: new Date("2026-12-07T13:00:00Z") },
     );
     assert.deepEqual(wide.symbols, ["SPY", "AAPL"]);
+  } finally {
+    ledger.close();
+  }
+});
+
+// The real champion, with its $5 and 1,000,000-share floors.
+const CHAMPION = loadRecipes().find((r) => r.name === "rico-breakout-long");
+
+test("crypto can produce an idea at real coin volumes: the share floors skip pairs", async () => {
+  assert.ok(CHAMPION && CHAMPION.genes.minAvgVolume === 1_000_000);
+  const ledger = new Ledger(":memory:");
+  try {
+    // Alpaca's 20-day volumes are in coins: about 6 BTC, 40 ETH and 800 SOL a day.
+    const coin = (start: number, step: number, volume: number) =>
+      series(80, (i) => start + i * step).map((b) => ({ ...b, volume }));
+    const data = new Map([
+      ["BTC/USD", coin(90_000, 60, 6)],
+      ["ETH/USD", coin(3_000, 5, 40)],
+      ["SOL/USD", coin(150, 0.5, 800)],
+    ]);
+    const last = data.get("BTC/USD")?.at(-1)?.date ?? "";
+    const result = await cryptoScan({
+      ledger,
+      config: { ...CONFIG, crypto: { symbols: [...data.keys()], riskPerTradePct: 0.25, maxPerDay: 3 } },
+      recipes: [CHAMPION],
+      provider: fakeProvider(data),
+      now: new Date(`${last}T23:59:00Z`),
+    });
+    assert.deepEqual(result.ideas.map((i) => i.proposal.symbol).sort(), ["BTC/USD", "ETH/USD", "SOL/USD"]);
+    // A stock at the same volume still gets nothing.
+    const stock = await futuresScan({
+      ledger,
+      config: { ...CONFIG, futures: { standIns: { THIN: "test" }, riskPerTradePct: 0.25, maxPerDay: 2 } },
+      recipes: [CHAMPION],
+      provider: fakeProvider(new Map([["THIN", coin(90, 0.5, 6)]])),
+      now: new Date(`${last}T23:00:00Z`),
+    });
+    assert.equal(stock.ideas.length, 0);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("futures stand-ins are judged by dollars traded a day, the stock floor's $5M worth", () => {
+  assert.ok(CHAMPION);
+  const etf = (price: number, shares: number) =>
+    series(80, (i) => price + i * 0.05).map((b) => ({ ...b, volume: shares }));
+  // About SOYB's 40,000 shares at $22: about $1M a day, under the $5M floor, so still no idea.
+  const soyb = etf(22, 40_000);
+  assert.ok((dollarVolume(soyb) ?? 0) < 5_000_000);
+  assert.equal(standInSetup("SOYB", soyb, CHAMPION), null);
+  // A $300 fund trading 50,000 shares ($15M a day) is liquid, though under 1,000,000 shares.
+  const rich = etf(300, 50_000);
+  assert.ok(standInSetup("RICH", rich, CHAMPION), "the share count alone no longer blocks it");
+  // The price floor still holds, and the dollar floor is never lower than the stock floor in dollars.
+  assert.equal(standInSetup("CHEAP", etf(3, 5_000_000), CHAMPION), null);
+  assert.equal(standInSetup("SHORT", rich.slice(-15), CHAMPION), null);
+});
+
+test("the futures scan itself uses the dollar floor: a $300 fund at 50,000 shares a day gets an idea", async () => {
+  assert.ok(CHAMPION);
+  const ledger = new Ledger(":memory:");
+  try {
+    const rich = series(80, (i) => 300 + i * 0.05).map((b) => ({ ...b, volume: 50_000 }));
+    const last = rich.at(-1)?.date ?? "";
+    const result = await futuresScan({
+      ledger,
+      config: {
+        ...CONFIG,
+        futures: { standIns: { RICH: "test futures" }, riskPerTradePct: 0.25, maxPerDay: 2 },
+      },
+      recipes: [CHAMPION],
+      provider: fakeProvider(new Map([["RICH", rich]])),
+      now: new Date(`${last}T23:00:00Z`),
+    });
+    assert.deepEqual(
+      result.ideas.map((i) => i.proposal.symbol),
+      ["RICH"],
+      "the share count alone no longer blocks it",
+    );
+  } finally {
+    ledger.close();
+  }
+});
+
+test("a thin crypto pair gets no idea: a pair must trade 4 times the largest position in dollars a day", async () => {
+  assert.ok(CHAMPION);
+  const ledger = new Ledger(":memory:");
+  try {
+    // The test account is $10,000 at 25% a position: the floor is $10,000 traded a day.
+    const floor = (CRYPTO_POSITION_MULTIPLE * CONFIG.account.size * CONFIG.risk.maxPositionPct) / 100;
+    assert.equal(floor, 10_000);
+    const coin = (start: number, volume: number) =>
+      series(80, (i) => start + i * (start / 1500)).map((b) => ({ ...b, volume }));
+    const data = new Map([
+      ["THIN/USD", coin(150, 20)], // about $3,500 a day
+      ["ETH/USD", coin(3_000, 40)], // about $140,000 a day
+    ]);
+    const last = data.get("ETH/USD")?.at(-1)?.date ?? "";
+    const result = await cryptoScan({
+      ledger,
+      config: { ...CONFIG, crypto: { symbols: [...data.keys()], riskPerTradePct: 0.25, maxPerDay: 3 } },
+      recipes: [CHAMPION],
+      provider: fakeProvider(data),
+      now: new Date(`${last}T23:59:00Z`),
+    });
+    assert.deepEqual(
+      result.ideas.map((i) => i.proposal.symbol),
+      ["ETH/USD"],
+    );
+    assert.ok(!ledger.proposals().some((p) => p.symbol === "THIN/USD"), "not even logged");
+  } finally {
+    ledger.close();
+  }
+});
+
+test("a crypto scan told to stop (taps unread) logs its ideas but sends none", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const up = series(80, (i) => 50 + i * 0.5);
+    const last = up.at(-1)?.date ?? "";
+    const result = await cryptoScan({
+      ledger,
+      config: { ...CONFIG, crypto: { symbols: ["BTC/USD"], riskPerTradePct: 0.25, maxPerDay: 2 } },
+      recipes: [recipe("long")],
+      provider: fakeProvider(new Map([["BTC/USD", up]])),
+      now: new Date(`${last}T23:59:00Z`),
+      stopped: "your taps could not be read",
+    });
+    assert.equal(result.stopped, "your taps could not be read");
+    assert.equal(result.ideas.length, 0);
+    assert.equal(result.logged, 1);
+    assert.ok(ledger.proposals().every((p) => p.status === "shadow"));
   } finally {
     ledger.close();
   }

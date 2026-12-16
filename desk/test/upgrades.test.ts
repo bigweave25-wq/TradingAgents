@@ -6,6 +6,7 @@ import { alpacaPreMarket, type LiveQuote } from "../src/data/alpaca.ts";
 import { ECON_CALENDAR, econCoverageNote, econDay, econLine } from "../src/data/econ.ts";
 import { edgesOf, freshNewsCount, overviewOf, SECTOR_ETFS, sectorBoard } from "../src/flow/edges.ts";
 import { OPEN_CHECK, openCheckText, openingCheck, openVerdict } from "../src/flow/openCheck.ts";
+import { deskState } from "../src/flow/state.ts";
 import { pickTop, saveTopPick } from "../src/flow/topPick.ts";
 import { washSaleHit, washSaleLine } from "../src/flow/washSale.ts";
 import { freshState } from "../src/lab/backtest.ts";
@@ -69,6 +70,24 @@ test("the Risk Desk halves size on a halve day and turns down day trades on a sk
   assert.ok(skip.vetoes.some((v) => /Fed decision today/.test(v)));
   const swing = rule(P, { ...state, econ: { action: "skip", label: "Fed decision" } }, CONFIG, 5);
   assert.ok(!swing.vetoes.some((v) => /Fed decision/.test(v)), "a swing trade isn't a day trade");
+});
+
+test("the event-day guard halves the session the plans trade in, not the bar they came from", () => {
+  const ledger = new Ledger(":memory:");
+  const now = new Date("2027-01-13T12:00:00Z");
+  // Planned from Tuesday's close, traded on CPI Wednesday: half size on the CPI day itself.
+  assert.equal(deskState(ledger, CONFIG, "2027-01-12", now).econ?.action, "halve");
+  assert.match(deskState(ledger, CONFIG, "2027-01-12", now).econ?.label ?? "", /CPI/);
+  // Planned from Wednesday's close: Thursday is a normal day.
+  assert.equal(deskState(ledger, CONFIG, "2027-01-13", now).econ, null);
+  // Jobs Friday, planned from Thursday's close; and the Fed decision day.
+  assert.match(deskState(ledger, CONFIG, "2027-01-07", now).econ?.label ?? "", /jobs/);
+  assert.match(deskState(ledger, CONFIG, "2027-01-26", now).econ?.label ?? "", /Fed/);
+  // The morning list's "CPI today" line uses today; the Risk Desk now agrees with it.
+  assert.equal(
+    econDay("2027-01-13", CONFIG)?.label,
+    deskState(ledger, CONFIG, "2027-01-12", now).econ?.label,
+  );
 });
 
 // --- 1 and 3. Float, news, volume and sector edges ---

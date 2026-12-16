@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { voteLine } from "../src/agents/team.ts";
 import {
   deputyOf,
+  deskVotesText,
   type VoteScore,
   voteWeight,
   voteWeights,
@@ -89,4 +90,14 @@ test("the score's agreement check counts weighted debate votes", () => {
   const base = { ideas: [p], graded: [], verdicts: () => [] };
   assert.equal(factorsOf(p, base).agree, 0.5);
   assert.ok(factorsOf(p, { ...base, votes: () => ({ take: 3, pass: 0.5 }) }).agree > 0.7);
+});
+
+test("the weekly report carries the DESK VOTES board once any seat has a graded vote", () => {
+  // No graded votes (no AI key, or nothing graded yet): the report stays short.
+  assert.equal(deskVotesText([score("dayLong", 0, null), score("week", 0, null)]), null);
+  const board = deskVotesText([score("dayLong", 0, null), score("week", 40, 0.6)]) ?? "";
+  assert.match(board, /^DESK VOTES \(how each specialist's votes did\):/);
+  assert.match(board, /no graded votes yet/);
+  assert.match(board, /its votes were worth \+0\.60R a trade/);
+  assert.match(board, /\nDEPUTY: .*\nVOTE WEIGHTS: /);
 });

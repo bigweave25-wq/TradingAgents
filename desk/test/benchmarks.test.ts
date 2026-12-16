@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { GradedRow } from "../src/core/db.ts";
 import type { Bar } from "../src/core/types.ts";
@@ -99,24 +100,64 @@ test("a strategy that only rides a steady rise doesn't beat being in every day",
   );
 });
 
-test("an idea waits for a complete sector list instead of being saved without a peer", async () => {
+test("SPY and the trend rule are saved at once; the peer waits for a complete sector list", async () => {
+  const { Ledger } = await import("../src/core/db.ts");
+  const { benchmarkGraded, benchmarks } = await import("../src/lab/benchmarks.ts");
+  const ledger = new Ledger(":memory:");
+  const graded = Array.from({ length: 3 }, (_, i) => ({
+    proposal: { id: `p${i}`, agent: "Rico", symbol: `S${i}`, side: "long", basedOn: day(59) },
+    alerted: true,
+    worst: { fill: 100, exit: 101, tradeDate: day(61) },
+  })) as unknown as GradedRow[];
+  ledger.graded = () => graded;
+  const b = bars(Array.from({ length: 70 }, (_, i) => 100 + i));
+  const run = (pool: (s: string) => string[] | null, limit?: number) =>
+    benchmarkGraded({
+      ledger,
+      spy: b,
+      barsFor: async () => b,
+      pool: async (s) => pool(s),
+      ...(limit ? { limit } : {}),
+    });
+  // The sector list is incomplete: every idea still gets its SPY and trend parts now.
+  const first = await run(() => null);
+  assert.equal(first.length, 3);
+  assert.ok(first.every((x) => x.spyPct !== null && x.peer === null && x.peerPending === true));
+  assert.equal(benchmarks(ledger).length, 3);
+  // A later run fills the peers in, and nothing is done twice.
+  const second = await run(() => ["BBB"]);
+  assert.equal(second.length, 3);
+  assert.ok(second.every((x) => x.peer?.symbol === "BBB" && x.peerPending === undefined));
+  assert.equal((await run(() => ["BBB"])).length, 0);
+  ledger.close();
+});
+
+test("one idea stuck waiting for a peer never holds up the new ones behind it", async () => {
   const { Ledger } = await import("../src/core/db.ts");
   const { benchmarkGraded } = await import("../src/lab/benchmarks.ts");
   const ledger = new Ledger(":memory:");
-  const graded = [
-    {
-      proposal: { id: "p1", agent: "Rico", symbol: "AAA", side: "long", basedOn: day(59) },
-      alerted: true,
-      worst: { fill: 100, exit: 101, tradeDate: day(61) },
-    },
-  ] as unknown as GradedRow[];
+  const graded = Array.from({ length: 4 }, (_, i) => ({
+    proposal: { id: `q${i}`, agent: "Rico", symbol: `T${i}`, side: "long", basedOn: day(59) },
+    alerted: true,
+    worst: { fill: 100, exit: 101, tradeDate: day(61) },
+  })) as unknown as GradedRow[];
   ledger.graded = () => graded;
   const b = bars(Array.from({ length: 70 }, (_, i) => 100 + i));
-  const run = (pool: string[] | null) =>
-    benchmarkGraded({ ledger, spy: b, barsFor: async () => b, pool: async () => pool });
-  assert.equal((await run(null)).length, 0);
-  assert.equal(ledger.getState("bench:p1"), null, "not saved, so tried again next run");
-  const made = await run(["BBB"]);
-  assert.equal(made[0]?.peer?.symbol, "BBB");
+  const run = () =>
+    benchmarkGraded({ ledger, spy: b, barsFor: async () => b, pool: async () => null, limit: 2 });
+  assert.deepEqual(
+    (await run()).map((x) => x.proposalId),
+    ["q0", "q1"],
+  );
+  // The next run starts on the new ideas, not the two still owed a peer.
+  assert.deepEqual(
+    (await run()).map((x) => x.proposalId),
+    ["q2", "q3"],
+  );
   ledger.close();
+});
+
+test("the yardstick run resets its owed flag for each idea, so one SEC error blanks only that idea", () => {
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.match(cli, /const pool = async \(symbol: string\)[\s\S]{0,200}?owed = false;/);
 });

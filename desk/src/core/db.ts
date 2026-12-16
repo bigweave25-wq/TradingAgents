@@ -76,6 +76,9 @@ CREATE TABLE IF NOT EXISTS reviews (
   proposal_id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
+-- every change to the kill switch or the drawdown halt: when, from where (phone, menu, cli or the desk
+-- itself) and what changed, so a resume can always be traced later
+CREATE TABLE IF NOT EXISTS safety_log (at TEXT NOT NULL, source TEXT NOT NULL, change TEXT NOT NULL);
 -- your own fills, replied from your phone: private, never on the public dashboard. source says where a
 -- fill came from: telegram (your reply), ibkr-paper or ibkr-live (the IBKR bridge)
 CREATE TABLE IF NOT EXISTS my_fills (
@@ -85,7 +88,7 @@ CREATE TABLE IF NOT EXISTS my_fills (
 `;
 
 /** A Telegram message the desk sent: the alert itself, or a question you can reply to. */
-export type MessageKind = "alert" | "why" | "fill";
+export type MessageKind = "alert" | "why" | "fill" | "resume";
 
 /** Where a fill came from: your Telegram reply, or the IBKR bridge on its paper or live account. */
 export type FillSource = "telegram" | "ibkr-paper" | "ibkr-live";
@@ -122,6 +125,18 @@ export interface TicketRow {
 
 /** Your answer to an alert: you paper traded it, passed on it, or hit the kill switch from it. */
 export type UserActionKind = "paper_trade" | "pass" | "kill";
+
+/**
+ * Where a kill switch or halt change came from: your phone (a tap or a command to the bot), the Run
+ * workflow menu on GitHub, the command line, or the desk itself (the drawdown halt).
+ */
+export type SafetySource = "phone" | "menu" | "cli" | "desk";
+
+export interface SafetyEntry {
+  at: string;
+  source: SafetySource;
+  change: string;
+}
 
 export interface UserAction {
   alertId: string;
@@ -557,6 +572,21 @@ export class Ledger {
     this.db
       .prepare("INSERT INTO user_actions (alert_id, action, note, created_at) VALUES (?, ?, ?, ?)")
       .run(alertId, action, note, now());
+  }
+
+  /** Records a change to the kill switch or the drawdown halt. Never deleted. */
+  logSafety(source: SafetySource, change: string): void {
+    this.db
+      .prepare("INSERT INTO safety_log (at, source, change) VALUES (?, ?, ?)")
+      .run(now(), source, change);
+  }
+
+  /** Every kill switch and halt change, oldest first. */
+  safetyLog(): SafetyEntry[] {
+    return this.db
+      .prepare("SELECT * FROM safety_log ORDER BY rowid")
+      .all()
+      .map((r) => ({ at: String(r.at), source: r.source as SafetySource, change: String(r.change) }));
   }
 
   /** Adds your few words to the latest pass on an alert. False if you never passed on it. */

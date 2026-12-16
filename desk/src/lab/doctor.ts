@@ -61,7 +61,9 @@ export const ONE_CHANGES: readonly { label: string; apply: (g: Genes) => Genes |
     label: "longer breakout look-back (+5 days)",
     apply: (g) => ({ ...g, breakoutLookback: g.breakoutLookback + 5 }),
   },
-  // From the trade autopsy: exits that keep more of the best price, and less risk on gappers.
+  // From the trade autopsy: exits that keep more of the best price, and less risk on gappers. The two
+  // exit changes need a 3-day hold, and the league promotes only 1-day holds for now (lab/league.ts):
+  // they are bred and tracked, but cannot replace the champion yet.
   {
     label: "break-even stop after +1R (held 3+ days)",
     apply: (g) => (g.breakEvenR ? null : { ...g, breakEvenR: 1, holdDays: Math.max(3, g.holdDays ?? 1) }),

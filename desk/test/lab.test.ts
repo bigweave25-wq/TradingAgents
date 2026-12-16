@@ -16,6 +16,7 @@ import {
   teamRecipe,
 } from "../src/engine/library.ts";
 import { runSetup } from "../src/engine/setups.ts";
+import { cryptoScan } from "../src/flow/crypto.ts";
 import { holdsOf } from "../src/flow/review.ts";
 import {
   nextRuleNum,
@@ -43,7 +44,7 @@ import {
   walkForwardGate,
 } from "../src/lab/lab.ts";
 import { testRule } from "../src/lab/ruleTest.ts";
-import { bar, CONFIG, series } from "./helpers.ts";
+import { bar, CONFIG, fakeProvider, series } from "./helpers.ts";
 
 /** A random walk with the odd gap day on heavy volume, so every rule in the library gets a chance. */
 function walk(n: number, seed: number, start = 50, firstDate = "2018-01-01"): Bar[] {
@@ -608,7 +609,7 @@ test("the rule writer: a readable rule comes back checked; an untestable one say
   assert.match(off.problem ?? "", /AI key/);
 });
 
-test("rules queue three at a time and only passed ones join the Saturday lab", () => {
+test("rules queue three at a time and only passed ones join the lab's full retest", () => {
   const ledger = new Ledger(":memory:");
   assert.ok(queueRule(ledger, "a"));
   assert.ok(queueRule(ledger, "b"));
@@ -630,4 +631,40 @@ test("rules queue three at a time and only passed ones join the Saturday lab", (
   );
   assert.match(rulesText(ledger), /#2 PASSED: RSI\(2\) under 10/);
   assert.match(rulesText(ledger), /2 waiting/);
+});
+
+test("the crypto council votes on the pairs in the nightly crypto scan, in shadow only", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const crypto = (m: Member): Member => ({ ...m, market: "crypto" });
+    const members = [
+      crypto(member("a", "momentum-6m", "long", 0.3)),
+      crypto(member("b", "ma-pullback", "long", 0.5)),
+      member("stock", "momentum-6m", "long", 0.4),
+    ];
+    ledger.setState(
+      "council:state",
+      JSON.stringify({ formed: "2024-01-01", members, reserves: [], changes: [] }),
+    );
+    const btc = STEADY.map((b) => ({ ...b }));
+    const last = btc.at(-1)?.date ?? "";
+    const result = await cryptoScan({
+      ledger,
+      config: { ...CONFIG, crypto: { symbols: ["BTC/USD"], riskPerTradePct: 0.25, maxPerDay: 2 } },
+      recipes: [],
+      provider: fakeProvider(new Map([["BTC/USD", btc]])),
+      now: new Date(`${last}T23:59:00Z`),
+    });
+    const c = result.council;
+    assert.ok(c, "the crypto members sat");
+    assert.equal(c.members, 2, "only the crypto members vote on pairs");
+    assert.equal(c.voting, 2, "BTC's own trend sets their conditions");
+    assert.equal(c.logged, 1, "two for, none against: one council pick");
+    assert.equal(result.ideas.length, 0, "the council never sends an idea");
+    const pick = ledger.proposals().find((p) => p.agent === "council");
+    assert.equal(pick?.symbol, "BTC/USD");
+    assert.equal(pick?.status, "shadow");
+  } finally {
+    ledger.close();
+  }
 });

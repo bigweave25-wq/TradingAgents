@@ -1,7 +1,7 @@
 // Your plain-English rules: /rule queues one from your phone, the nightly check has the rule writer
 // read it and the lab test it with its usual checks, and the answer comes back by Telegram. A rule that
-// passes joins the Saturday lab with every other strategy and goes through the council like them: it
-// never alerts just because you wrote it. Paper only. Kept in the ledger, never in the public app.
+// passes joins the lab's next full retest (once a quarter) with every other strategy and goes through
+// the council like them: it never alerts just because you wrote it. Paper only. Kept in the ledger, never in the public app.
 
 import type { Ledger } from "../core/db.ts";
 import type { Recipe } from "../core/types.ts";
@@ -79,7 +79,7 @@ export function noteSwarmTried(ledger: Ledger, tried: readonly TriedRule[]): voi
   ledger.setState(TRIED, JSON.stringify([...swarmTried(ledger), ...tried].slice(-RULES.maxTried)));
 }
 
-/** The rules that passed, as recipes for the Saturday lab. */
+/** The rules that passed, as recipes for the lab's full retest. */
 export function passedRuleRecipes(ledger: Ledger): Recipe[] {
   return savedRules(ledger)
     .filter((r) => r.verdict === "passed")

@@ -150,7 +150,13 @@ test("the morning list leads with the top pick and stars its row", () => {
   const rows = text.split("\n");
   assert.match(rows[1] ?? "", /^⭐ TOP PICK TODAY: BUY BBB$/);
   assert.ok(rows.some((r) => /target \$103\.00 \(then \$105\.00\) · stop \$98\.00/.test(r)));
-  assert.ok(rows.some((r) => /out by 11:45 AM MT\. Highest trade score this morning \(7\.4\/10\)/.test(r)));
+  assert.ok(
+    rows.some((r) =>
+      /out by 11:45 AM MT\. Highest trade score this morning: 7\.4\/10 before the desk's vote \(its alert has the final score\)/.test(
+        r,
+      ),
+    ),
+  );
   assert.ok(rows.some((r) => r.startsWith("Unproven")));
   assert.ok(rows.some((r) => /^1\. ⭐ BUY BBB/.test(r)));
   assert.ok(rows.some((r) => /^2\. BUY AAA/.test(r)));

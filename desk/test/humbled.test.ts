@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { zonedInstant } from "../src/core/calendar.ts";
 import { Ledger } from "../src/core/db.ts";
 import type { Alert, Bar, Proposal } from "../src/core/types.ts";
 import { dayScorecard } from "../src/flow/dayScore.ts";
-import { cueText, dueCues, sendCues, type Taken } from "../src/flow/exitCues.ts";
+import { cueText, dueCues, sendCues, type Taken, tradesOn } from "../src/flow/exitCues.ts";
 import { openCheckText, openVerdict } from "../src/flow/openCheck.ts";
-import { saveWait, waitLine, waitR, waitRecord } from "../src/flow/waitOpen.ts";
+import { openR, saveWait, waitLine, waitR, waitRecord } from "../src/flow/waitOpen.ts";
 import {
   findGaps,
   GAP_GO,
@@ -63,6 +64,17 @@ test("exit cues: breakeven at +1R, half off at target 1, then out at breakeven",
   const short = { ...P, side: "short" as const, stop: 104, target1: 90 };
   assert.deepEqual(dueCues({ p: short, last: 94, sent: none, nearOutBy: false }), ["breakeven"]);
   assert.match(cueText("target1", short, 89, none), /Buy back half at \$90\.00/);
+});
+
+test("the out-by cue follows the session a plan trades in, also one sent the evening before", () => {
+  // Planned from Monday 2027-01-11's close: sent that evening or the next morning, it trades Tuesday.
+  assert.equal(tradesOn({ basedOn: "2027-01-11" }, "2027-01-12"), true);
+  assert.equal(tradesOn({ basedOn: "2027-01-11" }, "2027-01-11"), false);
+  // Friday's plan trades Monday; and an intraday idea spotted Tuesday was planned from Monday's bar.
+  assert.equal(tradesOn({ basedOn: "2027-01-08" }, "2027-01-11"), true);
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.match(cli, /outBy: dayTrade && tradesOn\(p, ny\.date\) \? outByToday : null/);
+  assert.doesNotMatch(cli, /newYorkNow\(new Date\(alert\.createdAt\)\)\.date === ny\.date/);
 });
 
 test("exit cues go once each and are remembered in the ledger", async () => {
@@ -245,6 +257,29 @@ test("the wait copy ignores minutes before 10:05 New York and keeps a running re
     /5 day trades: current start \+3\.00R, waiting \+2\.00R \(too early/,
   );
   ledger.close();
+});
+
+test("the current start of a morning plan is graded on the same minutes, from the 9:30 open", () => {
+  const plan = { ...P, shares: 10, entryLow: 100, entryHigh: 100.5 };
+  const at = (hm: string) => zonedInstant("2027-01-12", hm, "America/New_York").toISOString();
+  const mins = [
+    // Pre-market: a dip to the stop that a morning plan never trades.
+    { t: at("08:00"), open: 96, high: 96, low: 94, close: 95 },
+    // The open fills inside the range and target 1 comes first; then the stop.
+    { t: at("09:30"), open: 100.2, high: 111, low: 100, close: 110 },
+    { t: at("09:31"), open: 110, high: 110.5, low: 94, close: 94 },
+  ];
+  const outBy = zonedInstant("2027-01-12", "15:45", "America/New_York");
+  const costs = { slippageBps: 0, commissionPerShare: 0 };
+  const r = openR("p1", plan, mins, "2027-01-12", outBy, costs);
+  // Half out at 110, half stopped at 95, from a 100.2 fill: a small win in true order. The daily bar's
+  // worst case, which can't tell the order, would call the whole day a stop.
+  assert.ok(r > 0, `got ${r}`);
+  assert.equal(
+    openR("p1", plan, mins.slice(0, 1), "2027-01-12", outBy, costs),
+    0,
+    "no minutes from the open",
+  );
 });
 
 // --- 5. End-of-day scorecard ---

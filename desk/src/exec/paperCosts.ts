@@ -1,6 +1,10 @@
-import type { Bar, Proposal } from "../core/types.ts";
+import type { Ledger } from "../core/db.ts";
+import type { Bar, DeskConfig, Proposal } from "../core/types.ts";
+import type { MinuteBarsProvider } from "../data/alpaca.ts";
 import type { Costs } from "../engine/grade.ts";
+import { cachedOverview } from "../flow/edges.ts";
 import { harshCosts } from "../lab/lab.ts";
+import { PaperAdapter } from "./paper.ts";
 
 /**
  * Paper trades pay the lab's harsh costs, not the desk's base guess: three times the slippage (at least
@@ -30,4 +34,22 @@ export function paperCosts(
   )
     extra += PAPER_EXTRA.floatBps;
   return { ...base, ...harsh, slippageBps: harsh.slippageBps + extra };
+}
+
+/**
+ * The paper engine every run settles tickets with: the morning scan, the 15-minute scans and the evening
+ * review all charge these harsh costs, so no ticket settles cheaply because of which run happened to
+ * settle it.
+ */
+export function harshPaperAdapter(
+  config: DeskConfig,
+  ledger: Ledger,
+  minutes: MinuteBarsProvider | null,
+): PaperAdapter {
+  return new PaperAdapter(config.costs, minutes, config.timezone, (t, session, prev) => {
+    const p = ledger.proposal(t.proposalId);
+    if (!p) return config.costs;
+    const floatShares = cachedOverview(ledger, p.symbol, session.date)?.floatShares ?? null;
+    return paperCosts(config.costs, p, { session, prev, floatShares });
+  });
 }
