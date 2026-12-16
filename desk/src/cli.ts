@@ -131,6 +131,7 @@ import { deskState, phoneStop } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
 import { isEligible, pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
+import { claimSlot, lateRefusal, readTrigger, SLOTTED, type Trigger, triggerLine } from "./flow/trigger.ts";
 import { saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
 import { quietPings, takeQuietPings } from "./flow/watchList.ts";
@@ -291,6 +292,27 @@ async function main(): Promise<number> {
   // The recipe files, plus the league's variants and its promote, demote and retire calls.
   const recipes = leagueRecipes(loadRecipes(), ledger);
   try {
+    if (SLOTTED.has(command)) {
+      // Which trigger started this run and how late; a slot that already ran, or a scan that started
+      // too late to be useful, does nothing (flow/trigger.ts).
+      let trigger: Trigger;
+      try {
+        trigger = readTrigger(process.env, new Date());
+      } catch (error) {
+        throw new ConfigError((error as Error).message);
+      }
+      console.log(triggerLine(trigger));
+      const ran = claimSlot(ledger, command, trigger);
+      if (ran) {
+        console.log(ran);
+        return 0;
+      }
+      const late = lateRefusal(command, trigger);
+      if (late) {
+        await refuseLate(ledger, command, late);
+        return 0;
+      }
+    }
     switch (command) {
       case "scan":
         await scan(ledger, config, recipes);
@@ -1786,6 +1808,23 @@ async function stockChecks(ledger: Ledger, config: DeskConfig, desk: ButtonDesk 
   } catch (error) {
     console.error(`  stock checks: ${(error as Error).message}`);
   }
+}
+
+/**
+ * A run that started too late sends no ideas. It still logs your taps (a kill switch above all), and a
+ * late morning scan tells you on the phone, since no morning list will come.
+ */
+async function refuseLate(ledger: Ledger, command: string, why: string): Promise<void> {
+  const desk = buttonDesk(ledger);
+  await logTaps(desk);
+  console.log(why);
+  if (command === "scan" && desk)
+    await phone.send("late-scan note", () =>
+      desk.bot.send(
+        desk.chatId,
+        `⏰ ${why}\nThe desk's clock is running late. The cloud timer in desk/broker/CLOUD.md starts the scans on time.`,
+      ),
+    );
 }
 
 /**

@@ -705,6 +705,13 @@ export class Ledger {
       .prepare("INSERT OR REPLACE INTO state (key, value, updated_at) VALUES (?, ?, ?)")
       .run(key, value, now());
   }
+
+  /** Deletes state keys that start with `prefix` and were last written before `before` (ISO time). */
+  pruneState(prefix: string, before: string): void {
+    this.db
+      .prepare("DELETE FROM state WHERE substr(key, 1, ?) = ? AND updated_at < ?")
+      .run(prefix.length, prefix, before);
+  }
 }
 
 type Row = Record<string, unknown>;
