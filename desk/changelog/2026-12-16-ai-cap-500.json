@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "changed",
+  "what": "The desk's monthly AI spend cap goes from $100 to $500 (ai.monthlyBudgetUsd, and the default when desk.json has no ai block). Spend still follows the estimate; the cap is a ceiling the agents go quiet at.",
+  "why": "Big Weave raised the cap to $500 to leave room for new AI features. He sets the Anthropic console's own spend limit himself."
+}
