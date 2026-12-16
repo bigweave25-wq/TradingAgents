@@ -44,6 +44,8 @@ export interface IntradayResult {
   dataErrors: string[];
   watchOnly: string | null;
   regime: Regime | null;
+  /** On a trading day in the scan's window, no daily bars or no live prices at all: a data outage. */
+  outage?: boolean;
 }
 
 /**
@@ -129,14 +131,14 @@ export async function intradayScan(opts: {
       .map((b) => b.at(-1)?.date ?? "")
       .sort()
       .at(-1) || null;
-  if (!session) return { ...result, skipped: "no market data" };
+  if (!session) return { ...result, skipped: "no market data", outage: true };
 
   let quotes: Map<string, LiveQuote>;
   try {
     quotes = await opts.live(symbols, phase);
   } catch (error) {
     if (!(error instanceof DataError)) throw error;
-    return { ...result, skipped: `no live prices: ${error.message}` };
+    return { ...result, skipped: `no live prices: ${error.message}`, outage: true };
   }
 
   if (config.regime) {

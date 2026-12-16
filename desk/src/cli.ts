@@ -1084,6 +1084,11 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
       : {}),
   });
   for (const e of result.dataErrors) console.error(`  data: ${e}`);
+  if (result.outage) {
+    // A trading day with no prices is a broken data source, not a quiet scan: the run ends red.
+    noteDataOutage(ledger, "intraday scan", [...result.dataErrors, `all: ${result.skipped}`]);
+    process.exitCode = 1;
+  } else if (!result.skipped) noteDataOutage(ledger, "intraday scan", null);
   if (result.skipped) {
     console.log(`Intraday scan skipped: ${result.skipped}.`);
     ledger.finishRun(ledger.startRun("intraday"), `nothing scanned: ${result.skipped}`);
@@ -2506,8 +2511,10 @@ async function sideReport(ledger: Ledger, label: string, result: SideResult): Pr
     })),
   );
   if (!result.day) {
+    // Not one symbol had a bar: a broken data source, not a quiet day. The run ends red.
     console.log(`No prices, so no ${label.toLowerCase()} scan.`);
     noteDataOutage(ledger, `${label.toLowerCase()} scan`, result.dataErrors);
+    process.exitCode = 1;
     return;
   }
   noteDataOutage(ledger, `${label.toLowerCase()} scan`, null);

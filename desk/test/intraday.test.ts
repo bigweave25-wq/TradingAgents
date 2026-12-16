@@ -11,6 +11,7 @@ import {
   type LiveQuote,
   type MinuteBarsProvider,
 } from "../src/data/alpaca.ts";
+import { DataError } from "../src/data/provider.ts";
 import { bucketRecord, gateScore } from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
 import { buildTicket } from "../src/exec/ticket.ts";
@@ -88,6 +89,48 @@ test("the intraday scan alerts on a new idea once, then counts it as a repeat", 
     assert.equal(tickets.length, 1);
     assert.equal(gateScore(tickets, DESK).working, 0);
     assert.equal(bucketRecord(tickets, "intraday").working, 1);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("an intraday scan with no market data on a trading day is an outage, and the run ends red", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const none = await intradayScan({
+      ledger,
+      config: DESK,
+      recipes: [LONG],
+      provider: fakeProvider(new Map()),
+      live: async () => quote(at("11:00")),
+      now: at("11:00"),
+    });
+    assert.equal(none.skipped, "no market data");
+    assert.equal(none.outage, true);
+    const noLive = await intradayScan({
+      ledger,
+      config: DESK,
+      recipes: [LONG],
+      provider: fakeProvider(new Map([["PULL", BARS]])),
+      live: async () => {
+        throw new DataError("Alpaca unreachable");
+      },
+      now: at("11:00"),
+    });
+    assert.equal(noLive.outage, true);
+    // A quiet skip is not an outage.
+    assert.equal((await run(ledger, new Date("2024-04-27T15:00:00Z"))).outage, undefined);
+    const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+    const intraday = cli.slice(cli.indexOf("async function intraday("));
+    assert.match(
+      intraday.slice(0, intraday.indexOf("\n}\n")),
+      /if \(result\.outage\) \{[\s\S]{0,300}?process\.exitCode = 1/,
+    );
+    const side = cli.slice(cli.indexOf("async function sideReport("));
+    assert.match(
+      side.slice(0, side.indexOf("\n}\n")),
+      /if \(!result\.day\) \{[\s\S]{0,300}?process\.exitCode = 1/,
+    );
   } finally {
     ledger.close();
   }
