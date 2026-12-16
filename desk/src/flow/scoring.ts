@@ -104,9 +104,13 @@ export function previewPre(
   return preScore(factorsOf(p, ctx), currentWeights(ledger).weights);
 }
 
-/** True once the score has enough graded trades behind it to drop the "rough" label. */
+/** True until the score has enough filled, graded trades behind it to drop the "rough" label. */
 export const scoreIsRough = (ledger: Ledger) =>
-  ledger.graded({ alertedOnly: true }).length < SCORE.roughUntil;
+  filledCount(ledger.graded({ alertedOnly: true })) < SCORE.roughUntil;
+
+/** Graded trades that filled: an idea that never filled risked nothing and tells the score little. */
+export const filledCount = (graded: readonly { worst: { fill: number | null } }[]) =>
+  graded.filter((g) => g.worst.fill !== null).length;
 
 /** Moves each weight `share` of the way from the old toward the new, then renormalises to sum to 1. */
 export function blendWeights(old: Weights, next: Weights, share: number): Weights {
@@ -119,7 +123,10 @@ export function blendWeights(old: Weights, next: Weights, share: number): Weight
   return out;
 }
 
-/** Refits the weights when the last fit is a week old (or there was none). Returns the new weights, or null. */
+/**
+ * Refits the weights when the last fit is a week old (or there was none) and enough filled trades are
+ * graded (SCORE.minFit). Returns the new weights, or null.
+ */
 export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null {
   const last = currentWeights(ledger);
   if (last.fittedOn && last.fittedOn > addDays(today, -SCORE.refitDays)) return null;
@@ -131,6 +138,8 @@ export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null 
   // Fit on the latest SCORE.fitWindow trades, then move only part of the way toward the new fit, so one
   // week's trades can't swing the score: a slow blend, not a weekly reset.
   const recent = samples.slice(-SCORE.fitWindow);
+  // Too few filled trades to fit: no refit, so nothing claims the weights were refitted.
+  if (recent.length < SCORE.minFit) return null;
   const fitted: StoredWeights = {
     weights: blendWeights(last.weights, fitWeights(recent), SCORE.blend),
     fittedOn: today,

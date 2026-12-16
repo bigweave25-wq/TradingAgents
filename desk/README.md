@@ -480,9 +480,9 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   weekly report. The Chief, the overseer, keeps the final say: the weights only shape the score and the
   tally, never the rules, and no agent can trade.
 - **Trade score, journal and outlier reviews.** Every alert gets a score from 0 to 10 to two places
-  (9.56/10), labelled rough until 50 trades are graded. It weighs seven checks: setup strength, the
+  (9.56/10), labelled rough until 50 filled trades are graded. It weighs seven checks: setup strength, the
   strategy's record, the market trend, volume, reward vs risk, the desk's agreement and the agent's
-  record. The weights refit once a week from graded trades, and the score an alert went out with is
+  record. The weights refit once a week, once 60 filled trades are graded, and the score an alert went out with is
   never changed. After grading, a post score rates how it went (result, how much of the best move was
   kept, how calm the path was). The app's Journal lists every idea with its score before and after, with
   search and filters. Results shows how often each score band won, mean and median R per strategy and
