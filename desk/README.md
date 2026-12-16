@@ -553,8 +553,8 @@ can place, change or approve a trade, and every one is off until you add a key.
   the only champion on its side).
 - **More code bots after the gate.** Until the 50-trade gate is passed the league keeps 8 active
   challengers (40 ever); after it, 40 active (160 ever), so roughly 10 bots now and 30 to 50 later.
-- **SEC filings** (free, optional). With a `SEC_CONTACT_EMAIL` secret (any address the SEC can reach;
-  it asks for one in each request), each stock alert gets a line on its 8-Ks and insider Form 4s from
+- **SEC filings** (free, optional). With a `SEC_CONTACT_EMAIL` secret or repository variable (any
+  address the SEC can reach; it asks for one in each request), each stock alert gets a line on its 8-Ks and insider Form 4s from
   the last 3 days. The guard allows only the SEC's ticker list, filing histories and filed documents.
 
 The eight AI agents are six strategy specialists, Ivan and the Chief (`npm run desk -- team` lists
@@ -714,10 +714,8 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
   counts as chasing), SPY's pre-market move (1% against the trade means skip), the pre-market VWAP and
   pre-market volume. True opening-imbalance data isn't in Alpaca's free feed, so the check doesn't use
   it. The free pre-market prices run about 15 minutes behind, and the message says as of when. In winter,
-  the 7:18 AM MT intraday run sends it. From mid-March, while daylight saving time is on, no scheduled run
-  falls in that window. To get it at 7:26, add a schedule line of your own to `.github/workflows/desk.yml`:
-  `26 14 * * 1-5` in winter, `26 13 * * 1-5` in summer. A schedule the workflow doesn't recognize runs
-  `telegram check`, which includes the opening check.
+  the 7:18 AM MT intraday run sends it. While daylight saving time is on (mid-March to early November), a
+  7:26 AM MT intraday run sends it (`26 13 * * 1-5` in `.github/workflows/desk.yml`).
 
 ## Exit cues, the scorecard and two tests
 

@@ -15,8 +15,10 @@ name: Desk alerts
 # Optional; the desk runs without each and says what it skipped:
 #   ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY   a free Alpaca market-data key: minute bars for paper fills
 #   ANTHROPIC_API_KEY    turns on the eight AI agents (six strategy specialists who debate and vote,
-#                        Ivan, the Chief): about $11 a month at the estimate, capped at $100
+#                        Ivan, the Chief): about $14 a month at the estimate, capped at $500 a month
+#                        and $20 a day (ai.monthlyBudgetUsd and ai.dailyBudgetUsd in desk/config/desk.json)
 #   SEC_CONTACT_EMAIL    an email the SEC can reach: it asks for one in each request to its free filings data
+#                        (a secret or a repository variable: either one works)
 #   LEDGER_BACKUP_PASSPHRASE   any long random phrase: encrypts the daily ledger backup
 #   HEALTHCHECKS_PING_URL      a free Healthchecks.io check's ping URL: pinged after every scheduled run
 #                        (at /fail when the run failed). Set the check to period 1 day, grace 2 hours.
@@ -44,6 +46,9 @@ on:
     - cron: "30,45 12 * * 1-5"
     - cron: "30,45 13 * * 1-5"
     - cron: "3,18,33,48 14-20 * * 1-5"
+    # The opening check on the top pick (7:15 to 7:29 AM MT). In winter the 14:18 run above covers it;
+    # while daylight saving time is on, this 7:26 AM MT run does. In winter it is a 6:26 AM pre-market scan.
+    - cron: "26 13 * * 1-5"
     # After the close: grade the day and settle its paper tickets (and log taps), twice in case the
     # day's prices come in late.
     - cron: "17 21-22 * * 1-5"
@@ -86,7 +91,9 @@ on:
 permissions:
   contents: read
 
-# One run at a time, so two runs never write the ledger at once. A later run waits; none is cancelled.
+# One run at a time, so two runs never write the ledger at once. A run that starts while another is going
+# waits, but only one run can wait: when a newer one queues, GitHub cancels the waiting one. That is why
+# no run starts at :00 or :15 in hours 12 and 13, just after the morning scan (see the schedule above).
 concurrency:
   group: desk
   cancel-in-progress: false
@@ -168,12 +175,14 @@ jobs:
             ${{ github.event_name == 'workflow_dispatch' && inputs.command ||
             github.event_name == 'push' && 'status' ||
             ((github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5') && 'scan' ||
-            ((github.event.schedule == '3,33 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '3,18,33,48 14-20 * * 1-5') && 'intraday' ||
+            ((github.event.schedule == '3,33 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '3,18,33,48 14-20 * * 1-5' || github.event.schedule == '26 13 * * 1-5') && 'intraday' ||
             (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
             (github.event.schedule == '38 0 * * *' && 'crypto' ||
             (github.event.schedule == '53 21 * * 1-5' && 'futures' ||
             (github.event.schedule == '23 9 * * 6' && 'weekly' ||
-            (github.event.schedule == '23 3 * * 6' && 'lab' || 'telegram check'))))))) }}
+            (github.event.schedule == '23 3 * * 6' && 'lab' ||
+            ((github.event.schedule == '47 2 * * *' || github.event.schedule == '47 14 * * 0,6') && 'telegram check' ||
+            'telegram check')))))))) }}
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -183,7 +192,7 @@ jobs:
           # Free Alpha Vantage key, for the earnings blackout (read-only calendar). Optional.
           ALPHAVANTAGE_API_KEY: ${{ secrets.ALPHAVANTAGE_API_KEY }}
           # Any email the SEC can reach (its fair-access rule): free 8-K and Form 4 lookups. Optional.
-          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL || vars.SEC_CONTACT_EMAIL }}
           # Read-only, for the scout's GitHub search rate limit.
           GITHUB_TOKEN: ${{ github.token }}
         run: |
