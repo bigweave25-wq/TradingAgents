@@ -145,7 +145,7 @@ import {
   type Trigger,
   triggerLine,
 } from "./flow/trigger.ts";
-import { saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
+import { openR, saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
 import { isQuietTime, quietPings, takeQuietPings } from "./flow/watchList.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
@@ -2261,7 +2261,9 @@ async function waitOpenTest(
       );
       if (bars.length === 0) continue;
       const outBy = zonedInstant(session, outByFor(session, config.outBy, config.timezone), config.timezone);
-      saveWait(ledger, p.id, worst.r, waitR(p.id, p, bars, session, outBy, config.costs));
+      // Both copies on minutes: an intraday idea's own grade already is; a morning plan's is regraded.
+      const deskR = spottedIntraday(p.id) ? worst.r : openR(p.id, p, bars, session, outBy, config.costs);
+      saveWait(ledger, p.id, deskR, waitR(p.id, p, bars, session, outBy, config.costs));
     } catch (error) {
       console.error(`  wait test: ${(error as Error).message}`);
     }

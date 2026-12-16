@@ -7,7 +7,7 @@ import type { Alert, Bar, Proposal } from "../src/core/types.ts";
 import { dayScorecard } from "../src/flow/dayScore.ts";
 import { cueText, dueCues, sendCues, type Taken, tradesOn } from "../src/flow/exitCues.ts";
 import { openCheckText, openVerdict } from "../src/flow/openCheck.ts";
-import { saveWait, waitLine, waitR, waitRecord } from "../src/flow/waitOpen.ts";
+import { openR, saveWait, waitLine, waitR, waitRecord } from "../src/flow/waitOpen.ts";
 import {
   findGaps,
   GAP_GO,
@@ -257,6 +257,29 @@ test("the wait copy ignores minutes before 10:05 New York and keeps a running re
     /5 day trades: current start \+3\.00R, waiting \+2\.00R \(too early/,
   );
   ledger.close();
+});
+
+test("the current start of a morning plan is graded on the same minutes, from the 9:30 open", () => {
+  const plan = { ...P, shares: 10, entryLow: 100, entryHigh: 100.5 };
+  const at = (hm: string) => zonedInstant("2027-01-12", hm, "America/New_York").toISOString();
+  const mins = [
+    // Pre-market: a dip to the stop that a morning plan never trades.
+    { t: at("08:00"), open: 96, high: 96, low: 94, close: 95 },
+    // The open fills inside the range and target 1 comes first; then the stop.
+    { t: at("09:30"), open: 100.2, high: 111, low: 100, close: 110 },
+    { t: at("09:31"), open: 110, high: 110.5, low: 94, close: 94 },
+  ];
+  const outBy = zonedInstant("2027-01-12", "15:45", "America/New_York");
+  const costs = { slippageBps: 0, commissionPerShare: 0 };
+  const r = openR("p1", plan, mins, "2027-01-12", outBy, costs);
+  // Half out at 110, half stopped at 95, from a 100.2 fill: a small win in true order. The daily bar's
+  // worst case, which can't tell the order, would call the whole day a stop.
+  assert.ok(r > 0, `got ${r}`);
+  assert.equal(
+    openR("p1", plan, mins.slice(0, 1), "2027-01-12", outBy, costs),
+    0,
+    "no minutes from the open",
+  );
 });
 
 // --- 5. End-of-day scorecard ---

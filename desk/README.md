@@ -827,8 +827,9 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
   won, win rate and total R; the same for the ideas you took; and the best and worst trade.
 - **Wait-for-8:05 test.** Each graded day trade is graded again from the minute bars with no entry
   before 8:05 AM MT (10:05 New York). The evening results show both running totals once there are 5
-  trades, and call a leader after 30. It's shadow only and changes nothing. The current start is graded
-  as the desk grades it: from minutes for intraday ideas, from the daily bar for the morning list.
+  trades, and call a leader after 30. It's shadow only and changes nothing. Both copies are graded on
+  the same minute bars: the current start from the alert for intraday ideas, from the open for the
+  morning list.
 - **Gap-and-go lab test.** After each full lab retest (once a quarter), a gap-up setup from a trading video is graded minute
   by minute on the last two years of the lab's stocks (up to 150 gap days). The setup:
   - the stock gaps up 3% or more above the 200-day average;
