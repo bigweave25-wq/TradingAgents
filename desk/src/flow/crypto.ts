@@ -25,7 +25,7 @@ export interface SideResult {
   logged: number;
   repeats: number;
   dataErrors: string[];
-  /** Why nothing is sent today, if so: the kill switch or the drawdown halt. */
+  /** Why nothing is sent today, if so: the kill switch, the drawdown halt or unread taps. */
   stopped: string | null;
   /** The crypto council's shadow vote (crypto only; null without crypto members). */
   council?: CouncilRun | null;
@@ -145,6 +145,8 @@ interface ScanOpts {
   recipes: readonly Recipe[];
   provider: DailyBarsProvider;
   now?: Date;
+  /** Why nothing may be sent this run though the switches are off (your taps could not be read). */
+  stopped?: string | null;
 }
 
 async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
@@ -180,7 +182,8 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
   result.day = day;
   if (!day) return result;
 
-  if (ledger.getState("kill_switch") === "on") result.stopped = "kill switch is on";
+  if (opts.stopped) result.stopped = opts.stopped;
+  else if (ledger.getState("kill_switch") === "on") result.stopped = "kill switch is on";
   else if (ledger.getState("halted") === "on") result.stopped = "the desk is halted";
 
   const runId = ledger.startRun(cls.kind, `day after ${day}`);

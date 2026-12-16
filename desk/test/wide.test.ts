@@ -386,3 +386,25 @@ test("a thin crypto pair gets no idea: a pair must trade 4 times the largest pos
     ledger.close();
   }
 });
+
+test("a crypto scan told to stop (taps unread) logs its ideas but sends none", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const up = series(80, (i) => 50 + i * 0.5);
+    const last = up.at(-1)?.date ?? "";
+    const result = await cryptoScan({
+      ledger,
+      config: { ...CONFIG, crypto: { symbols: ["BTC/USD"], riskPerTradePct: 0.25, maxPerDay: 2 } },
+      recipes: [recipe("long")],
+      provider: fakeProvider(new Map([["BTC/USD", up]])),
+      now: new Date(`${last}T23:59:00Z`),
+      stopped: "your taps could not be read",
+    });
+    assert.equal(result.stopped, "your taps could not be read");
+    assert.equal(result.ideas.length, 0);
+    assert.equal(result.logged, 1);
+    assert.ok(ledger.proposals().every((p) => p.status === "shadow"));
+  } finally {
+    ledger.close();
+  }
+});

@@ -239,3 +239,23 @@ test("a run that can't read your taps is watch-only and ends red", async () => {
     assert.match(body(name), /if \(tapsUnread\)/, name);
   ledger.close();
 });
+
+test("a menu resume and the crypto and futures scans read your taps before anything else", () => {
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  const body = (name: string) => {
+    const from = cli.slice(cli.indexOf(`async function ${name}(`));
+    return from.slice(0, from.indexOf("\n}\n"));
+  };
+  // resume: a Kill tapped just before is logged first, so the next run can't turn the switch back on.
+  const resume = cli.slice(cli.indexOf('case "resume":'));
+  const resumeCase = resume.slice(0, resume.indexOf("return 0;"));
+  assert.match(resumeCase, /await logTaps\(buttonDesk\(ledger\)\);\s*if \(tapsUnread\) \{[^}]*return 1;/);
+  assert.ok(resumeCase.indexOf("logTaps") < resumeCase.indexOf("resumeDesk("), "taps before the resume");
+  // crypto and futures: a Kill tapped in the evening stops the night's ideas; unread taps send none.
+  for (const name of ["crypto", "futures"]) {
+    const b = body(name);
+    assert.match(b, /await logTaps\(buttonDesk\(ledger\)\);/, name);
+    assert.ok(b.indexOf("logTaps") < b.indexOf("Scan({"), `${name}: taps before the scan`);
+    assert.match(b, /stopped: tapsStop\(\)/, name);
+  }
+});

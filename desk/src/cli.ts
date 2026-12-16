@@ -564,6 +564,13 @@ async function main(): Promise<number> {
         console.log("IBKR orders: send /stop to the bridge bot.");
         return 0;
       case "resume":
+        // Taps first: a Kill tapped just before must be logged now, or the next run would read it and
+        // turn the switch back on. If the taps can't be read, nothing is resumed.
+        await logTaps(buttonDesk(ledger));
+        if (tapsUnread) {
+          console.error("Not resumed: your taps could not be read, and a Kill may be waiting. Try again.");
+          return 1;
+        }
         // The kill switch only; the drawdown halt needs --halt, by hand after a review (flow/state.ts).
         console.log(
           resumeDesk(ledger, process.env.GITHUB_ACTIONS ? "menu" : "cli", values.halt ?? false, config),
@@ -1929,6 +1936,9 @@ async function logTaps(desk: ButtonDesk | null): Promise<void> {
  */
 let tapsUnread: string | null = null;
 
+/** Why a side scan (crypto, futures) must send nothing: your taps could not be read. */
+const tapsStop = () => (tapsUnread ? "your taps could not be read" : null);
+
 function buttonDesk(ledger: Ledger): ButtonDesk | null {
   const token = telegramToken();
   const chatId = telegramChatId();
@@ -2509,10 +2519,12 @@ async function crypto(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Pr
     console.log('Crypto is off: add a "crypto" section to desk/config/desk.json.');
     return;
   }
+  // Taps first, as before any new idea: a Kill tapped in the evening stops tonight's ideas.
+  await logTaps(buttonDesk(ledger));
   await sideReport(
     ledger,
     "Crypto",
-    await cryptoScan({ ledger, config, recipes, provider: data().provider }),
+    await cryptoScan({ ledger, config, recipes, provider: data().provider, stopped: tapsStop() }),
   );
 }
 
@@ -2522,10 +2534,11 @@ async function futures(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): P
     console.log('Futures are off: add a "futures" section to desk/config/desk.json.');
     return;
   }
+  await logTaps(buttonDesk(ledger));
   await sideReport(
     ledger,
     "Futures and commodities",
-    await futuresScan({ ledger, config, recipes, provider: data().provider }),
+    await futuresScan({ ledger, config, recipes, provider: data().provider, stopped: tapsStop() }),
   );
 }
 
