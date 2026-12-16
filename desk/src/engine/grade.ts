@@ -180,7 +180,7 @@ export function gradeDay(
     status,
     fill: round4(fill),
     exit: round4(exit),
-    r: Math.round(((size * perShare) / risk) * 1000) / 1000,
+    r: Math.round(((size * perShare) / risk) * 1000) / 1000 || 0, // never -0
     pnl: Math.round(size * pnl * 100) / 100 || 0, // never -0
     ...excursions(plan.side, fill, risk, [bar], status === "stop" ? rest : null),
   };
@@ -329,7 +329,7 @@ export function gradeHold(
     status,
     fill: round4(fill),
     exit: round4(exit),
-    r: risk > 0 ? Math.round(((size * perShare) / risk) * 1000) / 1000 : 0,
+    r: risk > 0 ? Math.round(((size * perShare) / risk) * 1000) / 1000 || 0 : 0, // never -0
     pnl: Math.round(size * pnl * 100) / 100 || 0, // never -0
     ...excursions(plan.side, fill, risk, held, stopped ? b : null),
   };
