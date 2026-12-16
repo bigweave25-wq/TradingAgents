@@ -72,6 +72,8 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     const ai = config.ai;
     if (!/^claude-[a-z0-9-]+$/.test(ai.model ?? "")) fail('"ai.model" must be a Claude model id');
     if (!(ai.monthlyBudgetUsd >= 0)) fail('"ai.monthlyBudgetUsd" must be zero or more');
+    if (ai.dailyBudgetUsd !== undefined && !(ai.dailyBudgetUsd >= 0))
+      fail('"ai.dailyBudgetUsd" must be zero or more');
     if (!(ai.prices?.inputPerMTok >= 0) || !(ai.prices?.outputPerMTok >= 0))
       fail('"ai.prices" needs inputPerMTok and outputPerMTok in dollars');
     if (ai.swarm !== undefined) {

@@ -183,9 +183,11 @@ export function chiefHealth(opts: {
     ...dataOutages(ledger),
     ...(benched.length ? [`benched: ${benched.join(", ")}`] : []),
     ...aiFailure(ledger, now),
-    ...(ai.hasKey && ai.overBudget()
+    ...(ai.hasKey && ai.overMonthlyBudget()
       ? [`the AI seats reached this month's $${ai.settings.monthlyBudgetUsd} budget and are quiet`]
-      : []),
+      : ai.hasKey && ai.overDailyBudget()
+        ? [`the AI seats reached today's $${ai.dailyBudgetUsd} AI limit and are quiet until tomorrow (UTC)`]
+        : []),
   ];
   return {
     checkedAt: now.toISOString(),

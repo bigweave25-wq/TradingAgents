@@ -588,7 +588,9 @@ with numbers.
 month: Ivan about $3.84, each specialist about $1.40, and the Chief about $1. A debate happens only when
 alerts that already passed every code check are going out; with a debate in all four windows every
 trading day it could reach about $20. `ai.monthlyBudgetUsd` in `config/desk.json` caps it at $500 (spend
-stays near the estimate; the cap is a ceiling, not a target): once the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so. Turn one
+stays near the estimate; the cap is a ceiling, not a target): once the month's spend reaches the cap every agent goes quiet until the 1st, and the Chief says so.
+`ai.dailyBudgetUsd` caps a single day at $20: past that, every agent goes quiet until the next day
+(UTC). Your phone gets one warning when the month passes half of its cap, and one more at 80%. Turn one
 agent off with `"ai": { "seats": { "week": false } }`.
 
 **To turn them on:** add the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables >

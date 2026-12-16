@@ -341,6 +341,8 @@ export interface AiSettings {
   model: string;
   /** The seats go quiet for the rest of the month once this much is spent. */
   monthlyBudgetUsd: number;
+  /** The seats go quiet for the rest of the day (UTC) once this much is spent that day. Default 20. */
+  dailyBudgetUsd?: number;
   /** Dollars per million tokens, for the spend record and the estimate. */
   prices: { inputPerMTok: number; outputPerMTok: number };
   /** Switch single seats off (true or absent means on, once the key is set). */

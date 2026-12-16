@@ -1647,16 +1647,18 @@ function aiDesk(ledger: Ledger, config: DeskConfig): AiDesk {
  */
 async function chief(ledger: Ledger, config: DeskConfig, recipes: Recipe[], warn = true): Promise<void> {
   try {
+    const ai = aiDesk(ledger, config);
     const health = chiefHealth({
       ledger,
       config,
       recipes,
       tickets: ledger.tickets(),
       spy: await spyBars(config),
-      ai: aiDesk(ledger, config),
+      ai,
     });
     console.log(healthLine(health));
-    const warnings = warn ? newWarnings(ledger, health) : [];
+    // Each problem once while it lasts, and the month's AI spend once at 50% and once at 80%.
+    const warnings = warn ? [...newWarnings(ledger, health), ...(ai.hasKey ? ai.spendWarnings() : [])] : [];
     const desk = buttonDesk(ledger);
     if (desk && warnings.length) await desk.bot.send(desk.chatId, warnings.join("\n"));
   } catch (error) {

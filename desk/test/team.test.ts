@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
-import { aiFailure, type Health, newWarnings, runHealth } from "../src/agents/chief.ts";
+import { aiFailure, chiefHealth, type Health, newWarnings, runHealth } from "../src/agents/chief.ts";
 import { writeRule } from "../src/agents/ruleWriter.ts";
 import {
   AI_DEFAULTS,
@@ -23,7 +24,7 @@ import { noteSwarmTried, RULES, savedRules, saveRule, swarmTried } from "../src/
 import { selfReview } from "../src/flow/selfReview.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
 import { ONE_CHANGES } from "../src/lab/doctor.ts";
-import { GENES, recipe } from "./helpers.ts";
+import { CONFIG, GENES, recipe } from "./helpers.ts";
 
 function fakeCreate(text: string, calls: { n: number }) {
   return async (_p: Anthropic.MessageCreateParamsNonStreaming) => {
@@ -71,6 +72,79 @@ test("a seat's call is labeled and its cost counted against the month's budget",
   assert.ok(ai.overBudget(), "over the $0.03 cap after the second call");
   assert.equal(await ai.write("chief", "s", "p"), null, "quiet once over budget");
   assert.equal(calls.n, 2);
+});
+
+test("a daily AI cap ($20 by default) quiets the seats until the next day, inside the month's cap", async () => {
+  assert.equal(AI_DEFAULTS.dailyBudgetUsd, 20);
+  const desk = JSON.parse(readFileSync(new URL("../config/desk.json", import.meta.url), "utf8"));
+  assert.equal(desk.ai.dailyBudgetUsd, 20, "the shipped config keeps the $20 day");
+  const ledger = new Ledger(":memory:");
+  const calls = { n: 0 };
+  let at = new Date("2026-12-14T15:00:00Z");
+  // 2,000 in at $4 and 1,000 out at $20 a million: $0.028 a call; a $0.05 day allows two.
+  const ai = new AiDesk({
+    ledger,
+    settings: { ...AI_DEFAULTS, dailyBudgetUsd: 0.05 },
+    apiKey: undefined,
+    create: fakeCreate("x", calls),
+    now: () => at,
+  });
+  await ai.write("chief", "s", "p");
+  await ai.write("chief", "s", "p");
+  assert.ok(ai.overDailyBudget(), "over the day's cap");
+  assert.ok(!ai.overMonthlyBudget(), "far under the month's");
+  assert.ok(ai.overBudget());
+  assert.equal(await ai.write("chief", "s", "p"), null, "quiet for the rest of the day");
+  assert.equal(calls.n, 2);
+  assert.equal(ai.budget("ivan").allowed(), false, "every seat, Ivan included");
+  const health = chiefHealth({
+    ledger,
+    config: { ...CONFIG, ai: { ...AI_DEFAULTS, dailyBudgetUsd: 0.05 } },
+    recipes: [],
+    tickets: [],
+    spy: null,
+    ai,
+    now: at,
+  });
+  assert.ok(
+    health.problems.some((p) => /today's \$0\.05 AI limit/.test(p)),
+    health.problems.join("; "),
+  );
+  at = new Date("2026-12-15T15:00:00Z");
+  assert.ok(!ai.overBudget(), "a new day starts fresh");
+  assert.notEqual(await ai.write("chief", "s", "p"), null);
+  assert.equal(monthSpend(ledger, at).calls, 3, "the month still counts every call");
+});
+
+test("the phone gets one warning at 50% and one at 80% of the month's AI budget", async () => {
+  const ledger = new Ledger(":memory:");
+  const calls = { n: 0 };
+  let at = new Date("2026-12-14T15:00:00Z");
+  // $0.028 a call against a $0.10 month: 50% after two calls, 80% after three.
+  const ai = new AiDesk({
+    ledger,
+    settings: { ...AI_DEFAULTS, monthlyBudgetUsd: 0.1 },
+    apiKey: undefined,
+    create: fakeCreate("x", calls),
+    now: () => at,
+  });
+  await ai.write("chief", "s", "p");
+  assert.deepEqual(ai.spendWarnings(), [], "under half: nothing");
+  await ai.write("chief", "s", "p");
+  const half = ai.spendWarnings();
+  assert.equal(half.length, 1);
+  assert.match(
+    half[0] ?? "",
+    /^CHIEF: the AI seats have spent \$0\.06, over 50% of this month's \$0\.1 budget\./,
+  );
+  assert.deepEqual(ai.spendWarnings(), [], "sent once");
+  await ai.write("chief", "s", "p");
+  const eighty = ai.spendWarnings();
+  assert.equal(eighty.length, 1);
+  assert.match(eighty[0] ?? "", /over 80% of this month's/);
+  assert.deepEqual(ai.spendWarnings(), [], "sent once");
+  at = new Date("2027-01-02T15:00:00Z");
+  assert.deepEqual(ai.spendWarnings(), [], "a new month starts with nothing spent");
 });
 
 test("a seat switched off in config stays quiet with a key", async () => {
