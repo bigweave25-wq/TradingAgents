@@ -88,6 +88,22 @@ export function preFor(
   return pre;
 }
 
+/**
+ * An idea's pre score worked out now but not kept: the stored one when it has one. Used to rank
+ * the morning list before the debate, so the votes still count in the score that is kept.
+ */
+export function previewPre(
+  ledger: Ledger,
+  config: DeskConfig,
+  p: ProposalRow,
+  spy: readonly Bar[] | null,
+): number {
+  const stored = ledger.scoreOf(p.id);
+  if (stored) return stored.pre;
+  const ctx = context(ledger, config, spy, ledger.snapshot(p.id)?.bars ?? null);
+  return preScore(factorsOf(p, ctx), currentWeights(ledger).weights);
+}
+
 /** True once the score has enough graded trades behind it to drop the "rough" label. */
 export const scoreIsRough = (ledger: Ledger) =>
   ledger.graded({ alertedOnly: true }).length < SCORE.roughUntil;

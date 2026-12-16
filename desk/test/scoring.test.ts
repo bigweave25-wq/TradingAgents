@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { Outcome, Proposal } from "../src/core/types.ts";
-import { preFor, scoreGraded } from "../src/flow/scoring.ts";
+import { preFor, previewPre, scoreGraded } from "../src/flow/scoring.ts";
 import { plainLine } from "../src/notify/plain.ts";
 import { journalFeed } from "../src/report/journal.ts";
 import { DEFAULT_WEIGHTS } from "../src/report/tradeScore.ts";
@@ -74,6 +75,20 @@ test("an idea keeps the score it was first given", () => {
   ledger.addProposal({ ...prop("z", "ZZZ"), score: 99 }, 10, "alerted");
   assert.equal(preFor(ledger, CONFIG, p, null), first);
   assert.equal(ledger.scoreOf("a")?.backfilled, false);
+});
+
+test("the top pick is ranked with a score that is not kept, so the debate's votes still count", () => {
+  const ledger = seeded();
+  const p = ledger.proposal("a");
+  assert.ok(p);
+  const peek = previewPre(ledger, CONFIG, p, null);
+  assert.equal(ledger.scoreOf("a"), null, "ranking keeps nothing");
+  assert.equal(preFor(ledger, CONFIG, p, null), peek);
+  assert.equal(ledger.scoreOf("a")?.pre, peek);
+  // The morning list ranks with the preview; the score is kept only after the debate.
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.match(cli, /const scoreOf = \(p: ProposalRow\) => previewPre\(/);
+  assert.match(cli, /withDebate\([\s\S]{0,200}?preFor\(ledger, config, p, spy\)/);
 });
 
 test("grading adds post scores, reviews each outlier once, and feeds the journal", async () => {

@@ -119,6 +119,7 @@ import {
 import {
   currentWeights,
   preFor,
+  previewPre,
   refitIfDue,
   reviewLink,
   reviewNote,
@@ -706,7 +707,8 @@ async function deliver(
       const spy = await data()
         .provider.dailyBars("SPY")
         .catch(() => null);
-      const scoreOf = (p: ProposalRow) => preFor(ledger, config, p, spy);
+      // Not kept yet: the debate comes later, and the kept score must count its votes.
+      const scoreOf = (p: ProposalRow) => previewPre(ledger, config, p, spy);
       const edges = await topPickEdges(ledger, alerts, spy, now).catch((error) => {
         console.error(`  top pick edges skipped (${(error as Error).message})`);
         return { byId: new Map<string, Edges>(), board: null };
