@@ -334,6 +334,14 @@ export class Ledger {
       .map(toAlert);
   }
 
+  /** Every alert made at or after this instant, oldest first. */
+  alertsSince(from: string): Alert[] {
+    return this.db
+      .prepare("SELECT * FROM alerts WHERE created_at >= ? ORDER BY created_at")
+      .all(from)
+      .map(toAlert);
+  }
+
   alertsFor(basedOn: string): Alert[] {
     return this.db
       .prepare(

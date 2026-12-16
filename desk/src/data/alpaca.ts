@@ -220,3 +220,48 @@ function vwapOf(list: readonly { h: number; l: number; c: number; v: number; vw?
   }
   return vol > 0 ? { vwap: Math.round((pv / vol) * 10_000) / 10_000 } : {};
 }
+
+/**
+ * One day's 1-minute bars with volume, from 4:00 AM New York (pre-market) to the close, for the lab's
+ * gap test (lab/gapGo.ts). Historical SIP first, IEX when the plan doesn't include it.
+ */
+export async function alpacaDayMinutes(
+  keys: AlpacaKeys,
+  symbol: string,
+  date: string,
+  get: typeof dataFetch = dataFetch,
+): Promise<{ t: string; open: number; high: number; low: number; close: number; volume: number }[]> {
+  const headers = { "APCA-API-KEY-ID": keys.keyId, "APCA-API-SECRET-KEY": keys.secret };
+  for (const feed of ["sip", "iex"] as const) {
+    const out: { t: string; open: number; high: number; low: number; close: number; volume: number }[] = [];
+    let token: string | null = null;
+    let forbidden = false;
+    for (let page = 0; page < 10; page++) {
+      const q = new URLSearchParams({
+        timeframe: "1Min",
+        start: zonedInstant(date, "04:00", "America/New_York").toISOString(),
+        end: zonedInstant(date, "16:00", "America/New_York").toISOString(),
+        adjustment: "split",
+        feed,
+        limit: "10000",
+      });
+      if (token) q.set("page_token", token);
+      const res = await get(`${BASE}/${encodeURIComponent(symbol)}/bars?${q}`, headers);
+      if (res.status === 403 && feed === "sip") {
+        forbidden = true;
+        break;
+      }
+      if (!res.ok) throw new DataError(`Alpaca answered ${res.status} for ${symbol} minute bars`);
+      const body = (await res.json()) as {
+        bars?: { t: string; o: number; h: number; l: number; c: number; v: number }[] | null;
+        next_page_token?: string | null;
+      };
+      for (const b of body.bars ?? [])
+        out.push({ t: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v });
+      token = body.next_page_token ?? null;
+      if (!token) break;
+    }
+    if (!forbidden) return out.sort((a, b) => a.t.localeCompare(b.t));
+  }
+  return [];
+}
