@@ -226,6 +226,10 @@ async function handleTap(
         await bot.answerTap(tap.id, "Paper trade it works. On a real alert, this logs your paper trade.");
         return "test tap: Paper trade it";
       }
+      if (ledger.userAction(alertId)?.action === "paper_trade") {
+        await bot.answerTap(tap.id, `Already logged: you paper traded ${symbol}. Nothing is ordered.`);
+        return `${symbol} already logged`;
+      }
       ledger.addUserAction(alertId, "paper_trade");
       await bot.setButtons(
         chatId,
@@ -246,6 +250,10 @@ async function handleTap(
       if (test) {
         await bot.answerTap(tap.id, "Pass works. On a real alert, this logs your pass and asks why.");
         return "test tap: Pass";
+      }
+      if (ledger.userAction(alertId)?.action === "pass") {
+        await bot.answerTap(tap.id, `Already logged: you passed on ${symbol}.`);
+        return `${symbol} already logged`;
       }
       ledger.addUserAction(alertId, "pass");
       await bot.setButtons(chatId, message.message_id, withLinks(message, [["✓ Passed", "done"], KILL]));

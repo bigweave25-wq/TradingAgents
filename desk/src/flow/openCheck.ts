@@ -2,6 +2,7 @@ import { newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar, Proposal } from "../core/types.ts";
 import type { LiveQuote } from "../data/alpaca.ts";
+import { html } from "../notify/fancy.ts";
 import { topPickOn } from "./topPick.ts";
 
 /**
@@ -85,11 +86,12 @@ export function openVerdict({ p, pre, avgVolume, spyPct }: OpenInput): OpenVerdi
 
 /** The Telegram message for a verdict. */
 export function openCheckText(
-  symbol: string,
+  rawSymbol: string,
   side: "long" | "short",
   v: OpenVerdict,
   asOf: string | null,
 ): string {
+  const symbol = html(rawSymbol);
   const head =
     v.verdict === "skip"
       ? `⛔ <b>Opening check: skip ${symbol}</b>`
@@ -106,7 +108,7 @@ export function openCheckText(
             : `👉 Short only below <b>${usd(v.trigger)}</b>, the pre-market low.`,
         ]
       : []),
-    ...v.reasons.map((r) => `• ${r}`),
+    ...v.reasons.map((r) => `• ${html(r)}`),
   ];
   if (asOf) lines.push(`<i>Pre-market prices as of ${asOf} (free data runs about 15 minutes behind).</i>`);
   return lines.join("\n");

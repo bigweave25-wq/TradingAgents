@@ -239,3 +239,25 @@ test("/scorecard sends the private real vs paper scorecard and logs nothing abou
   const sent = calls.filter((c) => c.method === "sendMessage").at(-1);
   assert.match(sent?.params.get("text") ?? "", /^REAL vs PAPER \(private/);
 });
+
+test("a second tap of the same button says Already logged and logs nothing twice", async () => {
+  const { desk, ledger, calls, queue } = setup();
+  ledger.addAlert(ALERT);
+  await sendAlerts(desk, [ALERT]);
+  queue.push(tap(100, "take"), tap(100, "take"));
+  assert.deepEqual(await handleUpdates(desk), ["you paper traded AAPL", "AAPL already logged"]);
+  const count = () => Number(ledger.db.prepare("SELECT COUNT(*) AS n FROM user_actions").get()?.n);
+  assert.equal(count(), 1);
+  assert.equal(calls.filter((c) => c.method === "sendMessage").length, 2, "one alert, one fill question");
+  assert.match(
+    calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .at(-1)
+      ?.params.get("text") ?? "",
+    /^Already logged: you paper traded AAPL\./,
+  );
+  queue.push(tap(100, "pass"), tap(100, "pass"));
+  assert.deepEqual(await handleUpdates(desk), ["you passed on AAPL", "AAPL already logged"]);
+  assert.equal(ledger.userAction(ALERT.id)?.action, "pass", "changing your mind still counts");
+  assert.equal(count(), 2);
+});

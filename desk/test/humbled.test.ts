@@ -272,3 +272,12 @@ test("the scorecard counts fills, wins, total R, and what you took", () => {
   assert.equal(dayScorecard([]), null);
   assert.match(dayScorecard([idea("AAA", 0, "no_fill", false)]) ?? "", /none marked as taken/);
 });
+
+test("a symbol with < or & can't break the HTML of an exit cue or an opening check", () => {
+  const odd = { ...P, symbol: "AT&T<B>" };
+  assert.match(cueText("stop", odd, 94, new Set()), /<b>AT&amp;T&lt;B&gt;<\/b>/);
+  const text = openCheckText("AT&T<B>", "long", { verdict: "skip", reasons: ["gap < 1%"] }, null);
+  assert.match(text, /skip AT&amp;T&lt;B&gt;<\/b>/);
+  assert.match(text, /gap &lt; 1%/);
+  assert.doesNotMatch(text, /AT&T/);
+});
