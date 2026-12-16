@@ -1168,3 +1168,15 @@ def test_live_refuses_a_tickets_file_and_tickets_without_a_desk_alert(settings, 
     assert any("not in the desk's ledger" in p for p in problems)
     settings.data["mode"] = "paper"
     assert len(_tickets(settings, SESSION)[0]) == 2  # paper still takes both
+
+
+# --- bracket details (B22) -----------------------------------------------------------------------------
+
+
+def test_a_stop_that_rounds_onto_the_trigger_is_refused(settings):
+    body = json.loads(FIXTURE.read_text())[0]
+    body["entry"] = {**body["entry"], "low": 100.004, "high": 100.5}
+    body["stop"] = 99.996  # below the range as written, but both round to 100.00
+    t = parse_ticket(body)
+    why = ticket_problems(t, settings, session=SESSION, tickets_sent_today=0, notional_sent_today=0)
+    assert any("rounding" in w for w in why)

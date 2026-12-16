@@ -226,10 +226,12 @@ class IbBroker:
             parent.orderId = self.ib.client.getReqId()
             for role, order in (("entry", parent), ("target", target), ("stop", stop)):
                 self._common(order, account, ref(t.id, f"{role[0]}{i}"), TIME_IN_FORCE[role])
+            # The target and stop are children of the entry: IBKR cancels one when the other fills (as
+            # ib_async's own bracketOrder does, no ocaGroup is set; an explicit one with ocaType 0 is not
+            # needed and was never verified).
             for order in (target, stop):
                 order.orderId = self.ib.client.getReqId()
                 order.parentId = parent.orderId
-                order.ocaGroup = f"{t.id}|oca{i}"
             # The bracket goes live only with its last leg, so the broker never holds an entry without its stop.
             parent.transmit = False
             target.transmit = False

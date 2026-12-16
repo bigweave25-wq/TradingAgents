@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from .orders import unsupported_plan
+from .orders import rounding_problem, unsupported_plan
 from .settings import LIVE_PHRASE, Settings
 from .tickets import Ticket
 
@@ -79,9 +79,9 @@ def ticket_problems(
         out.append(f"for session {t.session}, not today ({session})")
     if t.bucket not in settings["buckets"]:
         out.append(f'bucket "{t.bucket}" is not in settings "buckets"')
-    reason = unsupported_plan(t)
-    if reason:
-        out.append(reason)
+    for reason in (unsupported_plan(t), rounding_problem(t)):
+        if reason:
+            out.append(reason)
     if t.quantity < 1:
         out.append("size is 0 shares")
     if not t.long and not settings.limit("allow_short"):

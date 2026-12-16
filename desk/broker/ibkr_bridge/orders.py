@@ -85,6 +85,19 @@ def brackets_for(t: Ticket) -> list[Bracket]:
     return out
 
 
+def rounding_problem(t: Ticket) -> str | None:
+    """The prices after rounding to whole cents must still be in order: for a long, stop < trigger <= limit <
+    every target (mirrored for a short). Rounding can put the stop on the trigger (100.004 and 99.996 both
+    round to 100.00), and then the stop would fire with the entry."""
+    stop, near, far = tick(t.stop), tick(t.near), tick(t.far)
+    targets = [tick(tg.price) for tg in t.targets if tg.quantity > 0]
+    if t.long:
+        ok = stop < near <= far and all(far < x for x in targets)
+    else:
+        ok = stop > near >= far and all(far > x for x in targets)
+    return None if ok else "after rounding to whole cents the stop, entry and targets are no longer in order"
+
+
 def describe(t: Ticket, brackets: list[Bracket]) -> str:
     verb = "BUY" if t.long else "SELL SHORT"
     lines = [f"{t.symbol}: {verb} {t.quantity} (ticket {t.id}, out by {t.out_by})"]

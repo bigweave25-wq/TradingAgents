@@ -106,6 +106,8 @@ def test_place_reports_each_legs_status_and_ibkrs_message():
     assert {o.orderRef.rpartition("|")[2]: o.tif for o in placed} == {
         "e1": "DAY", "t1": "GTC", "s1": "GTC", "e2": "DAY", "t2": "GTC", "s2": "GTC"}
     assert len(legs) == 6
+    assert all(o.ocaGroup == "" for o in placed)  # bracket children are one-cancels-other at IBKR by parentId
+    assert [o.parentId for o in placed] == [0, 1, 1, 0, 4, 4]
     assert [leg.ref.rpartition("|")[2] for leg in legs if leg.rejected] == ["s2"]
     assert "Order rejected (code 201)" in [leg.message for leg in legs if leg.rejected][0]
 
