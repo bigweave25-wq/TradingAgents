@@ -716,3 +716,105 @@ def test_ibkr_error_codes_are_logged(settings, tickets):
     logged = [r[0] for r in state.db.execute("SELECT text FROM events WHERE kind = 'ibkr'")]
     assert len(logged) == 2 and any("201" in x for x in lines) and not any("2104" in x for x in lines)
     state.close()
+
+
+# --- the out-by watchdog and client ids (B9, B16) ------------------------------------------------------
+
+
+def watchdog_world(settings, tickets):
+    """IBKR after a day where the bridge died at 14:00: AAPL still holds 25 shares under the bridge's refs."""
+    b = FakeBroker()
+    cycle(b, settings, tickets[:1], at(9, 0))
+    aapl = tickets[0]
+    b.fill_rows[aapl.id] = [FillRow(aapl.id + "|e1", "BUY", 25, 100.2, symbol="AAPL")]
+    b.positions["AAPL"] = 25
+    return b
+
+
+def run_the_watchdog(settings, b, *, send=True):
+    from ibkr_bridge.watchdog import run_watchdog
+
+    ids, sent = [], []
+    state = State(settings.path("state_db"))
+
+    def connect(client_id, readonly):
+        ids.append((client_id, readonly))
+        return b
+
+    code = run_watchdog(settings, state, lambda br: "DU1", connect, sent.append, send=send)
+    state.close()
+    return code, ids, sent
+
+
+def test_the_watchdog_warns_and_closes_what_the_bridge_left_open(settings, tickets):
+    b = watchdog_world(settings, tickets)
+    code, ids, sent = run_the_watchdog(settings, b)
+    assert code == 0
+    assert ids == [(20, True), (17, False)]  # reads on its own id, acts on the bridge's id (the bridge is down)
+    assert any("WATCHDOG" in m and "AAPL: +25 shares" in m for m in sent)
+    assert b.closed == [("AAPL", "SELL", 25)]
+    assert rows(settings)["AAPL"]["status"] == "flat"
+
+
+def test_the_watchdog_only_warns_when_told_not_to_flatten(settings, tickets):
+    settings.data["watchdog"]["flatten"] = False
+    b = watchdog_world(settings, tickets)
+    _, ids, sent = run_the_watchdog(settings, b)
+    assert ids == [(20, True)] and b.closed == [] and len(sent) == 1
+
+
+def test_the_watchdog_asks_a_running_bridge_to_flatten(settings, tickets):
+    from ibkr_bridge.lock import single_bridge
+
+    b = watchdog_world(settings, tickets)
+    bridge = single_bridge(settings.path("state_db").with_suffix(".lock"))
+    _, ids, sent = run_the_watchdog(settings, b)
+    bridge.close()
+    assert ids == [(20, True)] and b.closed == []
+    assert (settings.root / "FLATTEN").exists()
+
+
+def test_the_running_bridge_flattens_on_request(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+    from ibkr_bridge.runner import Day
+
+    b = watchdog_world(settings, tickets)
+    (settings.root / "FLATTEN").touch()
+    state = State(settings.path("state_db"))
+    sent = []
+    day = Day(b, state, settings, "DU1", SESSION, list(tickets[:1]), True, sent.append, Alerts(sent.append, "[P]"),
+              kill=lambda: False, load_tickets=lambda: list(tickets[:1]), clock=lambda: at(15, 50))
+    day.flatten_request()
+    state.close()
+    assert b.closed == [("AAPL", "SELL", 25)]
+    assert not (settings.root / "FLATTEN").exists() and (settings.root / "STOP").exists()
+
+
+def test_the_watchdog_is_quiet_when_all_is_flat(settings, tickets):
+    b = FakeBroker()
+    code, ids, sent = run_the_watchdog(settings, b)
+    assert (code, ids, sent) == (0, [(20, True)], [])
+
+
+def test_check_and_flatten_have_their_own_client_ids(settings):
+    from ibkr_bridge.__main__ import _client_id
+
+    assert _client_id(settings, "run", True) == 17
+    assert _client_id(settings, "check", False) == 18
+    assert _client_id(settings, "flatten", False) == 19
+    assert _client_id(settings, "flatten", True) == 17  # only the bridge's id may cancel the bridge's orders
+
+
+def test_the_still_open_warning_comes_minutes_after_out_by(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+    from ibkr_bridge.runner import Day
+
+    b = watchdog_world(settings, tickets)
+    state = State(settings.path("state_db"))
+    state.update(tickets[0].id, status="working")
+    sent = []
+    day = Day(b, state, settings, "DU1", SESSION, list(tickets[:1]), True, sent.append, Alerts(sent.append, "[P]"),
+              kill=lambda: False, load_tickets=lambda: list(tickets[:1]), clock=lambda: at(15, 51))
+    assert day.end_of_day() is None
+    state.close()
+    assert any("still open after the out-by time" in m for m in sent)

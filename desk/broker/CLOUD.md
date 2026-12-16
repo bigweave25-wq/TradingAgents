@@ -86,11 +86,18 @@ python -m ibkr_bridge tickets          # today's tickets and what would be sent
 **6. Make it run itself every weekday.**
 
 ```bash
-sudo cp ~/TradingAgents/desk/broker/cloud/ibkr-bridge.service ~/TradingAgents/desk/broker/cloud/ibkr-bridge.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now ibkr-bridge.timer
-systemctl list-timers ibkr-bridge.timer           # shows the next start, 8:20 AM ET on the next weekday
+cd ~/TradingAgents/desk/broker/cloud
+sudo cp ibkr-bridge.service ibkr-bridge.timer ibkr-bridge-watchdog.service ibkr-bridge-watchdog.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now ibkr-bridge.timer ibkr-bridge-watchdog.timer
+systemctl list-timers 'ibkr-bridge*'              # next start 8:20 AM ET; watchdog 3:50 PM ET
 ( crontab -l 2>/dev/null; echo "*/15 * * * 1-5 $HOME/TradingAgents/desk/broker/cloud/heartbeat.sh" ) | crontab -
 ```
+
+The watchdog is a second, separate check. At 3:50 PM ET, five minutes after the out-by time, it looks at
+IBKR itself (it does not ask the bridge). If any of the bridge's trades is still open, it warns you in
+Telegram and closes it: through the bridge if the bridge is still running, or on its own if the bridge
+has died. To only warn and never close, set `"watchdog": {"flatten": false}` in `settings.json`. If the
+desk's out-by time changes, change the time in `ibkr-bridge-watchdog.timer` too.
 
 To start it right now instead of waiting: `sudo systemctl start ibkr-bridge.service`, then follow the log
 with `journalctl -u ibkr-bridge -f`.
@@ -103,7 +110,9 @@ tickets, and runs until flat. In the bridge's Telegram chat you get:
 - "bridge started": how many tickets, which account;
 - each order, fill, cancel and close;
 - "done for today, flat", with the day's scorecard;
-- a WARNING from the heartbeat if the bridge or IB Gateway stops during market hours.
+- a WARNING a few minutes after the out-by time if anything is still open;
+- a WARNING from the heartbeat if the bridge or IB Gateway stops between 9:35 AM and 4:05 PM ET;
+- a WATCHDOG message at 3:50 PM ET only if something was left open, and what it did about it.
 
 Commands you can send to the bridge bot from your phone:
 
@@ -113,6 +122,10 @@ Commands you can send to the bridge bot from your phone:
 | `/stop`    | kill switch on: unfilled entries are cancelled, nothing new is sent; stops and targets stay at IBKR |
 | `/resume`  | kill switch off                                                                                     |
 | `/flatten` | cancel everything the bridge sent today, close its shares at market, and turn the kill switch on    |
+
+On the server itself, `python -m ibkr_bridge flatten --send` does the same as `/flatten`. While the bridge
+is running it asks the bridge to do it (within a minute), because IBKR lets only the program that placed an
+order cancel it. `check` works at any time, even while the bridge runs.
 
 The desk's own kill switch (`npm run desk -- kill`, or the Telegram button) also stops the bridge, from
 the next morning's ledger. A tap during the day reaches the server only through `/stop`.

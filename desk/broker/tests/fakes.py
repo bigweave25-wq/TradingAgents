@@ -18,6 +18,8 @@ class FakeBroker:
         self.on_cancel = None  # called inside cancel(), e.g. to make a fill arrive while cancelling
         self.reject: dict[str, str] = {}  # leg ("s1") -> IBKR's message, to reject that leg when placed
         self.errors: list[str] = []
+        self.accounts = ["DU1"]
+        self.disconnected = False
 
     def _maybe_fail(self, name):
         if name in self.fail:
@@ -95,3 +97,9 @@ class FakeBroker:
 
     def close(self, ticket_id, symbol, action, quantity, account):
         self.closed.append((symbol, action, quantity))
+
+    def managed_accounts(self):
+        return list(self.accounts)
+
+    def close_connection(self):
+        self.disconnected = True

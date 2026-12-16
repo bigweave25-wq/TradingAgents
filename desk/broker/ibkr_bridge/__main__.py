@@ -5,7 +5,10 @@
   cycle     one pass: send new tickets, watch sent ones, flatten at the out-by time
   run       cycle every --every seconds until the last ticket's out-by time has passed
   flatten   now: cancel every order the bridge sent today and close the shares it holds;
-            --all-sessions also closes tickets from earlier days that never finished
+            --all-sessions also closes tickets from earlier days that never finished. While `run` is
+            running, --send asks it to do this (a FLATTEN file) instead of connecting
+  watchdog  after the out-by time: warn in Telegram about any bridge ticket still open at IBKR and, with
+            --send and "watchdog": {"flatten": true}, close it (run by its own timer, see CLOUD.md)
   status    what the bridge has sent, from its own ledger
   report    the go-live scorecard: trades, R, P&L, entry slippage, and whether every day ended flat
   pull      on a server: fetch today's desk ledger from GitHub (see pull.py); --wait-until HH:MM keeps
@@ -30,6 +33,7 @@ from .lock import AlreadyRunning, single_bridge
 from .reconcile import reconcile
 from .runner import EXIT_ALREADY_RUNNING, EXIT_NO_CONNECTION, EXIT_NO_LEDGER, EXIT_REFUSED, Day
 from .tickets import desk_kill_switch, load_from_desk, load_from_json
+from .watchdog import ask_bridge_to_flatten, run_watchdog
 
 
 def _tickets(settings, session):
@@ -43,7 +47,8 @@ def _kill(settings) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ibkr_bridge", description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("command", choices=["check", "tickets", "cycle", "run", "flatten", "status", "report", "pull"])
+    ap.add_argument("command", choices=["check", "tickets", "cycle", "run", "flatten", "status", "report", "pull",
+                                        "watchdog"])
     ap.add_argument("--send", action="store_true", help="actually send orders to IBKR (default: dry run)")
     ap.add_argument("--settings", default=None, help="settings file (default: desk/broker/settings.json)")
     ap.add_argument("--every", type=int, default=60, help="seconds between cycles for `run` (default 60)")
@@ -81,6 +86,9 @@ def main(argv: list[str] | None = None) -> int:
             print("Nothing sent yet.")
         return 0
 
+    if args.command == "watchdog":
+        return _watchdog(settings, env, args.send)
+
     tickets, problems = _tickets(settings, session)
     for p in problems:
         print(f"note: {p}")
@@ -96,17 +104,22 @@ def main(argv: list[str] | None = None) -> int:
             print("  -> " + ("already sent" if state.was_sent(t.id) else ("SKIP: " + "; ".join(why) if why else "would send")))
         return 0
 
-    if args.send and args.command in ("cycle", "run"):
+    if args.send and args.command in ("cycle", "run", "flatten"):
         try:
             lock = single_bridge(settings.path("state_db").with_suffix(".lock"))  # noqa: F841  (held until exit)
         except AlreadyRunning as e:
+            if args.command == "flatten":
+                ask_bridge_to_flatten(settings)
+                print("The bridge is running: asked it to flatten on its next pass (within a minute).")
+                return 0
             print(f"REFUSED: {e}")
             return EXIT_ALREADY_RUNNING
 
     from .ib import IbBroker  # imported here so `tickets` and `status` work without ib_async installed
 
     try:
-        broker = IbBroker(settings["host"], settings["port"], settings["client_id"], readonly=not args.send)
+        broker = IbBroker(settings["host"], settings["port"], _client_id(settings, args.command, args.send),
+                          readonly=not args.send)
     except Exception as e:  # noqa: BLE001
         print(f"Could not connect to TWS/IB Gateway at {settings['host']}:{settings['port']}: {e}")
         print("Is TWS running and logged in, with the API enabled on that port? See desk/broker/README.md.")
@@ -186,6 +199,41 @@ def startup_check(broker, state, settings, account, session, tickets, *, send, n
     notify(f"[{mode} IBKR] MISMATCH between IBKR and the bridge's ledger. No new tickets today; what was sent is"
            " still managed. Check IBKR Mobile:\n- " + "\n- ".join(found.mismatches))
     return "IBKR and the bridge's ledger disagree (see the MISMATCH lines above)"
+
+
+def _client_id(settings, command: str, send: bool) -> int:
+    """`check` and a dry-run `flatten` use their own ids, so they work while the bridge runs. Anything that
+    sends uses the bridge's id: IBKR lets only the client that placed an order cancel it."""
+    ids = settings.client_ids()
+    if command == "check" or (command == "flatten" and not send):
+        return ids[command]
+    return ids["run"]
+
+
+def _watchdog(settings, env, send: bool) -> int:
+    from .ib import IbBroker
+    from .notify import telegram
+
+    notify = telegram(env) if settings["telegram"] else (lambda _t: None)
+
+    def connect(client_id: int, readonly: bool):
+        return IbBroker(settings["host"], settings["port"], client_id, readonly=readonly)
+
+    def account_of(broker) -> str:
+        return choose_account(settings, broker.managed_accounts())
+
+    state = State(settings.path("state_db"))
+    try:
+        return run_watchdog(settings, state, account_of, connect, notify, send=send)
+    except Refusal as e:
+        print(f"REFUSED: {e}")
+        return EXIT_REFUSED
+    except Exception as e:  # noqa: BLE001  (a watchdog that cannot look must say so)
+        print(f"WATCHDOG FAILED: {e}")
+        notify(f"[{settings['mode'].upper()} IBKR] WATCHDOG could not check IBKR ({e}). Check IBKR Mobile now.")
+        return EXIT_NO_CONNECTION
+    finally:
+        state.close()
 
 
 def _pull(settings, env, session, wait_until) -> int:

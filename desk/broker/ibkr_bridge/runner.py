@@ -130,12 +130,28 @@ class Day:
         while True:
             if self.phone is not None:
                 guarded(self.phone_commands, "phone command", self.alert)
+            guarded(self.flatten_request, "flatten request", self.alert)
             guarded(self.reload_tickets, "reading tickets", self.alert)
             guarded(self.one_pass, "pass", self.alert)
             code = guarded(self.end_of_day, "end-of-day check", self.alert)
             if code is not None:
                 return code
             sleep(self.every)
+
+    def flatten_request(self) -> None:
+        """A FLATTEN file (left by `flatten --send` or the watchdog while the bridge runs): close everything
+        today, turn the kill switch on, and remove the file."""
+        from .flatten import flatten_session
+        from .watchdog import FLATTEN_FILE
+
+        request = self.settings.root / FLATTEN_FILE
+        if not request.exists():
+            return
+        (self.settings.root / "STOP").touch()
+        n = flatten_session(self.broker, self.state, self.settings, self.account, self.session,
+                            send=self.send, notify=self.notify, why="on request")
+        request.unlink(missing_ok=True)
+        self.notify(f"[{self.mode} IBKR] flattened {n} ticket(s) on request and turned the kill switch ON.")
 
     def phone_commands(self) -> None:
         from .flatten import flatten_session

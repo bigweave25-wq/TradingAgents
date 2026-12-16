@@ -13,6 +13,8 @@ DEFAULTS: dict = {
     "host": "127.0.0.1",
     # TWS paper 7497, TWS live 7496, IB Gateway paper 4002, IB Gateway live 4001.
     "port": 7497,
+    # The bridge's own client id. `check` uses client_id+1, `flatten` (dry run) +2 and the watchdog +3, so they
+    # can connect while the bridge runs. Only the bridge's own id can cancel the bridge's orders (an IBKR rule).
     "client_id": 17,
     # Blank: the only account the login manages. Set it if you have more than one.
     "account": "",
@@ -43,6 +45,9 @@ DEFAULTS: dict = {
         # Minutes after the last out-by time before Telegram warns that something is still open.
         "still_open_warning_minutes": 5,
     },
+    # The out-by watchdog (`python -m ibkr_bridge watchdog --send`, run by its own timer at 15:50 ET). With
+    # "flatten" true it also closes what it finds still open; with false it only warns in Telegram.
+    "watchdog": {"flatten": True},
     # Copy each finished trade's average entry and exit into the desk's `my_fills`, so the desk's
     # real-versus-paper scorecard compares the broker's fills with its paper fills.
     "record_fills_in_desk": True,
@@ -94,6 +99,10 @@ class Settings:
         if self.live and key in self.data["live"]:
             v = min(v, self.data["live"][key]) if v is not None else self.data["live"][key]
         return v
+
+    def client_ids(self) -> dict[str, int]:
+        base = int(self.data["client_id"])
+        return {"run": base, "check": base + 1, "flatten": base + 2, "watchdog": base + 3}
 
     def desk_timezone(self) -> str:
         p = self.path("desk_config")

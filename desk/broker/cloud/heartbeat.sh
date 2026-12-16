@@ -9,7 +9,7 @@ token="${BRIDGE_TELEGRAM_BOT_TOKEN:-${TELEGRAM_BOT_TOKEN:-}}"
 [ -z "$token" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ] && exit 0
 now=$(TZ=America/New_York date +%H%M); dow=$(TZ=America/New_York date +%u)
 [ "$dow" -gt 5 ] && exit 0
-[ "$now" -lt 0935 ] || [ "$now" -gt 1530 ] && exit 0
+[ "$now" -lt 0935 ] || [ "$now" -gt 1605 ] && exit 0
 msg=""
 systemctl is-active --quiet ibkr-bridge.service || msg="the bridge is not running"
 docker ps --filter name=ib-gateway --filter health=unhealthy -q | grep -q . && msg="IB Gateway is unhealthy"
