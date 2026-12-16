@@ -743,7 +743,7 @@ The owner's cadence: the desk **reviews every week and upgrades at most once a m
 `weekly` job works out and reports every comparison below each week, but anything that changes how the
 desk behaves because of its results takes effect at most once every 28 days for each thing that changes
 (`src/flow/cadence.ts`): a strategy family's champion (one agent's slot on one side, e.g. `rico-long`),
-the trade score's weights, the vote weights and the mood gate. When something qualifies early, the
+the trade score's weights, the vote weights, the mood gate and the scoreboard's tiers. When something qualifies early, the
 weekly report says when it would take effect ("would promote on 2027-01-12"). Safety calls keep their
 own timing and are not upgrades: the kill switch, a bench, probation and the drawdown halt act at once,
 as before.
@@ -809,6 +809,54 @@ toward the overall record, wins must hold out of sample, and every comparison is
   shows each challenger's same-days numbers, but the decision is made once per 28 days a family: a real
   look (enough pairs and months) uses up the window whatever it finds, so a challenger can't win by being
   looked at every week until a lucky one. The new champion still starts on probation.
+
+## The scoreboard (in shadow)
+
+A ranking of how much **evidence** each strategy has, not how much it made. It runs in the Saturday
+`weekly` job after the scorecards (and on its own with `npm run desk -- scoreboard`), reads only the
+desk's own record, and **changes nothing**: no share count, veto, alert, ticket or recipe status. It is
+switched by `"scoreboard": { "enabled": true, "shadow": true }` in `config/desk.json`; `shadow` must be
+`true` (a config with `shadow: false` is refused: the mode that changes sizes is not built), and
+`enabled: false` or no entry skips the round and the app card. It fails neutral: an error in it is caught,
+the weekly report says it could not run, and every size stays at base.
+
+- **The evidence** (`src/lab/scoreboardCells.ts`). Every forward graded, filled idea (alerted or shadow,
+  worst case) goes in a cell of strategy x asset class (stocks, crypto, futures stand-ins) x market mood
+  (the stored mood tags, `risk/mood.ts`), with roll-ups per strategy and per asset class. A strategy is
+  its recipe id, challengers included, without the intraday, crypto or futures suffix; the quant desk's
+  formula is `quant@v1`, `quant@v2`, and so on. The league's own hold-out replay (`league:table`) is read
+  beside it. Nothing comes from a file outside the ledger. A cell with under 15 graded trades says "too
+  few" and gets no score.
+- **The score** (`src/lab/scoreboard.ts`), 0 to 100, ten visible parts: the unseen average R after costs
+  (20, as a month-clustered t out of 3), the lock box (20, by trades out of 30), the bootstrap p (8), the
+  random-entry share (7), the multiple-testing correction (5), stable across years (10), stable across the
+  strategy's other cells (10), drawdown (5), sample size (5) and surviving double costs (10). Caps: a failed
+  lock box or a failed correction holds the score at 40 ("unproven"), too few trades at 20. For the
+  desk's cells the "unseen" trades are the cell's forward trades and the lock box is their newer half by
+  date, which shares no trade with the older one; the correction counts every variant in the trial ledger
+  plus every cell tested. Tiers: champion-candidate (passes the lock box and the correction, raw 60+),
+  promising, unproven and reject. The weights and caps are frozen; a change to one waits a month.
+- **Pacing**. The tier in force for a strategy changes at most once per 28 days (`flow/cadence.ts`, one key
+  per strategy) and moves up one rank at a time; a tier the evidence already points to waits for its date,
+  and the weekly report says which ("would move X from unproven to promising on 2027-01-13").
+- **The allocation rule, as a "would size" value** (`src/lab/scoreboardSize.ts`). Per strategy, the size
+  multiplier it would get, written to the `scoreboard` table and the weekly report and applied nowhere.
+  The default is 1.0 (base size); unproven and promising strategies stay there. It only subtracts until a
+  strategy has earned more: a **clear loser** (tier reject, 30+ trades over 3+ months, a one-sided t at
+  5%, and both the older and newer halves below zero) would go to 0.5 at the monthly review that finds it
+  and to 0 at the next. Above 1.0 needs a champion-candidate with a forward record that clears every gate
+  (60+ trades over 6+ months, a positive floor, drawdown under 12R, deflated Sharpe 0.95, the league's
+  replay agreeing) and then only 1.25. The drawdown halt forces 1.0. No strategy is near that today.
+- **The weekly block** (`src/report/scoreboard.ts`, at most 25 lines): strategies scored and too few, tier
+  counts, the top 5 and bottom 5 by evidence, what changed this week, tier changes waiting for a date, the
+  would-size values and the next date a tier may change. It says "No strategy has a proven edge" until a
+  champion-candidate is in force, and then still calls it a candidate.
+- **The phone app** shows a Strategy scoreboard card under Market mood: tier counts, up to five strategies
+  with tier, score and confidence, the clear losers and the next date, with the line "Ranked in shadow; no
+  money is moved by this score." The card is aggregates only: no ticker, fill, level or chat id.
+- **Not built.** Anything that applies the multiplier (no code path reaches `riskDesk.ts`, `exec/` or the
+  broker), the 1.5 step (it needs a second year to agree), and trial sleeves and the kill rule for new
+  ideas (nothing new is sized from the scoreboard).
 
 ## After-close swing alerts
 
