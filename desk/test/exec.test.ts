@@ -13,6 +13,7 @@ import { PaperAdapter } from "../src/exec/paper.ts";
 import { buildTicket, copyTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
 import { morningScan } from "../src/flow/morning.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
+import { equityCurve } from "../src/report/app.ts";
 import { dashboardHtml } from "../src/report/dashboard.ts";
 import { bar, CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -350,4 +351,16 @@ test("the gate wants an edge that is not luck and survives doubled costs", () =>
   const t = gateScore(thin, { ...CONFIG, costs: { slippageBps: 5, commissionPerShare: 0 } }, flatSpy);
   assert.ok(Math.abs((t.avgRDoubleCost ?? 0) - -0.02) < 1e-9);
   assert.ok(t.missing.includes("a positive average R even with costs doubled"));
+});
+
+test("the app's equity curve ends where the money gate's return against SPY does", () => {
+  const risingSpy = series(120, (i) => 400 + i * 0.5);
+  const rows = Array.from({ length: 6 }, (_, i) => settledRow(i + 1, i % 2 ? 0.5 : -0.2, i % 2 ? 25 : -10));
+  rows.push(settledRow(9, 0, 0, null));
+  const curve = equityCurve(rows, CONFIG, risingSpy);
+  const gate = gateScore(rows, CONFIG, risingSpy);
+  assert.equal(curve.length, 7, "one point per day a trade filled, plus the last settled day");
+  assert.equal(curve.at(-1)?.[1], gate.returnPct);
+  assert.equal(curve.at(-1)?.[2], gate.spyReturnPct);
+  assert.deepEqual(equityCurve([], CONFIG, risingSpy), []);
 });

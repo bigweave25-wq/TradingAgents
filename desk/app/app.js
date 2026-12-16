@@ -481,7 +481,9 @@ function doing() {
   const top = feed.strategies.slice(0, 3);
   const rest = feed.strategies.slice(3);
   const strat = (s) =>
-    `<div class="card"><h3>${esc(s.name)}</h3><div>${s.years ? `Worked in ${s.yearsUp} of ${s.years} year${s.years === 1 ? "" : "s"} it traded` : "Not graded yet"} · ${s.graded} trades${s.avgR === null ? "" : `, ${s.avgR >= 0 ? "+" : ""}${s.avgR}${term("R", "R")} average`}</div></div>`;
+    `<div class="card"><div class="row"><h3 style="flex:1;margin:0">${esc(s.name)}</h3>${spark(s.trend ?? [])}</div>
+<div class="stats3"><div><b>${s.graded}</b><span>graded</span></div><div><b>${s.winRate == null ? "–" : `${Math.round(s.winRate * 100)}%`}</b><span>won</span></div><div><b>${s.avgR === null ? "–" : `${s.avgR >= 0 ? "+" : ""}${s.avgR}R`}</b><span>average</span></div></div>
+<div class="muted">${s.years ? `Worked in ${s.yearsUp} of ${s.years} year${s.years === 1 ? "" : "s"} it traded` : "Not graded yet"}</div></div>`;
   const lesson = feed.lesson
     ? `<div class="card"><h3>Today's lesson</h3><div>${esc(feed.lesson)}</div></div>`
     : "";
@@ -492,6 +494,45 @@ function doing() {
   return `${lesson}${deeper}<h2>The desk</h2>${agents}<h2>Strategies</h2>${top.map(strat).join("") || `<p class="muted">None graded yet.</p>`}${
     rest.length ? `<details><summary>${rest.length} more</summary>${rest.map(strat).join("")}</details>` : ""
   }`;
+}
+
+// The paper account against holding SPY over the same days, as two lines in percent.
+function equityChart(curve) {
+  if (!curve || curve.length < 2) return "";
+  const W = 340,
+    H = 170,
+    L = 34,
+    R = 8,
+    T = 10,
+    B = 18;
+  const vals = curve.flatMap((p) => [p[1], p[2]]).filter((v) => v !== null);
+  let lo = Math.min(0, ...vals),
+    hi = Math.max(0, ...vals);
+  const pad = (hi - lo) * 0.08 || 1;
+  lo -= pad;
+  hi += pad;
+  const x = (k) => L + (k / (curve.length - 1)) * (W - L - R);
+  const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const path = (idx) => {
+    let d = "";
+    let pen = false;
+    curve.forEach((p, k) => {
+      if (p[idx] === null) {
+        pen = false;
+        return;
+      }
+      d += `${pen ? "L" : "M"}${x(k).toFixed(1)},${y(p[idx]).toFixed(1)}`;
+      pen = true;
+    });
+    return d;
+  };
+  const last = curve.at(-1);
+  return `<svg class="chart eq" viewBox="0 0 ${W} ${H}" role="img" aria-label="Paper account ${last[1]}% against SPY ${last[2] ?? "unknown"}% since the first trade">
+<line class="zero" x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}"/><text x="${L - 4}" y="${y(0) + 4}" text-anchor="end">0%</text>
+${y(0) - T > 16 ? `<text x="${L - 4}" y="${T + 8}" text-anchor="end">${hi.toFixed(1)}</text>` : ""}${H - B - y(0) > 16 ? `<text x="${L - 4}" y="${H - B}" text-anchor="end">${lo.toFixed(1)}</text>` : ""}
+<path class="spyline" d="${path(2)}"/><path class="deskline" d="${path(1)}"/>
+<text x="${L}" y="${H - 3}">${esc(curve[0][0])}</text><text x="${W - R}" y="${H - 3}" text-anchor="end">${esc(last[0])}</text></svg>
+<div class="legend"><span class="k desk"></span>Paper account ${pct(last[1])} <span class="k spy"></span>SPY ${last[2] === null ? "–" : pct(last[2])}</div>`;
 }
 
 function score() {
@@ -511,7 +552,7 @@ function score() {
           s.deskPct > s.spyPct
             ? "Ahead of the market so far."
             : "Behind the market so far: owning SPY would have done better."
-        }</div></div>`
+        }</div>${equityChart(s.curve)}</div>`
       : "";
   const statsCard = s.showStats
     ? `<div class="card"><h3>Record</h3><div>${s.graded} graded · wins ${Math.round(s.winRate * 100)}% · average ${s.avgR >= 0 ? "+" : ""}${s.avgR}${term("R", "R")}</div></div>`

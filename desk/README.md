@@ -446,8 +446,8 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   needs you before the 1:15 PM MT cutoff, the market's direction, up to 5 idea cards in plain words with a
   1-10 score, and on each waiting idea Copy trade, I took it and I skipped it), each idea's chart with its
   case for and against, a Copy trade button (one sentence to paste into your broker app's own assistant,
-  e.g. "Buy AAPL near $189.50-$190.00, sell at $196.00, stop out at $187.00") and the ticket numbers, How it's doing (each desk member and strategy in plain words, and a
-  lesson from real graded trades), Scorecard (the road to 50 graded trades and the result against SPY,
+  e.g. "Buy AAPL near $189.50-$190.00, sell at $196.00, stop out at $187.00") and the ticket numbers, How it's doing (each desk member in plain words, a record card per strategy with trades graded, win rate, average R and a trend line, and a
+  lesson from real graded trades), Scorecard (the road to 50 graded trades and the result against SPY, with a chart of the paper account against SPY since the first trade,
   with stats hidden until 10 are graded) and Settings (Simple, Standard or Expert wording, theme). Tap any
   dotted word for a plain explanation; the deeper panels sit under Advanced. It reads `app/app.json`,
   built from the same public data as the dashboard: no taps, notes, chat IDs, real fills or keys, and it

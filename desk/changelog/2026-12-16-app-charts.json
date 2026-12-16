@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "App charts: the paper account against SPY on the Scorecard, and a record card for each strategy (trades graded, win rate, average R, trend line). Each idea already had its own price chart with the buy range, sell price and stop.",
+  "why": "Big Weave asked for charts in the app so the desk's record is easy to see at a glance."
+}
