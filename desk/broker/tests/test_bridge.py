@@ -101,6 +101,27 @@ def test_reads_tickets_and_kill_switch_from_the_desk_ledger(tmp_path):
     assert desk_kill_switch(db)
 
 
+def test_the_best_scored_idea_comes_first(tmp_path):
+    db = tmp_path / "desk.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE tickets (id TEXT, body TEXT, status TEXT)")
+    con.execute("CREATE TABLE proposals (id TEXT PRIMARY KEY, score REAL NOT NULL)")
+    body = json.loads(FIXTURE.read_text())
+    for t in body:
+        con.execute("INSERT INTO tickets VALUES (?, ?, 'working')", (t["id"], json.dumps(t)))
+    aapl, tsla = body
+    con.execute("INSERT INTO proposals VALUES (?, 0.4)", (aapl["proposalId"],))
+    con.execute("INSERT INTO proposals VALUES (?, 0.9)", (tsla["proposalId"],))
+    con.commit()
+    from ibkr_bridge.tickets import load_from_desk
+
+    assert [t.symbol for t in load_from_desk(db, SESSION)[0]] == ["TSLA", "AAPL"]
+    con.execute("DELETE FROM proposals WHERE score = 0.9")  # no score: last
+    con.commit()
+    con.close()
+    assert [t.symbol for t in load_from_desk(db, SESSION)[0]] == ["AAPL", "TSLA"]
+
+
 # --- orders --------------------------------------------------------------------------------------------
 
 

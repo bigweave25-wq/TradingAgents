@@ -94,7 +94,7 @@ is the one step that needs the bridge running: keep the PC awake until then, or 
 | Dry run                  | nothing is sent without `--send`; without it the connection is read-only                                        |
 | Kill switch              | the desk's `npm run desk -- kill`, or a file named `STOP` in `desk/broker/`: cancels entries, sends nothing new |
 | Which tickets            | today's session only; bucket `core` (the morning plans the money gate scores)                                   |
-| Tickets a day            | 3                                                                                                               |
+| Tickets a day            | 3, best idea first (the desk's score for the idea); tickets from a JSON file go in file order                   |
 | Per ticket               | 500 shares and $10,000                                                                                          |
 | Per day                  | $25,000 of new entries                                                                                          |
 | Shorts                   | off (`allow_short`): a cash account cannot short                                                                |
