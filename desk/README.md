@@ -102,7 +102,8 @@ Two more checks sit beside the Risk Desk:
   side (3R or more) show an options idea, a put below the trend or a call above it, marked UNPROVEN: it is
   never graded, sized or counted toward the money gate until there is options data to test it. Every alert
   also shows the stock's likely 5, 20 and 60-day range (where it closed in 80% of its past year's moves,
-  `src/engine/range.ts`), how often that range held when drawn before, and flags a target 1 beyond even
+  `src/engine/range.ts`), how often that range held when drawn before (only once it was checked 8 times
+  or more: a year of prices allows that for the 5 and 20-day ranges, not the 60-day), and flags a target 1 beyond even
   the 5-day range as a stretch. It is a sanity check, never a veto. Shorts are paper traded and
   backtested now. The backtest and walk-forward replay the same dial. A three-step dial (up, caution,
   down: caution while SPY is on the wrong side of its average but the two-step dial hasn't turned yet,
