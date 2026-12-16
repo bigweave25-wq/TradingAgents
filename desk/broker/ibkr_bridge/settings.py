@@ -42,6 +42,9 @@ DEFAULTS: dict = {
         # The desk's time zone: entries still unfilled at this time are cancelled (blueprint: no new day
         # trades after 1:30 PM MT).
         "no_new_entries_after": "13:30",
+        # Minutes after 9:30 ET: an unfilled entry is cancelled if IBKR still cannot give today's opening price
+        # (no market data), because then the bridge cannot tell whether the stock gapped past the range.
+        "open_unknown_cancel_minutes": 2,
         # Minutes after the last out-by time before Telegram warns that something is still open.
         "still_open_warning_minutes": 5,
     },

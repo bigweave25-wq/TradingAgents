@@ -902,3 +902,25 @@ def test_the_still_open_warning_comes_minutes_after_out_by(settings, tickets):
     assert day.end_of_day() is None
     state.close()
     assert any("still open after the out-by time" in m for m in sent)
+
+
+# --- an unknown open fails closed (B12) ----------------------------------------------------------------
+
+
+def test_an_entry_is_cancelled_when_todays_open_cannot_be_read(settings, tickets):
+    b = FakeBroker()  # no opening prices: like a paper account without market data
+    aapl = tickets[0]
+    cycle(b, settings, tickets[:1], at(9, 0))
+    cycle(b, settings, tickets[:1], at(9, 31))
+    assert b.cancelled == []  # a minute for the data to arrive
+    lines = cycle(b, settings, tickets[:1], at(9, 33))
+    assert b.cancelled == [(aapl.id, True)]
+    assert any("open could not be read" in line for line in lines)
+
+
+def test_a_known_open_inside_the_range_keeps_the_entry(settings, tickets):
+    b = FakeBroker()
+    b.opens["AAPL"] = 100.0
+    cycle(b, settings, tickets[:1], at(9, 0))
+    cycle(b, settings, tickets[:1], at(9, 45))
+    assert b.cancelled == []

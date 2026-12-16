@@ -65,13 +65,13 @@ python -m ibkr_bridge run --send              # sends, then manages every minute
 
 `run --send` from 8:00 AM ET until the last out-by time:
 
-| When                                       | What the bridge does                                                                                                      |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| From `place_from_ny` (8:00 ET)             | Sends each of today's tickets that passes every check: two brackets per ticket (one per target), stop-limit entry, DAY    |
-| After the open                             | Cancels an unfilled entry if the stock opened past the far end of the range: the paper engine calls that expired          |
-| `no_new_entries_after` (1:30 PM desk time) | Cancels entries that never filled                                                                                         |
-| The ticket's out-by time (1:45 PM MT)      | Cancels what is left and closes the ticket's shares at market. Only that ticket's shares, never your other holdings       |
-| Once flat                                  | Records entry, exit and P&L in `desk/data/broker.db`, copies the fill to the desk's `my_fills`, and sends a Telegram line |
+| When                                       | What the bridge does                                                                                                                                                                                                                          |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| From `place_from_ny` (8:00 ET)             | Sends each of today's tickets that passes every check: two brackets per ticket (one per target), stop-limit entry, DAY                                                                                                                        |
+| After the open                             | Cancels an unfilled entry if the stock opened past the far end of the range: the paper engine calls that expired. If IBKR cannot give the opening price by 9:32 (no market data), the entry is cancelled too: the bridge does not trade blind |
+| `no_new_entries_after` (1:30 PM desk time) | Cancels entries that never filled                                                                                                                                                                                                             |
+| The ticket's out-by time (1:45 PM MT)      | Cancels what is left and closes the ticket's shares at market. Only that ticket's shares, never your other holdings                                                                                                                           |
+| Once flat                                  | Records entry, exit and P&L in `desk/data/broker.db`, copies the fill to the desk's `my_fills`, and sends a Telegram line                                                                                                                     |
 
 Other commands: `cycle` (one pass, for Task Scheduler or cron every few minutes), `flatten --send`
 (cancel and close everything the bridge holds today, now), `status` (what was sent and how it ended),

@@ -369,9 +369,24 @@ def entry_too_late(p: Pass, t: Ticket | None, tl: Tally, long: bool) -> str | No
     if p.clock.desk.time() >= p.cutoff:
         return f"no fill by {p.cutoff:%H:%M}"
     if tl.entry_qty == 0 and t and p.clock.ny.time() > MARKET_OPEN:
-        opened = p.broker.session_open(t.symbol, p.session)
-        if opened is not None and ((opened > t.far) if long else (opened < t.far)):
-            return f"opened at {opened:.2f}, past the far end {t.far:.2f}"
+        return open_problem(p, t, long)
+    return None
+
+
+def open_problem(p: Pass, t: Ticket, long: bool) -> str | None:
+    """Fail closed on the open: an entry is cancelled when the stock opened past the far end of the range, or
+    when today's open still cannot be read a few minutes after 9:30 (no market data): never traded blind."""
+    opened = p.broker.session_open(t.symbol, p.session)
+    if opened is None:
+        grace = p.settings["times"]["open_unknown_cancel_minutes"]
+        minutes_open = (p.clock.ny.hour * 60 + p.clock.ny.minute) - (MARKET_OPEN.hour * 60 + MARKET_OPEN.minute)
+        if minutes_open < grace:
+            return None
+        p.alert("open-unknown", "could not read today's opening price from IBKR (market data?). Entries are"
+                " cancelled rather than traded blind.")
+        return f"today's open could not be read by {grace} minutes after 9:30"
+    if (opened > t.far) if long else (opened < t.far):
+        return f"opened at {opened:.2f}, past the far end {t.far:.2f}"
     return None
 
 
