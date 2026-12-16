@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Rule tests are capped per 30 days: 8 for rules you send, 40 for the swarm. Every try is still counted in the luck filter (deflated Sharpe).",
+  "why": "Testing too many ideas makes some look good by luck."
+}

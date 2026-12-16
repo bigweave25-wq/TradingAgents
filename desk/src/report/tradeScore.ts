@@ -39,9 +39,13 @@ export const SCORE = {
   /** Until this many graded trades, the score is labelled rough. */
   roughUntil: 50,
   /** Graded trades needed before the weights are refitted at all. */
-  minFit: 30,
+  minFit: 60,
   /** Days between refits. */
   refitDays: 7,
+  /** Each refit fits on the latest this-many graded trades... */
+  fitWindow: 250,
+  /** ...and moves the weights only this share of the way toward the new fit. */
+  blend: 0.25,
   /** How many graded trades it takes for the fitted weights to count as much as the starting ones. */
   priorWeight: 50,
   /** Graded trades a strategy's or agent's record is shrunk toward even by. */

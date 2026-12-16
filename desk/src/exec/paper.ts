@@ -22,10 +22,19 @@ export class PaperAdapter implements ExecutionAdapter {
   /** Why minute bars weren't used for the last ticket that fell back to the daily bar. */
   lastFallback: string | null = null;
 
-  constructor(costs: Costs, minutes: MinuteBarsProvider | null = null, timezone = "America/New_York") {
+  /** Costs for one ticket, e.g. the lab's harsh costs plus gap and small-float charges (exec/paperCosts.ts). */
+  readonly costsFor: ((t: OrderTicket, session: Bar, prev: Bar | null) => Costs) | null;
+
+  constructor(
+    costs: Costs,
+    minutes: MinuteBarsProvider | null = null,
+    timezone = "America/New_York",
+    costsFor: ((t: OrderTicket, session: Bar, prev: Bar | null) => Costs) | null = null,
+  ) {
     this.costs = costs;
     this.minutes = minutes;
     this.timezone = timezone;
+    this.costsFor = costsFor;
   }
 
   static fromConfig(config: DeskConfig, minutes: MinuteBarsProvider | null = null): PaperAdapter {
@@ -37,8 +46,10 @@ export class PaperAdapter implements ExecutionAdapter {
   }
 
   async settle(t: OrderTicket, bars: readonly Bar[]): Promise<TicketResult | null> {
-    const session = bars.find((b) => b.date > t.timeLimit.after);
+    const at = bars.findIndex((b) => b.date > t.timeLimit.after);
+    const session = bars[at];
     if (!session) return null;
+    const costs = this.costsFor?.(t, session, bars[at - 1] ?? null) ?? this.costs;
     const [t1, t2] = t.targets;
     const plan: GradePlan = {
       side: t.side,
@@ -58,14 +69,14 @@ export class PaperAdapter implements ExecutionAdapter {
         const from = new Date(t.createdAt).getTime();
         const bars = spottedIntraday(t.proposalId) ? all.filter((m) => new Date(m.t).getTime() >= from) : all;
         const outBy = zonedInstant(session.date, t.timeLimit.outBy, this.timezone);
-        outcome = gradeMinutes(t.proposalId, plan, bars, outBy, this.costs);
+        outcome = gradeMinutes(t.proposalId, plan, bars, outBy, costs);
         if (!outcome) this.lastFallback = `${t.symbol}: no minute bars for ${session.date}`;
       } catch (error) {
         this.lastFallback = `${t.symbol}: ${(error as Error).message}`;
       }
     }
     const basis = outcome ? "minute" : "daily";
-    outcome ??= gradeDay(t.proposalId, plan, session, this.costs, "worst");
+    outcome ??= gradeDay(t.proposalId, plan, session, costs, "worst");
     return {
       basis,
       ticketId: t.id,

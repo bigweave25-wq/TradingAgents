@@ -226,6 +226,8 @@ export interface DeskConfig {
   timezone: string;
   /** Fed, CPI and jobs-report sessions (data/econ.ts): "halve" (the default), "skip" or "off" for each. */
   econGuard?: Partial<Record<"fomc" | "cpi" | "jobs", "halve" | "skip" | "off">>;
+  /** Feature freeze (flow/freeze.ts): fixes only until this many on-time trading days since `since`. */
+  freeze?: { since: string; onTimeDays?: number };
   /** How alerts name that time zone, e.g. "MT". */
   timezoneLabel: string;
   outBy: string;

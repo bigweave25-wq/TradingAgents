@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "changed",
+  "what": "Trade-score weights now refit only after 60 trades, fit on the last 250, and move a quarter of the way toward each new fit instead of jumping.",
+  "why": "The weekly refit from 30 trades swung the score on noise."
+}

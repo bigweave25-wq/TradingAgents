@@ -28,6 +28,7 @@
   },
   "filings": { "lookbackDays": 3 },
   "costs": { "slippageBps": 5, "commissionPerShare": 0, "borrowPctPerYear": 3 },
+  "freeze": { "since": "2026-12-17", "onTimeDays": 20 },
   "protections": { "cooldownDays": 3, "streakPause": 4 },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"],
   "universe": { "allStocks": true, "maxSymbols": 1500 },

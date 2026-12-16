@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "/scorecard on Telegram now counts your logged real trades beside the paper ones toward the 50-trade money gate, with the average R together and yours alone. Private: never in the app or logs.",
+  "why": "The gate should reflect how the trades go when you actually place them."
+}

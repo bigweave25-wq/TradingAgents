@@ -101,3 +101,34 @@ export function rulesText(ledger: Ledger): string {
     ? `Your rules (paper only):\n${lines.join("\n")}`
     : "No rules yet. Send one like: /rule buy when the close is above the 20-day high and volume is twice its 20-day average";
 }
+
+/**
+ * Every rule the lab tests is one more try, and the luck filter (deflated Sharpe) already counts each
+ * one through the trial ledger. Fewer tries keep that filter honest, so tests are capped per 30 days:
+ * your /rule texts and the swarm's drafts each have their own allowance.
+ */
+export const TEST_CAPS = { you: 8, swarm: 40, days: 30 } as const;
+const TESTS = "rules:tests";
+
+type TestSource = "you" | "swarm";
+
+function testLog(ledger: Ledger): { at: string; source: TestSource }[] {
+  try {
+    const v = JSON.parse(ledger.getState(TESTS) ?? "[]") as { at: string; source: TestSource }[];
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+export function testsLeft(ledger: Ledger, source: TestSource, now = new Date()): number {
+  const since = now.getTime() - TEST_CAPS.days * 86_400_000;
+  const used = testLog(ledger).filter((t) => t.source === source && Date.parse(t.at) >= since).length;
+  return Math.max(0, TEST_CAPS[source] - used);
+}
+
+export function noteTest(ledger: Ledger, source: TestSource, now = new Date()): void {
+  const since = now.getTime() - TEST_CAPS.days * 86_400_000;
+  const kept = testLog(ledger).filter((t) => Date.parse(t.at) >= since);
+  ledger.setState(TESTS, JSON.stringify([...kept, { at: now.toISOString(), source }]));
+}

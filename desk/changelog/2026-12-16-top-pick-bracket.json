@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "The top pick's alert now includes a ready-made bracket (entry limit, take-profit limit, stop) to type into your broker before 7:30 AM MT. Text only; the desk places nothing.",
+  "why": "So the top pick fits a workday: set it once before work and walk away."
+}
