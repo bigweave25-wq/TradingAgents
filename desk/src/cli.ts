@@ -1391,7 +1391,7 @@ async function testRules(
         settings,
         ...result.lines,
         result.passed
-          ? "It passed, so it joins the Saturday lab and the council like any strategy. Paper only: it can't alert unless it keeps passing and the council promotes it."
+          ? "It passed, so it joins the Saturday lab and the council in shadow: graded every day, never sent as an alert. Paper only."
           : "It failed, so nothing changes. Try a variation with /rule.",
       ].join("\n"),
     );
@@ -1461,7 +1461,7 @@ async function runSwarm(
       [
         `The strategy swarm tested ${drafts.length} new rules tonight; ${found.length} passed the lab:`,
         ...found,
-        "They join the Saturday lab and the council. Paper only: none can alert unless it keeps passing and the council promotes it.",
+        "They join the Saturday lab and the council in shadow: graded every day, never sent as an alert. Paper only.",
       ].join("\n\n"),
     );
 }

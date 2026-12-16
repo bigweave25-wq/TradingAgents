@@ -95,7 +95,7 @@ The smartest way to change rules is a standing tournament, so the desk never bet
 5. Then a shadow period: a winning challenger paper trades beside the champion for at least 4 weeks. It takes over only if it still wins.
 6. The vault: the most recent 2 years of history stay sealed until a challenger is about to be promoted, then get one final check. A challenger that fails the vault is retired, and its idea can't come back for 3 months.
 
-You see one line on Sundays: which challengers are running, which one is ahead, and whether anything is up for promotion. A promotion needs your OK.
+You see one line on Sundays: which challengers are running, which one is ahead, and whether anything is up for promotion. As built, the league promotes on its own, but only with a forward record of the challenger's own (20+ graded shadow ideas, no worse than the champion's, with a cautious floor above zero). A new champion trades at half size for its first 10 ideas, and Telegram tells you. Promotions change paper alerts only.
 
 ## What an alert looks like on your phone
 
@@ -269,7 +269,7 @@ How you can help the desk get better:
 
 - Tap Paper trade it or Pass on every alert, even when you're busy. Your taps show which alerts are usable during a workday
 - When you pass, add a few words ("in a meeting", "already ran"). Coach reads them
-- Spend 10 minutes on Sundays with the weekly review, and approve or reject any promotion
+- Spend 10 minutes on Sundays with the weekly review, and check any promotion (a new champion starts at half size, and a bad one fails probation on its own)
 - Don't skip phases or add money early. The gates are the whole edge
 - Learn three basics first: a stop order, R (risk per trade), and the bid-ask spread. Ask me anytime
 
@@ -324,7 +324,7 @@ Every bot climbs the same ladder:
 2. Minor league: passes walk-forward tests after costs and the luck filter below.
 3. Shadow paper: trades live paper prices with a small paper stake for at least 4 weeks.
 4. Major league: a bigger paper stake, and a seat in the voting council.
-5. Champion candidate: one look in the sealed vault, then your OK before it shapes real alerts.
+5. Champion candidate: a forward record of its own (20+ graded shadow ideas), then probation at half size for 10 ideas, with a Telegram notice. Real money still needs your OK.
 
 The league table updates every Sunday, in code. Each bot is scored on average R per trade after costs, with penalties for deep drawdowns, too many trades and too many rules. Then:
 
