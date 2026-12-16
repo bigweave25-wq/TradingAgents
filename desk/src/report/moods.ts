@@ -1,5 +1,5 @@
 import { ownerOf, SEATS } from "../agents/seats.ts";
-import { MOONSHOT_NAME } from "../core/buckets.ts";
+import { INTRADAY_SUFFIX, MOONSHOT_NAME } from "../core/buckets.ts";
 import type { GradedRow, Ledger, StoredMood } from "../core/db.ts";
 import type { Recipe } from "../core/types.ts";
 import { type Benchmark, benchmarks } from "../lab/benchmarks.ts";
@@ -126,7 +126,12 @@ export function moodReport(
   const graded = ledger.graded().filter((g) => g.worst.fill !== null);
   const moods = ledger.moods();
   const bench = new Map(benchmarks(ledger).map((b) => [b.proposalId, b]));
-  const byRecipe = groupGraded(graded, (g) => g.proposal.recipeId);
+  // A champion's intraday ideas are the same rules spotted during the session: they count as its own.
+  const byRecipe = groupGraded(graded, (g) =>
+    g.proposal.recipeId.endsWith(INTRADAY_SUFFIX)
+      ? g.proposal.recipeId.slice(0, -INTRADAY_SUFFIX.length)
+      : g.proposal.recipeId,
+  );
   const strategies = recipes
     .filter((r) => r.status === "champion")
     .map((r) => ({ name: r.name, cells: moodCells(byRecipe.get(r.id) ?? [], moods, bench) }));

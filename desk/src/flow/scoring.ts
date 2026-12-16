@@ -51,6 +51,7 @@ function context(
   config: DeskConfig,
   spy: readonly Bar[] | null,
   bars?: readonly Bar[] | null,
+  backfilled = false,
 ): ScoreContext {
   return {
     ideas: ledger.proposals(),
@@ -58,10 +59,13 @@ function context(
     verdicts: (id) => ledger.verdicts(id),
     votes: (() => {
       const all = allVotes(ledger);
-      // The weights in force, in the mood each idea was made in (flow/scorecards.ts).
+      // The weights in force, in the mood each idea was made in (flow/scorecards.ts). A pre score worked
+      // out after the idea was graded counts every vote once: those weights were learned partly from the
+      // idea's own result, and its votes were cast before it.
       let book: WeightBook | null = null;
       return (id: string) => {
         if (!all[id]) return null;
+        if (backfilled) return weightedVotes(all[id], {});
         book ??= adoptedBook(ledger) ?? liveWeightBook(ledger, "");
         return weightedVotes(all[id], weightsIn(book, ledger.moodOf(id)?.label));
       };
@@ -86,7 +90,7 @@ export function preFor(
 ): number {
   const stored = ledger.scoreOf(p.id);
   if (stored) return stored.pre;
-  const ctx = context(ledger, config, spy, bars ?? ledger.snapshot(p.id)?.bars ?? null);
+  const ctx = context(ledger, config, spy, bars ?? ledger.snapshot(p.id)?.bars ?? null, backfilled);
   const { weights } = currentWeights(ledger);
   const f = factorsOf(p, ctx);
   const pre = preScore(f, weights);

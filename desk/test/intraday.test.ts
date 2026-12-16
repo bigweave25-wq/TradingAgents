@@ -17,6 +17,8 @@ import { buildTicket } from "../src/exec/ticket.ts";
 import { morningDelivery } from "../src/flow/digest.ts";
 import { intradayScan } from "../src/flow/intraday.ts";
 import { closedToday, withClosedToday } from "../src/flow/today.ts";
+import { updateGate } from "../src/lab/moodGate.ts";
+import { moodOn } from "../src/risk/mood.ts";
 import { deskStop, rule } from "../src/risk/riskDesk.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -757,4 +759,46 @@ test("an expired or unfilled trade frees its place without touching P&L or the l
   assert.equal(s.lossesToday, 0);
   assert.equal(s.equity, 10_000);
   assert.equal(s.stoppedToday.size, 0);
+});
+
+test("a champion the mood gate holds back in today's mood plans nothing during the session", async () => {
+  // SPY, two years of it, ending on the same session; the feed hands out a year unless asked for more.
+  const spy = series(560, (i) => 300 + 0.2 * i, "2022-04-01").filter((b) => b.date <= SESSION);
+  const label = moodOn(spy, SESSION, 50)?.label;
+  assert.ok(label, "a mood to hold it back in");
+  const inner = fakeProvider(
+    new Map([
+      ["PULL", BARS],
+      ["SPY", spy],
+    ]),
+  );
+  const provider = {
+    name: "one-year",
+    dailyBars: async (s: string, start?: string, end?: string) => {
+      const bars = await inner.dailyBars(s, start, end);
+      return start ? bars : bars.slice(-251);
+    },
+  };
+  const config: DeskConfig = { ...DESK, regime: { symbol: "SPY", days: 50 } };
+  const go = (ledger: Ledger) =>
+    intradayScan({
+      ledger,
+      config,
+      recipes: [LONG],
+      provider,
+      live: async () => quote(at("11:00")),
+      now: at("11:00"),
+    });
+  const free = new Ledger(":memory:");
+  const held = new Ledger(":memory:");
+  try {
+    assert.equal((await go(free)).alerts.length, 1, "without a hold, it alerts");
+    updateGate(held, { [LONG.id]: { [label]: "held back in today's mood: test" } }, "2024-04-01");
+    const r = await go(held);
+    assert.equal(r.alerts.length, 0, "held back: no alert");
+    assert.equal(held.proposals().length, 0, "and nothing planned");
+  } finally {
+    free.close();
+    held.close();
+  }
 });

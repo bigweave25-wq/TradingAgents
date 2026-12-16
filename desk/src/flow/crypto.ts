@@ -5,7 +5,7 @@ import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type CouncilRun, councilScan } from "../lab/council.ts";
-import { readMood } from "../risk/mood.ts";
+import { moodBars, readMood } from "../risk/mood.ts";
 import { shortsOff } from "../risk/riskDesk.ts";
 import { holdsOf, type ReviewResult, review } from "./review.ts";
 
@@ -146,8 +146,8 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
   // trade in its weather, and one mood for every book keeps the report comparable (risk/mood.ts).
   if (config.regime)
     try {
-      const spy = completedBars(await opts.provider.dailyBars(config.regime.symbol), now);
-      readMood(ledger, spy, config.regime.days, day, config.regime.symbol);
+      const { symbol, days } = config.regime;
+      readMood(ledger, await moodBars(opts.provider, symbol, day, days, now), days, day, symbol);
     } catch (error) {
       if (!(error instanceof DataError)) throw error;
       result.dataErrors.push(`${config.regime.symbol}: ${error.message}; ideas tagged with an unknown mood`);

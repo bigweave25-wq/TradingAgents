@@ -5,18 +5,22 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { type GradedRow, Ledger, type ProposalRow } from "../src/core/db.ts";
-import type { Bar, Outcome, Proposal } from "../src/core/types.ts";
+import type { Bar, DeskConfig, Outcome, Proposal, Recipe } from "../src/core/types.ts";
+import type { DailyBarsProvider } from "../src/data/provider.ts";
 import { cryptoScan, futuresScan } from "../src/flow/crypto.ts";
 import { digestText } from "../src/flow/digest.ts";
 import { morningScan } from "../src/flow/morning.ts";
+import { updateGate } from "../src/lab/moodGate.ts";
 import { bestWorstLine, moodCells, moodReportLines } from "../src/report/moods.ts";
 import {
   atrPctSeries,
   backfillMoods,
   MOOD,
   MOOD_TODAY,
+  moodHistoryStart,
   moodOn,
   moodSeries,
+  moodSessions,
   moodWords,
   volOf,
 } from "../src/risk/mood.ts";
@@ -176,6 +180,18 @@ function market(): Map<string, Bar[]> {
 
 const REGIME = { regime: { symbol: "SPY", days: 50 } };
 
+/** A feed that, like the real ones, hands out only about a year of bars unless asked for an earlier start. */
+function oneYear(data: Map<string, Bar[]>): DailyBarsProvider {
+  const inner = fakeProvider(data);
+  return {
+    name: "one-year",
+    dailyBars: async (symbol, start, end) => {
+      const bars = await inner.dailyBars(symbol, start, end);
+      return start ? bars : bars.slice(-251);
+    },
+  };
+}
+
 test("every idea the scans record is tagged with its mood: morning, moonshot, crypto and futures", async () => {
   const dir = mkdtempSync(join(tmpdir(), "desk-mood-"));
   const ledger = new Ledger(":memory:");
@@ -205,7 +221,7 @@ test("every idea the scans record is tagged with its mood: morning, moonshot, cr
         recipe("short", { side: "short" }),
         recipe("tight", { stopAtr: 0.5 }, "challenger"),
       ],
-      provider: fakeProvider(data),
+      provider: oneYear(data),
       alertsDir: dir,
       now: new Date("2024-07-15T12:00:00Z"),
       moonshot: { recipe: recipe("moonshot"), symbols: ["UP1"] },
@@ -226,7 +242,7 @@ test("every idea the scans record is tagged with its mood: morning, moonshot, cr
       ledger,
       config: { ...config, crypto: { symbols: ["BTC/USD"], riskPerTradePct: 0.25, maxPerDay: 1 } },
       recipes: [recipe("long")],
-      provider: fakeProvider(side),
+      provider: oneYear(side),
       now: new Date(`${day}T23:59:00Z`),
     });
     await futuresScan({
@@ -236,7 +252,7 @@ test("every idea the scans record is tagged with its mood: morning, moonshot, cr
         futures: { standIns: { GLD: "gold futures" }, riskPerTradePct: 0.25, maxPerDay: 1 },
       },
       recipes: [recipe("long")],
-      provider: fakeProvider(side),
+      provider: oneYear(side),
       now: new Date(`${day}T23:00:00Z`),
     });
     const all = ledger.proposals();
@@ -347,4 +363,109 @@ test("the mood report counts a mood only with enough trades, and says too few ot
   });
   assert.match(report[1] ?? "", /Today: uptrend, calm/);
   assert.match(report.at(-1) ?? "", /2 graded ideas have no mood/);
+});
+
+test("a day's mood is the same from a year and a half of bars or five years: the live scans and the lab agree", () => {
+  // A long climb, a gentle slide to just under the 200-day average (never 2% under), then sideways: the
+  // trend dial's state depends on where its walk starts, so a walk from the first bar would differ.
+  let px = 300;
+  const bars = series(
+    1300,
+    (i) => {
+      if (i < 700) px *= 1.001;
+      else if (i < 780) px *= 0.9993;
+      return px;
+    },
+    "2020-01-01",
+  ).map((b, i) => {
+    const r = 2 + (i % 7) * 0.3 + (i % 50 < 10 ? 2 : 0);
+    return { ...b, high: b.close + r, low: b.close - r };
+  });
+  const days = 200;
+  const full = moodSeries(bars, days);
+  for (const len of [moodSessions(days), moodSessions(days) + 37, 700]) {
+    const short = moodSeries(bars.slice(-len), days);
+    assert.ok(short.size > 0, `a mood from ${len} bars`);
+    for (const [date, m] of short) assert.deepEqual(m, full.get(date), `${date} from ${len} bars`);
+  }
+  // Short of the full stretch: no mood rather than a different one.
+  assert.equal(moodSeries(bars.slice(-(moodSessions(days) - 1)), days).size, 0);
+  assert.ok(moodHistoryStart("2024-06-28", days) <= (bars.at(-moodSessions(days)) as Bar).date);
+});
+
+/** The morning scan on market(), with the mood gate holding `recipeId` back in today's mood. */
+async function gatedMorning(recipes: Recipe[], held: Recipe, extra: Partial<DeskConfig> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "desk-gate-"));
+  const ledger = new Ledger(":memory:");
+  const data = market();
+  const label = moodOn(data.get("SPY") as Bar[], "2024-04-19", 50)?.label;
+  assert.ok(label, "a mood to hold it back in");
+  updateGate(ledger, { [held.id]: { [label]: `held back in today's mood: test` } }, "2024-04-01");
+  const config: DeskConfig = {
+    ...CONFIG,
+    ...REGIME,
+    watchlist: ["UP1", "UP2", "DOWN"],
+    risk: { ...CONFIG.risk, maxCorrelation: 2, maxOpenDayTrades: 3, maxAlertsPerDay: 3 },
+    ...extra,
+  };
+  const result = await morningScan({
+    ledger,
+    config,
+    recipes,
+    provider: oneYear(data),
+    alertsDir: dir,
+    now: new Date("2024-07-15T12:00:00Z"),
+  });
+  const file = result.alertFile ? readFileSync(result.alertFile, "utf8") : "";
+  return {
+    ledger,
+    result,
+    file,
+    done: () => {
+      ledger.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a champion the mood gate holds back sends no alert: its ideas are graded in shadow with the reason", async () => {
+  const long = recipe("long");
+  const free = await gatedMorning([long], recipe("other"));
+  try {
+    assert.ok(free.result.alerts.length > 0, "without a hold, the champion alerts");
+  } finally {
+    free.done();
+  }
+  const { ledger, result, file, done } = await gatedMorning([long], long);
+  try {
+    assert.equal(result.alerts.length, 0, "no alert from a held champion");
+    assert.ok(result.heldBack?.length, "the scan lists what it held back");
+    for (const h of result.heldBack ?? []) {
+      assert.equal(ledger.proposal(h.proposal.id)?.status, "shadow");
+      assert.ok(ledger.verdicts(h.proposal.id).some((v) => v.reason === "held back in today's mood: test"));
+    }
+    assert.match(file, /Held back by the mood gate/);
+  } finally {
+    done();
+  }
+});
+
+test("an idea the risk desk turns down is recorded as turned down, not as a mood-gate save", async () => {
+  // Shorts are off, and the short champion is also held back in today's mood.
+  const short = recipe("short", { side: "short" });
+  const { ledger, result, done } = await gatedMorning([short], short, {
+    shorts: { enabled: false },
+  });
+  try {
+    const shorts = ledger.proposals().filter((p) => p.recipeId === short.id);
+    assert.ok(shorts.length > 0, "the short champion had an idea");
+    for (const p of shorts) {
+      assert.equal(p.status, "vetoed");
+      assert.ok(ledger.verdicts(p.id).some((v) => v.kind === "veto" && /shorts are off/.test(v.reason)));
+      assert.ok(!ledger.verdicts(p.id).some((v) => v.reason.startsWith("held back")));
+    }
+    assert.equal(result.heldBack?.length ?? 0, 0, "the gate takes no credit for it");
+  } finally {
+    done();
+  }
 });

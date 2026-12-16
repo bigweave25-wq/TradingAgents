@@ -1,6 +1,8 @@
+import { completedBars } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar } from "../core/types.ts";
-import { type Dial3, threeStepSeries } from "./regime.ts";
+import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { type Dial3, TREND_BUFFER } from "./regime.ts";
 
 /**
  * The market mood each idea was made in: the trend dial (up, caution or down, the three-step dial from
@@ -8,7 +10,11 @@ import { type Dial3, threeStepSeries } from "./regime.ts";
  * share of its price, ranked against its own last year: the bottom third is calm, the top third wild.
  *
  * One pure function from bars, so the live scans, the back-fill and the lab all tag the same way. Only bars
- * up to the signal day are read: a mood never knows what came after it.
+ * up to the signal day are read: a mood never knows what came after it. And only a fixed stretch of them:
+ * the ATR is ranked against exactly MOOD.lookback days, and the trend dial (which carries its state like a
+ * thermostat) is walked forward from MOOD.trendWarmup sessions before the day, never from wherever the bars
+ * happen to start. So a day's mood is the same whether the bars reach back one year (what a live scan gets
+ * by default) or five (the lab); with less than that stretch, it is unknown rather than a different label.
  */
 export type Vol = "calm" | "normal" | "wild";
 export type MoodLabel = `${Dial3}-${Vol}`;
@@ -28,10 +34,10 @@ export interface Mood {
 export const MOOD = {
   /** Days in the ATR. */
   atrDays: 20,
-  /** The trailing history the ATR is ranked against: about a year of sessions. */
+  /** The trailing history the ATR is ranked against: exactly a year of sessions. */
   lookback: 252,
-  /** Fewer ranked days than this and the volatility bucket is unknown. */
-  minHistory: 120,
+  /** Sessions the trend dial is walked forward over before the day it is read on. */
+  trendWarmup: 250,
   /** Rank at or below this is calm; above `wildAbove` is wild. */
   calmUpTo: 1 / 3,
   wildAbove: 2 / 3,
@@ -48,22 +54,25 @@ export const MOOD_LABELS: readonly MoodLabel[] = TRENDS.flatMap((t) =>
   VOLS.map((v) => `${t}-${v}` as MoodLabel),
 );
 
-/** The ATR of the last `days` true ranges, in percent of the close, on every date with enough bars. */
+/**
+ * The ATR of the last `days` true ranges, in percent of the close, on every date with enough bars. Each
+ * day's window is summed afresh (no running total), so the number is the same to the last bit whichever
+ * bar the series starts from.
+ */
 export function atrPctSeries(
   bars: readonly Bar[],
   days: number = MOOD.atrDays,
 ): { date: string; pct: number }[] {
   const out: { date: string; pct: number }[] = [];
   const ranges: number[] = [];
-  let sum = 0;
   for (let i = 1; i < bars.length; i++) {
     const b = bars[i] as Bar;
     const prev = (bars[i - 1] as Bar).close;
-    const tr = Math.max(b.high - b.low, Math.abs(b.high - prev), Math.abs(b.low - prev));
-    ranges.push(tr);
-    sum += tr;
-    if (ranges.length > days) sum -= ranges[ranges.length - 1 - days] as number;
-    if (ranges.length >= days && b.close > 0) out.push({ date: b.date, pct: ((sum / days) * 100) / b.close });
+    ranges.push(Math.max(b.high - b.low, Math.abs(b.high - prev), Math.abs(b.low - prev)));
+    if (ranges.length < days || b.close <= 0) continue;
+    let sum = 0;
+    for (let k = ranges.length - days; k < ranges.length; k++) sum += ranges[k] as number;
+    out.push({ date: b.date, pct: ((sum / days) * 100) / b.close });
   }
   return out;
 }
@@ -72,18 +81,52 @@ export function volOf(rank: number): Vol {
   return rank <= MOOD.calmUpTo ? "calm" : rank > MOOD.wildAbove ? "wild" : "normal";
 }
 
-/** The mood on every date with enough history, in one pass over the bars (for the lab and back-fill). */
+/** Sessions of bars a full mood needs, its own day included. */
+export function moodSessions(trendDays: number): number {
+  return Math.max(trendDays + MOOD.trendWarmup, MOOD.atrDays + MOOD.lookback + 1);
+}
+
+/** The first date to fetch SPY from so `date` gets a full mood (weekends and holidays allowed for). */
+export function moodHistoryStart(date: string, trendDays: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - (Math.ceil(moodSessions(trendDays) * 1.5) + 20));
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * The trend dial on bar `i`, walked forward from MOOD.trendWarmup sessions earlier (the three-step dial of
+ * regime.ts: up or down with a TREND_BUFFER band, caution while the price sits on the wrong side of its
+ * average). Its running average starts inside that stretch too, so the arithmetic is the same to the last
+ * bit whichever bar the series starts from. Null without that much history.
+ */
+function trendAt(bars: readonly Bar[], i: number, days: number): Dial3 | null {
+  const from = i - MOOD.trendWarmup;
+  if (from < days - 1) return null;
+  const close = (k: number) => (bars[k] as Bar).close;
+  let sum = 0;
+  for (let k = from - days + 1; k <= from; k++) sum += close(k);
+  let trend: "up" | "down" = close(from) >= sum / days ? "up" : "down";
+  for (let k = from + 1; k <= i; k++) {
+    sum += close(k) - close(k - days);
+    const avg = sum / days;
+    if (trend === "up" && close(k) < avg * (1 - TREND_BUFFER)) trend = "down";
+    else if (trend === "down" && close(k) > avg * (1 + TREND_BUFFER)) trend = "up";
+  }
+  const against = trend === "up" ? close(i) < sum / days : close(i) > sum / days;
+  return against ? "caution" : trend;
+}
+
+/** The mood on every date with a full history, in one pass over the bars (for the lab and back-fill). */
 export function moodSeries(bars: readonly Bar[], trendDays: number): Map<string, Mood> {
-  const dial = threeStepSeries(bars, trendDays);
+  const index = new Map(bars.map((b, i) => [b.date, i]));
   const atr = atrPctSeries(bars);
   const out = new Map<string, Mood>();
-  for (let i = 0; i < atr.length; i++) {
+  for (let i = MOOD.lookback - 1; i < atr.length; i++) {
     const { date, pct } = atr[i] as { date: string; pct: number };
-    const trend = dial.get(date);
+    const trend = trendAt(bars, index.get(date) as number, trendDays);
     if (!trend) continue;
-    const from = Math.max(0, i - MOOD.lookback + 1);
-    const n = i - from + 1;
-    if (n < MOOD.minHistory) continue;
+    const from = i - MOOD.lookback + 1;
+    const n = MOOD.lookback;
     // Mid-rank: ties count half, so a flat stretch reads as normal rather than as a record.
     let below = 0;
     for (let k = from; k <= i; k++) {
@@ -102,6 +145,30 @@ export function moodSeries(bars: readonly Bar[], trendDays: number): Map<string,
     });
   }
   return out;
+}
+
+/**
+ * SPY's bars for a live scan's mood: the scan's own when they already reach back to moodHistoryStart, else
+ * fetched from there, so the live mood is read over the same stretch as the lab's and the back-fill's. On a
+ * data error the scan's own bars are used (a mood without its full history comes out unknown, and the
+ * weekly back-fill tags it later); with none, the error is passed on.
+ */
+export async function moodBars(
+  provider: Pick<DailyBarsProvider, "dailyBars">,
+  symbol: string,
+  day: string,
+  trendDays: number,
+  now: Date,
+  have?: readonly Bar[] | null,
+): Promise<Bar[]> {
+  const start = moodHistoryStart(day, trendDays);
+  if (have?.length && (have[0] as Bar).date <= start) return [...have];
+  try {
+    return completedBars(await provider.dailyBars(symbol, start), now);
+  } catch (error) {
+    if (!(error instanceof DataError) || !have) throw error;
+    return [...have];
+  }
 }
 
 const dayGap = (a: string, b: string) =>

@@ -675,8 +675,11 @@ toward the overall record, wins must hold out of sample, and every comparison is
 - **Market mood on every idea** (`src/risk/mood.ts`). Every idea is tagged, as it is recorded, with the
   market mood of its signal day: the trend dial (up, caution or down: the three-step dial from
   `risk/regime.ts`) crossed with how wild the market is (calm, normal or wild: SPY's 20-day ATR as a share
-  of its price, ranked against its own trailing year; the bottom third is calm, the top third wild). It
-  reads only bars up to that day, so a mood never knows what came after it. The tag is kept in the
+  of its price, ranked against exactly its trailing 252 sessions; the bottom third is calm, the top third
+  wild). It reads only bars up to that day, so a mood never knows what came after it, and only a fixed
+  stretch of them: the dial is walked forward from 250 sessions before the day, never from wherever the
+  bars start. So the live scans (which fetch SPY back about two years for it), the back-fill and the lab
+  give a day the same mood; without the full stretch it is unknown, never a different label. The tag is kept in the
   ledger's `moods` table, on every path (morning, intraday, swing, moonshot, crypto and futures scans,
   council and shadow ideas). Older ideas are back-filled from SPY's bars (and SPY bars kept in replay
   snapshots); one the bars don't cover is marked unknown. The morning list opens with today's mood in one
@@ -691,27 +694,42 @@ toward the overall record, wins must hold out of sample, and every comparison is
   15 of each), each of Rico's strategies, Mo's moonshots, Hank's trend-dial vetoes (did the ideas it
   turned down lose?) and Helm, the Captain's benches and mood holds (their ideas are still graded in
   shadow). The Captain's run-health warnings are about the desk, not trades, so they are not scored.
-  A seat's vote weight in today's mood is its overall weight moved toward what its votes in that mood
-  alone were worth, by n / (n + 30) of the way, and not at all under 10 graded votes in that mood; the
-  0.5 to 2 floor and cap still hold. The debate's tally and the trade score use the weights in force for
-  each idea's mood; the weights in force change at most once a month.
+  A seat's vote weight in today's mood comes from its edge there (takes minus passes), shrunk toward its
+  overall edge by n / (n + 30) of the way, where n is the effective size of that difference (4 x takes x
+  passes / (takes + passes), so one lonely pass can't decide it), then made a weight the same way as the
+  overall one. Under 5 takes or 5 passes in the mood, or under 10 effective votes, the mood uses the
+  overall weight; the 0.5 to 2 floor and cap still hold. The debate's tally and the trade score use the
+  weights in force for each idea's mood; the weights in force change at most once a month. A trade score
+  worked out after its idea was graded counts every vote once, since the weights were learned partly from
+  that idea's own result.
 - **The mood gate, proven only** (`src/lab/moodGate.ts`, `"moodGate": { "enabled": true }` in
   `config/desk.json`). Each week the league replays every champion over its three-year window and tags
   each trade with its mood. A champion is held back in a mood (its ideas graded in shadow, never
   alerted, with the reason on the idea and in the morning's alert file) only when the lab proves it
-  loses there: 30+ trades in that mood, an average below zero with a one-sided t of -2 or lower, and the
-  same on the later half of its trades (split at the middle date, 15+ trades there). Anything short of
-  that is noise, and the champion trades as usual. A new verdict, or lifting one, waits for the monthly
-  upgrade. Set `enabled` to false to switch it off.
+  loses there. The mood's own trades are split by month into an earlier and a later half that share no
+  trade and no month. The earlier half must lose on its own (15+ trades over 4+ months, a t worked out
+  by month, since trades in one mood bunch up by day and by episode, past Student's t at 5% split across
+  every mood searched for that champion, and never weaker than -2), then the later half must lose on its
+  own too (the same minimums, at 5%). One bad week is one month, so it can never bench a champion. And
+  the champion's own forward ideas in that mood, from the live universe (held ones are still graded in
+  shadow), get a say: 15+ of them averaging zero or better and nothing is held back. Only ideas the desk
+  would otherwise have alerted are held: one the Risk Desk, Hank or the linked-trade check turns down is
+  recorded as turned down, with their reasons. Anything short of all that is noise, and the champion
+  trades as usual. A new verdict, or lifting one, waits for the monthly upgrade; a week the lab has no
+  SPY prices changes nothing (the holds and the monthly clock stand, and the report says it wasn't
+  re-checked). Set `enabled` to false to switch it off.
 - **Champion against challenger** (`src/lab/paired.ts`, in the league). Any improved version (a bred
   variant or a School graduate) runs on paper beside the champion and only takes over if it wins over
   time. Besides the league's backtest, Monte Carlo and forward tests above, its forward ideas are paired
   with the champion's on the same days (the same stock where both took it, otherwise the day's average
-  against the day's average; days only one of them traded are left out). It needs 30+ pairs over 3+
-  months, an average difference above zero with a t of 2 or more worked out by month (trades in the
-  same month move together, so they count as less than independent), and no mood with 15+ pairs in
-  which it did worse. Every week the report shows each challenger's same-days numbers; the promotion
-  itself happens at most once per 28 days a family. The new champion still starts on probation.
+  against the day's average; days only one of them traded are left out). It needs 30+ pairs over 6+
+  months, an average difference above zero with a t worked out by month (trades in the same month move
+  together, so they count as less than independent) that clears Student's t at 1% with one less degree
+  of freedom than its months (about 3.4 with 6 months, never under 2), split across the challengers
+  tested for the slot at once, and no mood with 15+ pairs in which it did worse. Every week the report
+  shows each challenger's same-days numbers, but the decision is made once per 28 days a family: a real
+  look (enough pairs and months) uses up the window whatever it finds, so a challenger can't win by being
+  looked at every week until a lucky one. The new champion still starts on probation.
 
 ## After-close swing alerts
 

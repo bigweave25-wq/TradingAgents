@@ -8,13 +8,16 @@ import { type VoteScore, voteRecord, voteRecordLine, voteWeight, WEIGHT } from "
 /**
  * Scorecards: every desk member's record, and vote weights that know the market's mood.
  *
- * A seat's weight in a mood starts from its overall weight (flow/debate.ts) and moves toward what its votes
- * in that mood alone were worth, shrunk by how few they are: under SCORECARD.moodMin graded votes in a mood
- * it is the overall weight, and even with many it only moves n / (n + SCORECARD.moodShrink) of the way. The
- * same floor and cap as ever (WEIGHT.min to WEIGHT.max) apply. The weights in use change at most once a
- * month (flow/cadence.ts); the weekly report shows the fresh numbers beside the ones in force.
+ * A seat's weight in a mood starts from its overall weight (flow/debate.ts). Its edge in the mood (how much
+ * better the ideas it voted take did than the ones it voted pass, there) is shrunk toward its overall edge
+ * by n / (n + SCORECARD.moodShrink), where n is the effective size of that difference: 4 * takes * passes /
+ * (takes + passes), so one lonely pass can't decide it. Then it becomes a weight the same way the overall
+ * edge does. Under SCORECARD.moodMin effective votes, or under SCORECARD.sideMin takes or passes, the mood
+ * uses the overall weight. The same floor and cap as ever (WEIGHT.min to WEIGHT.max) apply. The weights in
+ * use change at most once a month (flow/cadence.ts); the weekly report shows the fresh numbers beside the
+ * ones in force.
  */
-export const SCORECARD = { moodMin: 10, moodShrink: 30 } as const;
+export const SCORECARD = { moodMin: 10, sideMin: 5, moodShrink: 30 } as const;
 
 type Weights = Partial<Record<Specialist, number>>;
 
@@ -25,13 +28,20 @@ export interface WeightBook {
   moods: Record<string, Weights>;
 }
 
-/** A seat's weight in one mood: the overall weight blended toward its record there, with shrinkage. */
+/** The effective number of votes behind a take-minus-pass difference: 4 * takes * passes / (takes + passes). */
+export const effectiveVotes = (s: Pick<VoteScore, "take" | "pass">) =>
+  s.take.n + s.pass.n === 0 ? 0 : (4 * s.take.n * s.pass.n) / (s.take.n + s.pass.n);
+
+/** A seat's weight in one mood: its mood edge shrunk toward its overall edge, then made a weight as usual. */
 export function blendWeight(overall: VoteScore, cell: VoteScore | null | undefined): number {
   const w0 = voteWeight(overall);
-  if (!cell || cell.edge === null) return w0;
-  const n = cell.take.n + cell.pass.n;
+  if (!cell || cell.edge === null || overall.edge === null) return w0;
+  if (cell.take.n < SCORECARD.sideMin || cell.pass.n < SCORECARD.sideMin) return w0;
+  const n = effectiveVotes(cell);
   if (n < SCORECARD.moodMin) return w0;
-  const w = w0 + (n / (n + SCORECARD.moodShrink)) * (1 + cell.edge - w0);
+  const edge = overall.edge + (n / (n + SCORECARD.moodShrink)) * (cell.edge - overall.edge);
+  const n0 = overall.take.n + overall.pass.n;
+  const w = 1 + edge * (n0 / (n0 + WEIGHT.shrink));
   return Math.max(WEIGHT.min, Math.min(WEIGHT.max, Math.round(w * 100) / 100));
 }
 

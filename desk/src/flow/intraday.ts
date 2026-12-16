@@ -15,7 +15,7 @@ import { PaperAdapter } from "../exec/paper.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
 import { heldBack } from "../lab/moodGate.ts";
 import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
-import { type Mood, readMood } from "../risk/mood.ts";
+import { type Mood, moodBars, readMood } from "../risk/mood.ts";
 import { type Regime, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { budgetOnly, highConvictionExtra, issueAlert, memoProvider } from "./morning.ts";
@@ -153,7 +153,17 @@ export async function intradayScan(opts: {
       }
     result.regime = spy ? regimeOn(symbol, spy, days, session) : null;
     // Every idea this run records is tagged with the mood of its signal day (risk/mood.ts).
-    if (spy) mood = readMood(ledger, spy, days, session, symbol);
+    try {
+      mood = readMood(
+        ledger,
+        await moodBars(provider, symbol, session, days, now, spy),
+        days,
+        session,
+        symbol,
+      );
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+    }
   }
   // Today's alerts that are already over (the whole position out, or an entry that expired) count now, not
   // only after the evening review: the daily stop, the 2-losses rule, no re-entry after a stop and the

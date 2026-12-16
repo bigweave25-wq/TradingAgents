@@ -30,7 +30,7 @@ import {
 } from "./agents/team.ts";
 import { spottedIntraday } from "./core/buckets.ts";
 import { outByFor, wallClock, zonedInstant } from "./core/calendar.ts";
-import { clockLabel, dayLabel, newYorkNow } from "./core/clock.ts";
+import { clockLabel, completedBars, dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { isRealFill, Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
 import { dataFetch, earningsFetch } from "./core/guard.ts";
@@ -204,7 +204,7 @@ import { lessonsHtml } from "./report/lessons.ts";
 import { lastMonth, type MonthCard, monthCard, monthCardText } from "./report/monthCard.ts";
 import { moodReport, moodReportLines } from "./report/moods.ts";
 import type { Review } from "./report/tradeScore.ts";
-import { backfillMoods, moodLine, moodToday, moodWords } from "./risk/mood.ts";
+import { backfillMoods, moodHistoryStart, moodLine, moodToday, moodWords } from "./risk/mood.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
@@ -1147,9 +1147,21 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   );
   // The full money gate (trades, average R, its floor, costs doubled, drawdown, SPY), saved per bucket.
   const gate = saveGateVerdicts(ledger, config, await spyBars(config));
-  // Moods for ideas that have none yet, from the league's SPY bars (each read only up to its own day).
-  if (config.regime && regimeBars) {
-    const filled = backfillMoods(ledger, regimeBars, config.regime.days, config.regime.symbol);
+  // SPY reaching back far enough for a full mood on every day of the window (risk/mood.ts), so the
+  // back-fill and the mood gate read the same moods the live scans do.
+  let spyMoods: Bar[] | null = null;
+  if (config.regime)
+    try {
+      spyMoods = completedBars(
+        await tauric.dailyBars(config.regime.symbol, moodHistoryStart(from, config.regime.days), today),
+      );
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      spyMoods = regimeBars;
+    }
+  // Moods for ideas that have none yet, from those SPY bars (each read only up to its own day).
+  if (config.regime && spyMoods) {
+    const filled = backfillMoods(ledger, spyMoods, config.regime.days, config.regime.symbol);
     if (filled.tagged + filled.unknown)
       console.log(
         `Moods: ${filled.tagged} ideas tagged, ${filled.unknown} left unknown (no bars for their day).`,
@@ -1165,6 +1177,7 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
     ledger,
     series,
     regimeBars,
+    moodBars: spyMoods,
     config,
     from,
     to: today,

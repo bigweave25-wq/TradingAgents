@@ -26,7 +26,7 @@ import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts"
 import { heldBack } from "../lab/moodGate.ts";
 import { flips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
-import { type Mood, readMood } from "../risk/mood.ts";
+import { type Mood, moodBars, readMood } from "../risk/mood.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { settledCashLine } from "../risk/settled.ts";
@@ -207,7 +207,13 @@ export async function morningScan(opts: {
       result.regime = regimeOn(symbol, spy, days, session);
       if (!result.regime) dataErrors.push(`${symbol}: under ${days} days of prices, market mood not checked`);
       // Every idea this run records is tagged with the mood of its signal day (risk/mood.ts).
-      result.mood = readMood(ledger, spy, days, session, symbol);
+      result.mood = readMood(
+        ledger,
+        await moodBars(provider, symbol, session, days, now, spy),
+        days,
+        session,
+        symbol,
+      );
     } catch (error) {
       if (!(error instanceof DataError)) throw error;
       dataErrors.push(`${symbol}: ${error.message}; market mood not checked`);
@@ -247,12 +253,7 @@ export async function morningScan(opts: {
     result.watchOnly ??= ruling.watchOnly;
 
     const benched = idea.recipeStatus === "champion" && isBenched(ledger, idea.recipeId);
-    // The mood gate: held back only where the lab proved this champion loses (lab/moodGate.ts).
-    const held =
-      idea.recipeStatus === "champion" && !benched
-        ? heldBack(ledger, config, idea.recipeId, todayMood)
-        : null;
-    if (idea.recipeStatus !== "champion" || benched || held) {
+    if (idea.recipeStatus !== "champion" || benched) {
       ledger.addProposal(proposal, ruling.shares, "shadow");
       ledger.addVerdict({
         proposalId: proposal.id,
@@ -260,11 +261,8 @@ export async function morningScan(opts: {
         kind: "comment",
         reason: benched
           ? "champion benched by the self-review: graded in shadow, never alerted"
-          : held
-            ? held
-            : "challenger idea: graded in shadow, never alerted",
+          : "challenger idea: graded in shadow, never alerted",
       });
-      if (held) result.heldBack = [...(result.heldBack ?? []), { proposal, reason: held }];
       result.shadow++;
       continue;
     }
@@ -276,6 +274,17 @@ export async function morningScan(opts: {
       (s) => savedSector(ledger, s),
       config.risk.maxCorrelation,
     );
+    // The mood gate: held back only where the lab proved this champion loses (lab/moodGate.ts), and only
+    // an idea the desk would otherwise have alerted. One the Risk Desk, Hank or the linked-trade check
+    // turns down is recorded as turned down, with their reasons, below; the gate takes no credit for it.
+    const held = heldBack(ledger, config, idea.recipeId, todayMood);
+    if (held && ruling.approved && !mood && !link) {
+      ledger.addProposal(proposal, ruling.shares, "shadow");
+      ledger.addVerdict({ proposalId: proposal.id, by: "desk", kind: "comment", reason: held });
+      result.heldBack = [...(result.heldBack ?? []), { proposal, reason: held }];
+      result.shadow++;
+      continue;
+    }
     const ctx: AlertContext = {
       ledger,
       config,
@@ -287,7 +296,7 @@ export async function morningScan(opts: {
       ...(opts.ai ? { ai: opts.ai } : {}),
     };
     const extra =
-      !ruling.approved && !mood && !link && budgetOnly(ruling)
+      !held && !ruling.approved && !mood && !link && budgetOnly(ruling)
         ? await highConvictionExtra(ctx, proposal, bars.get(proposal.symbol) ?? [])
         : null;
     if (extra) {

@@ -1,3 +1,4 @@
+import { INTRADAY_SUFFIX } from "../core/buckets.ts";
 import { recipeId } from "../core/config.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Genes, Recipe, RecipeStatus } from "../core/types.ts";
@@ -201,13 +202,21 @@ export function runLeague(opts: {
   courses?: readonly Course[];
   /** Past the money gate: the bigger caps in LEAGUE.afterGate. */
   gatePassed?: boolean;
+  /**
+   * SPY's bars reaching far enough back for a full mood on every day of the window (risk/mood.ts
+   * moodHistoryStart), so the lab's moods are the ones the live scans read. Defaults to `regimeBars`.
+   */
+  moodBars?: readonly Bar[] | null;
 }): {
   table: LeagueTable;
   changes: LeagueChange[];
   /** The weekly champion-vs-challenger comparisons on the same days, and any promotion waiting its date. */
   upgrades: string[];
-  /** Each champion's moods the lab proves it loses in (lab/moodGate.ts), for this week's verdict. */
-  gate: GateBook;
+  /**
+   * Each champion's moods the lab proves it loses in (lab/moodGate.ts), for this week's verdict; null when
+   * the evidence could not be worked out (no SPY bars or no trend dial), so the holds in force stand.
+   */
+  gate: GateBook | null;
 } {
   const { ledger, series, regimeBars, config, from, to } = opts;
   const at = (opts.now ?? new Date()).toISOString();
@@ -349,22 +358,34 @@ export function runLeague(opts: {
   }
 
   // The mood gate's evidence: each champion replayed over the whole window, every trade tagged with the
-  // mood of its signal day (bars up to that day only).
-  const gate: GateBook = {};
-  if (regimeBars && config.regime) {
-    const series = moodSeries(regimeBars, config.regime.days);
+  // mood of its signal day (bars up to that day only), and its forward graded ideas (morning and intraday,
+  // shadow ones included) with their stored moods as the live check. No SPY bars: no verdict this week.
+  const moodBars = opts.moodBars ?? regimeBars;
+  let gate: GateBook | null = null;
+  if (moodBars && config.regime) {
+    gate = {};
+    const series = moodSeries(moodBars, config.regime.days);
     const dates = [...series.keys()];
+    const graded = ledger.graded().filter((g) => g.worst.fill !== null);
+    const stored = ledger.moods();
     for (const r of recipes.filter((x) => x.status === "champion" || status[x.id] === "champion")) {
       if (status[r.id] && status[r.id] !== "champion") continue;
-      const trades = replay(r, opts.series, config, from, to, regimeBars)
+      const trades = replay(r, opts.series, config, from, to, regimeBars ?? moodBars)
         .filter((t) => t.worst.fill !== null)
         .map((t) => ({
           date: t.worst.tradeDate,
           r: t.worst.r,
           mood: moodAt(series, dates, t.proposal.basedOn)?.label ?? "unknown",
         }));
+      const forward = graded
+        .filter((g) => g.proposal.recipeId === r.id || g.proposal.recipeId === `${r.id}${INTRADAY_SUFFIX}`)
+        .map((g) => ({
+          date: g.worst.tradeDate,
+          r: g.worst.r,
+          mood: stored.get(g.proposal.id)?.label ?? "unknown",
+        }));
       const held = Object.fromEntries(
-        gateCells(trades)
+        gateCells(trades, forward)
           .filter((c) => c.holds)
           .map((c) => [c.mood, gateReason(r.name, c)]),
       );
@@ -382,9 +403,12 @@ export function runLeague(opts: {
 
 /**
  * One side's monthly upgrade. Every week: each challenger's same-days comparison against the champion is
- * reported. Then the best challenger that passed the league's tests (`ranked`, best first) replaces the
- * champion only if it also beat it on the same days (lab/paired.ts) and the family hasn't changed champion
- * in the last UPGRADE_DAYS; otherwise the report says when it would. Returns the report's lines.
+ * reported. The decision itself is made once per upgrade window: on a decision day (the family hasn't
+ * changed champion, or decided, in the last UPGRADE_DAYS), the best challenger that passed the league's
+ * tests (`ranked`, best first) and also beat the champion on the same days (lab/paired.ts, its alpha split
+ * across the ranked challengers) replaces it. A decision that really looked (enough pairs and months for
+ * the t to count) uses up the window whatever it found, so a challenger can't win by being looked at every
+ * week until a lucky one. Between decision days the report says when the next one is. Returns the lines.
  */
 export function upgradeSide(opts: {
   ledger: Ledger;
@@ -400,22 +424,28 @@ export function upgradeSide(opts: {
   const { ledger, status, champ, byId, log, today } = opts;
   const lines: string[] = [];
   const family = familyOf(byId.get(champ.recipeId) as Recipe);
+  const decisionKey = `${family}:decision`;
+  const tests = Math.max(1, opts.ranked.length);
   for (const c of opts.challengers.filter((x) => x.status === "challenger")) {
-    const v = compareOnSameDays(ledger, c.recipeId, champ.recipeId);
+    const v = compareOnSameDays(ledger, c.recipeId, champ.recipeId, tests);
     if (v.pairs === 0) continue;
     lines.push(`SAME DAYS: ${c.name} vs ${champ.name}: ${pairedLine(v)}.`);
   }
+  const due = upgradeDue(ledger, family, today) && upgradeDue(ledger, decisionKey, today);
+  const next = [nextUpgrade(ledger, family, today), nextUpgrade(ledger, decisionKey, today)].sort().at(-1);
+  let looked = false;
   for (const winner of opts.ranked) {
-    const v = compareOnSameDays(ledger, winner.recipeId, champ.recipeId);
+    const v = compareOnSameDays(ledger, winner.recipeId, champ.recipeId, tests);
+    if (due && v.tested) looked = true;
     if (!v.ok) {
       lines.push(
         `UPGRADE: ${winner.name} passes the league's tests but not the same-days comparison yet (${v.why}).`,
       );
       continue;
     }
-    if (!upgradeDue(ledger, family, today)) {
+    if (!due) {
       lines.push(
-        `UPGRADE: ${winner.name} qualifies to replace ${champ.name}; would promote on ${nextUpgrade(ledger, family, today)} (one change per ${UPGRADE_DAYS} days a strategy family).`,
+        `UPGRADE: ${winner.name} clears the same-days bar this week; the next decision for this family is on ${next} (one decision and at most one change per ${UPGRADE_DAYS} days a strategy family).`,
       );
       break;
     }
@@ -423,6 +453,7 @@ export function upgradeSide(opts: {
     markUpgrade(ledger, family, today);
     break;
   }
+  if (looked) markUpgrade(ledger, decisionKey, today);
   return lines;
 }
 
@@ -436,7 +467,7 @@ function pairedLine(v: PairedVerdict): string {
   const head = `${v.pairs} trades paired over ${v.months} months, ${diff} a trade, t ${v.t === null ? "n/a" : v.t.toFixed(1)}`;
   return v.ok
     ? `${head}; clears the same-days bar`
-    : `${head}; not yet: ${v.why} (needs ${PAIRED.minPairs}+ pairs and t ${PAIRED.minT}+)`;
+    : `${head}; not yet: ${v.why} (needs ${PAIRED.minPairs}+ pairs over ${PAIRED.minMonths}+ months and t ${v.needT.toFixed(1)}+)`;
 }
 
 /**
