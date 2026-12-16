@@ -47,8 +47,11 @@ on:
     - cron: "30,45 13 * * 1-5"
     - cron: "3,18,33,48 14-20 * * 1-5"
     # The opening check on the top pick (7:15 to 7:29 AM MT). In winter the 14:18 run above covers it;
-    # while daylight saving time is on, this 7:26 AM MT run does. In winter it is a 6:26 AM pre-market scan.
-    - cron: "26 13 * * 1-5"
+    # while daylight saving time is on, this 7:18 AM MT run does, with the same 11 minutes to spare for
+    # GitHub's late starts and the run's setup. In winter it is a 6:18 AM pre-market scan; if it ever
+    # replaces a 6:08 AM scan still waiting in the queue, the 5:08 AM scan has already made the day's
+    # plans, and this run sends the morning list.
+    - cron: "18 13 * * 1-5"
     # After the close: grade the day and settle its paper tickets (and log taps), twice in case the
     # day's prices come in late.
     - cron: "17 21-22 * * 1-5"
@@ -175,7 +178,7 @@ jobs:
             ${{ github.event_name == 'workflow_dispatch' && inputs.command ||
             github.event_name == 'push' && 'status' ||
             ((github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5') && 'scan' ||
-            ((github.event.schedule == '3,33 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '3,18,33,48 14-20 * * 1-5' || github.event.schedule == '26 13 * * 1-5') && 'intraday' ||
+            ((github.event.schedule == '3,33 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '3,18,33,48 14-20 * * 1-5' || github.event.schedule == '18 13 * * 1-5') && 'intraday' ||
             (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
             (github.event.schedule == '38 0 * * *' && 'crypto' ||
             (github.event.schedule == '53 21 * * 1-5' && 'futures' ||

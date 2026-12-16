@@ -719,7 +719,8 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
   pre-market volume. True opening-imbalance data isn't in Alpaca's free feed, so the check doesn't use
   it. The free pre-market prices run about 15 minutes behind, and the message says as of when. In winter,
   the 7:18 AM MT intraday run sends it. While daylight saving time is on (mid-March to early November), a
-  7:26 AM MT intraday run sends it (`26 13 * * 1-5` in `.github/workflows/desk.yml`).
+  7:18 AM MT intraday run sends it too (`18 13 * * 1-5` in `.github/workflows/desk.yml`). If no run gets
+  there in time, nothing is sent after the open, and the run log says the check was missed.
 
 ## Exit cues, the scorecard and two tests
 

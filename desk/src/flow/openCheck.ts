@@ -126,19 +126,30 @@ const avgVolumeOf = (bars: readonly Bar[]): number | null => {
 const mountain = (iso: string) =>
   `${new Intl.DateTimeFormat("en-US", { timeZone: "America/Denver", hour: "numeric", minute: "2-digit" }).format(new Date(iso))} MT`;
 
+/** New York minutes after midnight as "9:31 AM". */
+const nyClock = (minutes: number) => {
+  const h = Math.floor(minutes / 60);
+  return `${((h + 11) % 12) + 1}:${String(minutes % 60).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
+
 /**
  * Runs the opening check once a day, inside the window before the open, when there is a top pick.
  * Returns what it did for the log, without the stock's name (Actions logs are public); null when
- * it didn't run.
+ * it didn't run. When no run reached the window, the first run after it says so in the log, once:
+ * a missed check must show, not look like a quiet day. Nothing is sent late.
  */
 export async function openingCheck(ledger: Ledger, deps: OpenDeps, now = new Date()): Promise<string | null> {
   const ny = newYorkNow(now);
-  if (ny.minutes < OPEN_CHECK.from || ny.minutes > OPEN_CHECK.to) return null;
+  if (ny.minutes < OPEN_CHECK.from) return null;
   const key = `opencheck:${ny.date}`;
   if (ledger.getState(key)) return null;
   const id = topPickOn(ledger, ny.date);
   const p = id ? ledger.proposal(id) : null;
   if (!p) return null;
+  if (ny.minutes > OPEN_CHECK.to) {
+    ledger.setState(key, "missed");
+    return `opening check missed: this run came at ${nyClock(ny.minutes)} New York, after the ${nyClock(OPEN_CHECK.from).replace(" AM", "")} to ${nyClock(OPEN_CHECK.to)} window`;
+  }
   ledger.setState(key, "sent");
   const [pre, bars, spyBars] = await Promise.all([
     deps.preMarket([p.symbol, "SPY"], ny.date),

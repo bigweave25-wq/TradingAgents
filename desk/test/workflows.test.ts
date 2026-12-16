@@ -35,11 +35,14 @@ test("every schedule in desk.yml picks its command exactly once, and every comma
 
 test("the summer opening check has its own run, mapped to the intraday scan", () => {
   const desk = workflow("desk.yml") as unknown as DeskYml;
-  assert.ok(desk.on.schedule.some((s) => s.cron === "26 13 * * 1-5"));
+  // 9:18 New York in summer, as 14:18 is in winter: 11 minutes before the 9:29 end of the window, for
+  // GitHub's late starts and the run's setup.
+  assert.ok(desk.on.schedule.some((s) => s.cron === "18 13 * * 1-5"));
+  assert.ok(!desk.on.schedule.some((s) => s.cron === "26 13 * * 1-5"), "7:26 MT left 3 minutes");
   const command = desk.jobs.desk.steps.find((s) => s.id === "run")?.env?.COMMAND ?? "";
   assert.match(
     command,
-    /\(github\.event\.schedule == '3,33 8-11 \* \* 1-5'[^)]*'26 13 \* \* 1-5'[^)]*\) && 'intraday'/,
+    /\(github\.event\.schedule == '3,33 8-11 \* \* 1-5'[^)]*'18 13 \* \* 1-5'[^)]*\) && 'intraday'/,
   );
 });
 
