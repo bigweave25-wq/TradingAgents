@@ -67,6 +67,9 @@ async function gradeSoFar(
 export function withClosedToday(state: DeskState, closed: readonly ClosedToday[]): DeskState {
   if (closed.length === 0) return state;
   const stopped = new Set(state.stoppedToday);
+  // A finished trade is no longer open: it frees its place under the day-trade cap.
+  const openDayTrades = new Set(state.openDayTrades ?? []);
+  for (const c of closed) openDayTrades.delete(c.proposalId);
   let { equity, peakEquity, pnlToday, pnlThisWeek, lossesToday } = state;
   for (const c of closed) {
     equity += c.pnl;
@@ -84,5 +87,6 @@ export function withClosedToday(state: DeskState, closed: readonly ClosedToday[]
     pnlThisWeek,
     lossesToday,
     stoppedToday: stopped,
+    openDayTrades,
   };
 }

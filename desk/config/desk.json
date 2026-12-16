@@ -9,6 +9,7 @@
     "weeklyStopPct": 3,
     "maxAlertsPerDay": 5,
     "maxOpenTrades": 2,
+    "maxOpenDayTrades": 2,
     "maxPositionPct": 25,
     "drawdownHaltPct": 8,
     "minPrice": 5,

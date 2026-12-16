@@ -91,6 +91,14 @@ export function deskState(
   }
   // Moonshots have their own small daily budget; they don't spend the normal one.
   const moonshots = alertsThisSession.filter((a) => bucketOf(a.proposalId) === "moonshot").length;
+  // Day trades alerted today, morning plans and intraday ideas: open until they finish (flow/today.ts).
+  const openDayTrades = new Set<string>();
+  for (const a of alertsThisSession) {
+    const bucket = bucketOf(a.proposalId);
+    if (bucket !== "core" && bucket !== "intraday") continue;
+    const p = ledger.proposal(a.proposalId);
+    if (p && hold(p.recipeId) <= 1) openDayTrades.add(a.proposalId);
+  }
   const symbolsToday = new Set<string>();
   let longsToday = 0;
   for (const a of alertsThisSession) {
@@ -109,6 +117,7 @@ export function deskState(
     alertsToday: alertsThisSession.length - moonshots + watchPingsOn(ledger, today),
     moonshotsToday: moonshots,
     longsToday,
+    openDayTrades,
     openTrades,
     capitalInUse: Math.round(capitalInUse * 100) / 100,
     symbolsToday,

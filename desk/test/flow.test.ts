@@ -13,7 +13,9 @@ import { replay } from "../src/lab/backtest.ts";
 import { CONFIG as BASE, bar, fakeProvider, recipe, series } from "./helpers.ts";
 
 // The fixture stocks are straight lines, so they all move together; the linked-trade check has its own tests.
-const CONFIG = { ...BASE, risk: { ...BASE.risk, maxCorrelation: 2 } };
+// These tests are about the daily alert budget of 3: room for 3 open day trades, so the day-trade cap
+// (its own test in linked.test.ts) doesn't hide it.
+const CONFIG = { ...BASE, risk: { ...BASE.risk, maxCorrelation: 2, maxOpenDayTrades: 3 } };
 
 const LONG = recipe("long");
 const SHORT = recipe("short", { side: "short" });

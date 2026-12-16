@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { bucketOf, INTRADAY_SUFFIX } from "../src/core/buckets.ts";
 import { nextTradingDay, zonedInstant } from "../src/core/calendar.ts";
@@ -16,7 +17,7 @@ import { buildTicket } from "../src/exec/ticket.ts";
 import { morningDelivery } from "../src/flow/digest.ts";
 import { intradayScan } from "../src/flow/intraday.ts";
 import { withClosedToday } from "../src/flow/today.ts";
-import { deskStop } from "../src/risk/riskDesk.ts";
+import { deskStop, rule } from "../src/risk/riskDesk.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
 const LONG = recipe("long");
@@ -453,11 +454,13 @@ function morningLosers(ledger: Ledger): MinuteBarsProvider {
 }
 
 test("morning alerts that hit their stops make the next intraday scan watch-only", async () => {
+  // Room for a third open day trade, so only today's results can stop it.
+  const roomy: DeskConfig = { ...DESK, risk: { ...DESK.risk, maxOpenDayTrades: 5 } };
   // Before: the intraday run never counted today's losses, so a third trade went out.
   const blind = new Ledger(":memory:");
   try {
     morningLosers(blind);
-    const r = await run(blind, at("11:00"));
+    const r = await run(blind, at("11:00"), roomy);
     assert.equal(r.alerts.length, 1, "without today's results the scan cannot know");
   } finally {
     blind.close();
@@ -468,7 +471,7 @@ test("morning alerts that hit their stops make the next intraday scan watch-only
     const now = at("11:00");
     const r = await intradayScan({
       ledger,
-      config: DESK,
+      config: roomy,
       recipes: [LONG],
       provider: fakeProvider(new Map([["PULL", BARS]])),
       live: async () => quote(now),
@@ -506,4 +509,114 @@ test("today's finished trades feed the daily stop and no re-entry after a stop",
   assert.ok(s.stoppedToday.has("AAA"));
   assert.match(deskStop(s, DESK) ?? "", /daily stop/);
   assert.equal(base.stoppedToday.size, 0, "the input state is left alone");
+});
+
+test("an intraday idea that moves with one of today's open alerts is turned down", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    // A morning alert on a stock that moves just like PULL.
+    const p: Proposal = {
+      id: `${SESSION}:TWIN:${LONG.id}`,
+      runId: "morning",
+      recipeId: LONG.id,
+      agent: "rico",
+      symbol: "TWIN",
+      side: "long",
+      basedOn: SESSION,
+      entryLow: 90,
+      entryHigh: 90.5,
+      stop: 89,
+      target1: 93,
+      target2: 94,
+      atr: 1,
+      lastClose: 89.8,
+      avgVolume: 2e6,
+      score: 1,
+      why: "morning plan",
+    };
+    ledger.addProposal(p, 10, "alerted");
+    ledger.addAlert({
+      id: `alert:${p.id}`,
+      proposalId: p.id,
+      shares: 10,
+      riskDollars: 15,
+      outBy: "13:45",
+      text: "",
+      createdAt: new Date().toISOString(),
+    });
+    const now = at("11:00");
+    const r = await intradayScan({
+      ledger,
+      config: DESK,
+      recipes: [LONG],
+      provider: fakeProvider(
+        new Map([
+          ["PULL", BARS],
+          ["TWIN", BARS],
+        ]),
+      ),
+      live: async () => quote(now),
+      now,
+    });
+    assert.equal(r.alerts.length, 0);
+    assert.match(r.vetoed[0]?.reasons.join() ?? "", /moves with open TWIN long/);
+  } finally {
+    ledger.close();
+  }
+});
+
+test("at most 2 day trades are open at once; a finished one frees its place", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    // Two morning alerts on other stocks, both still on.
+    morningLosers(ledger);
+    const r = await run(ledger, at("11:00"));
+    assert.equal(r.alerts.length, 0);
+    assert.match(r.vetoed[0]?.reasons.join() ?? "", /2 day trades are already open today \(the limit is 2\)/);
+  } finally {
+    ledger.close();
+  }
+  const s = {
+    equity: 10_000,
+    peakEquity: 10_000,
+    pnlToday: 0,
+    pnlThisWeek: 0,
+    lossesToday: 0,
+    alertsToday: 2,
+    openTrades: 0,
+    symbolsToday: new Set<string>(),
+    stoppedToday: new Set<string>(),
+    killSwitch: false,
+    halted: false,
+    openDayTrades: new Set(["a", "b"]),
+  };
+  const idea: Proposal = {
+    id: "x:NEW:r",
+    runId: "r",
+    recipeId: "r",
+    agent: "rico",
+    symbol: "NEW",
+    side: "long",
+    basedOn: "x",
+    entryLow: 50,
+    entryHigh: 50.5,
+    stop: 49,
+    target1: 53,
+    target2: 54,
+    atr: 1,
+    lastClose: 49.8,
+    avgVolume: 2e6,
+    score: 1,
+    why: "",
+  };
+  assert.match(rule(idea, s, DESK).vetoes.join(), /2 day trades are already open/);
+  assert.doesNotMatch(rule(idea, s, DESK, 3).vetoes.join(), /day trades/, "a swing idea is not a day trade");
+  const freed = withClosedToday(s, [{ proposalId: "a", symbol: "A", status: "target2", pnl: 50 }]);
+  assert.doesNotMatch(rule(idea, freed, DESK).vetoes.join(), /day trades/);
+  assert.match(
+    rule(idea, s, { ...DESK, risk: { ...DESK.risk, maxOpenDayTrades: 1 } }).vetoes.join(),
+    /the limit is 1/,
+  );
+  const desk = JSON.parse(readFileSync(new URL("../config/desk.json", import.meta.url), "utf8"));
+  assert.equal(desk.risk.maxOpenDayTrades, 2);
 });

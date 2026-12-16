@@ -24,7 +24,7 @@ import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
 import { flips } from "../risk/flip.ts";
-import { carriedPositions, linkedTo, type Position } from "../risk/linked.ts";
+import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { settledCashLine } from "../risk/settled.ts";
@@ -212,12 +212,16 @@ export async function morningScan(opts: {
   const state = deskState(ledger, config, session, now, holdOf);
   if (regime) state.trend = regime.trend;
   const byId = new Map(recipes.map((r) => [r.id, r]));
-  // Open positions, for the linked-trade check: carried multi-day trades, plus today's alerts as issued.
-  const open: Position[] = carriedPositions(
-    ledger,
-    session,
-    holdsOf([...recipes, ...councilRecipes(ledger)]),
+  // Open positions, for the linked-trade check: carried multi-day trades, today's alerts already out
+  // (an earlier run, or the pre-market scan), plus today's alerts as issued.
+  const open: Position[] = [
+    ...carriedPositions(ledger, session, holdsOf([...recipes, ...councilRecipes(ledger)])),
+    ...todaysPositions(ledger, session),
+  ];
+  const { bars: linkBars, errors: linkErrors } = await withOpenBars(bars, open, async (s) =>
+    completedBars(await provider.dailyBars(s), now),
   );
+  dataErrors.push(...linkErrors);
 
   // The trend dial: ideas on the trend's side get the day's alerts first.
   for (const idea of trendFirst(ricoPropose(bars, recipes), regime)) {
@@ -248,7 +252,13 @@ export async function morningScan(opts: {
       continue;
     }
     const mood = regime ? regimeVeto(proposal.side, regime, state.longsToday ?? 0) : null;
-    const link = linkedTo(proposal, open, bars, (s) => savedSector(ledger, s), config.risk.maxCorrelation);
+    const link = linkedTo(
+      proposal,
+      open,
+      linkBars,
+      (s) => savedSector(ledger, s),
+      config.risk.maxCorrelation,
+    );
     const ctx: AlertContext = {
       ledger,
       config,
@@ -273,6 +283,7 @@ export async function morningScan(opts: {
         recipe,
       });
       state.alertsToday++;
+      if (holdOf(proposal.recipeId) <= 1) state.openDayTrades?.add(proposal.id);
       open.push(proposal);
       continue;
     }
@@ -309,6 +320,7 @@ export async function morningScan(opts: {
       { recipeName: recipe?.name ?? proposal.recipeId, agents: "Rico", recipe },
     );
     state.alertsToday++;
+    if (holdOf(proposal.recipeId) <= 1) state.openDayTrades?.add(proposal.id);
     open.push(proposal);
   }
 
@@ -355,9 +367,17 @@ export async function morningScan(opts: {
       };
       const ruling = ruleMoonshot(proposal, state, config);
       const mood = regime ? regimeVeto(proposal.side, regime, state.longsToday ?? 0) : null;
-      if (!ruling.approved || mood) {
+      // A moonshot is a position too: not on top of an open trade it moves with.
+      const link = linkedTo(
+        proposal,
+        open,
+        new Map([...linkBars, ...moonBars]),
+        (s) => savedSector(ledger, s),
+        config.risk.maxCorrelation,
+      );
+      if (!ruling.approved || mood || link) {
         ledger.addProposal(proposal, ruling.shares, "vetoed");
-        const reasons = [...ruling.vetoes, ...(mood ? [mood] : [])];
+        const reasons = [...ruling.vetoes, ...(mood ? [mood] : []), ...(link ? [link] : [])];
         ledger.addVerdict({
           proposalId: proposal.id,
           by: "risk-desk",
@@ -375,6 +395,7 @@ export async function morningScan(opts: {
         { recipeName: "moonshot", agents: "Mo", bucket: "moonshot", recipe },
       );
       state.moonshotsToday = (state.moonshotsToday ?? 0) + 1;
+      open.push(proposal);
     }
   }
   ledger.finishRun(

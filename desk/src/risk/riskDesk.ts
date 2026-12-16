@@ -45,10 +45,18 @@ export interface DeskState {
   econ?: { action: "halve" | "skip"; label: string } | null;
   /** Long alerts already out today. */
   longsToday?: number;
+  /**
+   * Today's day-trade alerts (morning plans and intraday ideas) still open, by idea id: alerted and not
+   * yet finished. Missing means none are counted.
+   */
+  openDayTrades?: Set<string>;
   killSwitch: boolean;
   /** Set when the account fell `drawdownHaltPct` from its high; only `desk resume` clears it. */
   halted: boolean;
 }
+
+/** Day trades open at once when `risk.maxOpenDayTrades` is not set (blueprint.md: 2 open day trades). */
+export const DEFAULT_MAX_OPEN_DAY_TRADES = 2;
 
 /** On a Fed, CPI or jobs-report session, new paper trades are this share of their normal size. */
 export const ECON_SIZE_FACTOR = 0.5;
@@ -130,6 +138,11 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays
   if (state.econ?.action === "skip" && holdDays === 1)
     vetoes.push(`${state.econ.label} today: no new day trades`);
 
+  const dayCap = r.maxOpenDayTrades ?? DEFAULT_MAX_OPEN_DAY_TRADES;
+  const openDay = state.openDayTrades?.size ?? 0;
+  if (holdDays === 1 && openDay >= dayCap)
+    vetoes.push(`${openDay} day trades are already open today (the limit is ${dayCap})`);
+
   if (holdDays > 1 && state.openTrades >= r.maxOpenTrades)
     vetoes.push(`${state.openTrades} trades are already held overnight (the limit is ${r.maxOpenTrades})`);
 
@@ -175,5 +188,7 @@ export function ruleMoonshot(p: Proposal, state: DeskState, config: DeskConfig):
     minAvgVolume: m.minAvgVolume,
     maxAlertsPerDay: m.maxPerDay,
   };
-  return rule(p, { ...state, alertsToday: state.moonshotsToday ?? 0 }, { ...config, risk });
+  // Moonshots have their own small budget: the day-trade cap counts morning plans and intraday ideas.
+  const { openDayTrades: _day, ...rest } = state;
+  return rule(p, { ...rest, alertsToday: state.moonshotsToday ?? 0 }, { ...config, risk });
 }

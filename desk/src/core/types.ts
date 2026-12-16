@@ -208,6 +208,11 @@ export interface RiskLimits {
   weeklyStopPct: number;
   maxAlertsPerDay: number;
   maxOpenTrades: number;
+  /**
+   * Day trades (morning plans and intraday ideas) open at once: alerted today and not yet finished.
+   * Missing means DEFAULT_MAX_OPEN_DAY_TRADES (2, blueprint.md). Moonshots keep their own budget.
+   */
+  maxOpenDayTrades?: number;
   /** Linked trades (risk/linked.ts): refuse a new trade that moves this closely with an open one (default 0.8). */
   maxCorrelation?: number;
   maxPositionPct: number;
