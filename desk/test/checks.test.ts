@@ -32,16 +32,23 @@ const WITH_CHECKS: DeskConfig = {
 };
 
 /** A stand-in for the Messages API that answers with fixed JSON text. */
-function reply(text: string): (p: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message> {
-  return async () =>
-    ({
+function reply(
+  text: string,
+  stop: Anthropic.Message["stop_reason"] = "end_turn",
+  seen: Anthropic.MessageCreateParamsNonStreaming[] = [],
+): (p: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message> {
+  return async (params) => {
+    seen.push(params);
+    return {
       id: "msg",
       type: "message",
       role: "assistant",
       model: "claude-opus-5-5",
-      stop_reason: "end_turn",
+      stop_reason: stop,
       content: [{ type: "text", text, citations: null }],
-    }) as unknown as Anthropic.Message;
+      usage: { input_tokens: 10, output_tokens: 10 },
+    } as unknown as Anthropic.Message;
+  };
 }
 
 async function scanWith(
@@ -144,10 +151,41 @@ test("a failed or garbled AI call leaves the alert as it was", async () => {
     null,
     { apiKey: undefined, model: "claude-opus-5-5", create: reply("not json") },
   );
-  assert.equal(garbled, null);
+  assert.deepEqual(garbled, { verdict: "missing", case: "his answer was not readable" });
   assert.equal(
     caseLine({ verdict: "ok", case: "Nothing stands out." }),
     "CASE AGAINST (Ivan, advisory): nothing material. Nothing stands out.",
+  );
+});
+
+test("Ivan runs at low effort, and a cut-off or unreadable answer is marked missing on the alert and in the ledger", async () => {
+  const seen: Anthropic.MessageCreateParamsNonStreaming[] = [];
+  const cut = await scanWith("up", {
+    create: reply('{"verdict":"veto","case":"Up 15 da', "max_tokens", seen),
+  });
+  assert.equal(seen[0]?.output_config?.effort, "low", "a short JSON answer needs little thinking");
+  assert.equal(cut.result.alerts.length, 2, "a missing verdict never stops an alert");
+  const text = cut.result.alerts[0]?.text ?? "";
+  assert.match(text, /CASE AGAINST \(Ivan, advisory\): no verdict this time \(his answer was cut off\)/);
+  assert.doesNotMatch(text, /would pass on it/, "half an answer is not read as a veto");
+  const id = cut.result.alerts[0]?.proposalId ?? "";
+  assert.ok(
+    cut.ledger.verdicts(id).some((v) => v.by === "ivan" && v.reason === "missing: his answer was cut off"),
+    "the gap is in the ledger, not dropped",
+  );
+  assert.equal(cut.result.cases[0]?.verdict, "missing");
+  cut.ledger.close();
+  const bad = await scanWith("up", { create: reply('{"verdict":"maybe","case":"?"}') });
+  const badId = bad.result.alerts[0]?.proposalId ?? "";
+  assert.ok(bad.ledger.verdicts(badId).some((v) => v.reason === "missing: his answer was not readable"));
+  bad.ledger.close();
+  // The scorecard of Ivan's calls counts only ok, caution and veto.
+  const { ivanScore } = await import("../src/report/ivan.ts");
+  assert.deepEqual(
+    ivanScore([], [{ proposalId: "x", by: "ivan", kind: "comment", reason: "missing: cut off" }]).map(
+      (r) => r.trades,
+    ),
+    [0, 0, 0],
   );
 });
 

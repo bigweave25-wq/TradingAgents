@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { aiFailure, type Health, newWarnings, runHealth } from "../src/agents/chief.ts";
+import { writeRule } from "../src/agents/ruleWriter.ts";
 import {
   AI_DEFAULTS,
   AI_ERROR_KEY,
@@ -402,6 +403,27 @@ test("the swarm's drafts are checked: broken, repeated and already-tried rules a
     budget: ai.budget("swarm"),
   });
   assert.equal(capped.length, 1, "never more than asked for");
+});
+
+test("each AI seat sets its effort: low for short answers, medium for the rule writer and the swarm", async () => {
+  const seen: Anthropic.MessageCreateParamsNonStreaming[] = [];
+  const create = async (p: Anthropic.MessageCreateParamsNonStreaming) => {
+    seen.push(p);
+    return {
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: "{}" }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    } as unknown as Anthropic.Message;
+  };
+  const budget = { allowed: () => true, record: () => {} };
+  await writeRule("buy new 20 day highs", { create, model: "m", budget });
+  await draftRules([], 1, { create, model: "m", budget });
+  const ai = new AiDesk({ ledger: new Ledger(":memory:"), settings: AI_DEFAULTS, apiKey: undefined, create });
+  await ai.write("chief", "s", "p");
+  assert.deepEqual(
+    seen.map((p) => p.output_config?.effort),
+    ["medium", "medium", "low"],
+  );
 });
 
 test("the swarm's finds are kept apart from your rules, so they never push yours out", () => {

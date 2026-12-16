@@ -111,7 +111,9 @@ Two more checks sit beside the Risk Desk:
   15 daily bars, and asked for the strongest reason not to take it. The answer (nothing material,
   caution, or would pass) goes on the alert as `CASE AGAINST (Ivan, advisory)` and in the ledger.
   It is advisory: it never stops an alert. Without the key, or if the call fails, the alert goes out
-  as before. About one short call per alert, at most three a day.
+  as before. If his answer comes back cut off or garbled, the alert says "no verdict this time" and
+  the ledger keeps the gap. It is never read as a verdict. About one short call per alert, at most
+  three a day.
 
 The cooldown and the losing-streak pause (`protections` in `config/desk.json`, code in
 `src/risk/protections.ts`) are borrowed from freqtrade's protections. They count stock alerts only,

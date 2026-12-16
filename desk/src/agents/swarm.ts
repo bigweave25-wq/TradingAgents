@@ -69,7 +69,8 @@ export async function draftRules(
       model: opts.model,
       max_tokens: 16_000,
       system: SYSTEM,
-      output_config: { format: { type: "json_schema", schema: SCHEMA } },
+      // Drafting several rules: medium, the model's default, set so it stays put.
+      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
       messages: [{ role: "user", content: `Rules tried so far:\n${history}\n\nDraft ${count} new rules.` }],
     });
   } catch (error) {
