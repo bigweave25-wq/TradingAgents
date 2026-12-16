@@ -7,7 +7,7 @@ import type { Telegram, TgUpdate } from "./telegram.ts";
 
 /** What the phone shows at once. The desk's own run logs the tap and updates the buttons after. */
 export const QUICK_REPLIES: Record<string, string> = {
-  take: "Got it. The desk logs your paper trade at its next run (every 15 minutes in market hours). Nothing is ordered.",
+  take: "Got it. The desk logs your paper trade at its next run (every 15 minutes in market hours). Your tap places no order.",
   pass: "Got it. The desk logs your pass at its next run, then asks why.",
   kill: "Kill switch received. It takes effect at the desk's next run, before that run sends any alert. IBKR orders: send /stop to the bridge bot.",
   details:

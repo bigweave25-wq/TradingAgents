@@ -225,7 +225,7 @@ async function handleTap(
         message.message_id,
         withLinks(message, [["✓ Paper traded", "done"], KILL]),
       );
-      await bot.answerTap(tap.id, `Logged: you paper traded ${symbol}. Nothing is ordered.`);
+      await bot.answerTap(tap.id, `Logged: you paper traded ${symbol}. Your tap places no order.`);
       {
         const ask = await bot.send(
           chatId,

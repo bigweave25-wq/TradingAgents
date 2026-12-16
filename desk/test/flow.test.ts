@@ -76,7 +76,7 @@ test(
       "CONFIDENCE: Unproven",
       "WHY:",
       "NOT YET CHECKED:",
-      "nothing is ordered",
+      "the desk places no order",
     ]) {
       assert.ok(text.includes(line), `alert lacks "${line}"`);
     }

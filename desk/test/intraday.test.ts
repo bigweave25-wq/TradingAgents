@@ -71,6 +71,8 @@ test("the intraday scan alerts on a new idea once, then counts it as a repeat", 
     assert.match(alert.text, /^INTRADAY IDEA \(paper\) from Rico/);
     assert.match(alert.text, /Spotted during the session at 9:00 AM MT/);
     assert.match(alert.text, /For today only/);
+    // The IBKR bridge trades morning plans only: nothing places an intraday idea.
+    assert.match(alert.text, /Paper only: nothing is ordered\./);
     const p = ledger.proposal(alert.proposalId);
     assert.ok(p);
     assert.equal(p.basedOn, SESSION);

@@ -53,7 +53,7 @@ SIZE: 5 shares = $45.25 at risk (0.5% of $10,000)
 CONFIDENCE: Unproven. 0 graded calls so far; backtest -0.07R a trade over 638 trades, 2023-11-30 to 2026-11-27
 WHY: close 358.54 above its 20-day (349.04) and 50-day (343.27) averages, near its 20-day high 360.83; ATR 8.23
 NOT YET CHECKED: Sam (entry timing), Ivan (case against), Hank (market mood), Dex (in play)
-For the session after Fri, Nov 27. If it opens past $360.73, this alert has expired. Paper only: nothing is ordered.
+For the session after Fri, Nov 27. If it opens past $360.73, this alert has expired. Paper only: the desk places no order. If the IBKR bridge is running, it places this plan on an IBKR paper account.
 ```
 
 **Confidence** comes only from the setup's forward record: alerts that were graded after they traded.
@@ -275,7 +275,7 @@ failed send is reported and never stops the scan.
 
 | Button         | What it does                                                                                      |
 | -------------- | ------------------------------------------------------------------------------------------------- |
-| Paper trade it | Logs that you paper traded the alert. Nothing is ordered                                          |
+| Paper trade it | Logs that you paper traded the alert. Your tap places no order                                    |
 | Pass           | Logs that you passed, then asks why; reply with a few words ("in a meeting") and Coach reads them |
 |                | (Paper trade it also asks for your own fill by reply; see "Your own fills" above)                 |
 | Kill switch    | Turns the kill switch on: no alerts until you run `npm run desk -- resume` on the desk            |
