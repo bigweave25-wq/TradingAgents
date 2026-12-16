@@ -156,6 +156,40 @@ export function lateRefusal(command: string, t: Trigger): string | null {
   return `${what} started ${howLong(t.lateMinutes)} late (limit ${limit} min), so it sends no ideas: their prices would be stale.`;
 }
 
+/** Whether a run of desk.yml goes ahead, decided by its gate job before anything queues. */
+export interface Gate {
+  go: boolean;
+  why: string;
+}
+
+/**
+ * The gate job in desk.yml (src/gate.ts). GitHub's queue for the desk holds one running run and one
+ * waiting run, and a newer waiting run cancels the older one, before the desk can look at its slot. So
+ * GitHub's copy of a 15-minute scan stays out of the queue when it would do nothing: when it is too
+ * late to send ideas, or when the desk's clock is on (repository variable DESK_CLOCK=on) and starts
+ * these scans itself. Everything else goes ahead and is sorted out by the desk (claimSlot, lateRefusal).
+ * Reads DESK_EVENT, DESK_SCHEDULE, COMMAND and DESK_CLOCK.
+ */
+export function gateDecision(env: NodeJS.ProcessEnv, now: Date): Gate {
+  if ((env.DESK_EVENT ?? "").trim() !== "schedule")
+    return { go: true, why: "Not GitHub's schedule: the run goes ahead." };
+  const command = (env.COMMAND ?? "").trim();
+  if (command !== "intraday")
+    return { go: true, why: `GitHub's schedule for ${command || "a run"}: it goes ahead.` };
+  if ((env.DESK_CLOCK ?? "").trim().toLowerCase() === "on")
+    return {
+      go: false,
+      why: "The desk's clock starts the 15-minute scans (DESK_CLOCK is on), so GitHub's copy stays out of the queue, where it could push out a waiting run.",
+    };
+  const t = readTrigger(env, now);
+  if (t.lateMinutes !== null && t.lateMinutes > LATE_LIMIT_MINUTES.intraday)
+    return {
+      go: false,
+      why: `${triggerLine(t)} Too late to send ideas, so it stays out of the queue.`,
+    };
+  return { go: true, why: triggerLine(t) };
+}
+
 /** The state key that records a command already ran for a slot. */
 export const slotKey = (command: string, slot: Date) => `slot:${command}:${slot.toISOString().slice(0, 16)}Z`;
 

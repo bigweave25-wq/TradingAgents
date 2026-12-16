@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,7 @@ import { Ledger } from "../src/core/db.ts";
 import {
   claimSlot,
   cronMatches,
+  gateDecision,
   heldLateNote,
   holdLateNote,
   LATE_LIMIT_MINUTES,
@@ -236,4 +237,72 @@ test("a late-scan note found in quiet hours waits for the morning list, then is 
   );
   assert.match(cli, /const lateNote = heldLateNote\(ledger\);\s*if \(lateNote\) extra\.push\(lateNote\);/);
   ledger.close();
+});
+
+test("the gate keeps GitHub's late or duplicate 15-minute scans out of the queue", () => {
+  const sched = (cron: string, extra: Record<string, string> = {}) => ({
+    DESK_EVENT: "schedule",
+    DESK_SCHEDULE: cron,
+    COMMAND: "intraday",
+    ...extra,
+  });
+  // On time, no clock: it runs.
+  assert.equal(gateDecision(sched("30,45 12 * * 1-5"), at("2026-12-16T12:50:00Z")).go, true);
+  // 36 minutes late: too late to send ideas, so it never takes a place in the queue.
+  const stale = gateDecision(sched("30,45 12 * * 1-5"), at("2026-12-16T13:21:00Z"));
+  assert.equal(stale.go, false);
+  assert.match(stale.why, /36 minutes late/);
+  // With the desk's clock on, GitHub's copy of a 15-minute scan never queues: the clock runs it.
+  const clock = gateDecision(sched("30,45 12 * * 1-5", { DESK_CLOCK: "on" }), at("2026-12-16T12:46:00Z"));
+  assert.equal(clock.go, false);
+  assert.match(clock.why, /clock/);
+  // Every other command, and every run that isn't GitHub's schedule, goes ahead.
+  assert.equal(
+    gateDecision(
+      { ...sched("8 13 * * 1-5", { DESK_CLOCK: "on" }), COMMAND: "scan" },
+      at("2026-12-17T05:00:00Z"),
+    ).go,
+    true,
+    "a late scan still runs: it says so on the phone if no scan ran that day",
+  );
+  assert.equal(gateDecision({ DESK_EVENT: "workflow_dispatch", COMMAND: "intraday" }, new Date()).go, true);
+  assert.equal(gateDecision({ DESK_EVENT: "push" }, new Date()).go, true);
+});
+
+test("the gate script runs from a checkout of just itself and trigger.ts, and fails open", () => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-gate-"));
+  const src = fileURLToPath(new URL("../src/", import.meta.url));
+  try {
+    mkdirSync(join(dir, "desk/src/flow"), { recursive: true });
+    copyFileSync(join(src, "gate.ts"), join(dir, "desk/src/gate.ts"));
+    copyFileSync(join(src, "flow/trigger.ts"), join(dir, "desk/src/flow/trigger.ts"));
+    const out = join(dir, "out");
+    const gate = (env: NodeJS.ProcessEnv) => {
+      writeFileSync(out, "");
+      const r = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "desk/src/gate.ts"], {
+        cwd: dir,
+        env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, ...env },
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return { stdout: r.stdout, output: readFileSync(out, "utf8") };
+    };
+    const off = gate({
+      DESK_EVENT: "schedule",
+      DESK_SCHEDULE: "30,45 12 * * 1-5",
+      COMMAND: "intraday",
+      DESK_CLOCK: "on",
+    });
+    assert.equal(off.output, "go=false\n");
+    assert.match(off.stdout, /clock/);
+    assert.equal(
+      gate({ DESK_EVENT: "schedule", DESK_SCHEDULE: "8 13 * * 1-5", COMMAND: "scan" }).output,
+      "go=true\n",
+    );
+    // A cron it can't read: it lets the run through rather than lose it.
+    const odd = gate({ DESK_EVENT: "schedule", DESK_SCHEDULE: "nonsense", COMMAND: "intraday" });
+    assert.equal(odd.output, "go=true\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

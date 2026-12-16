@@ -390,7 +390,12 @@ after three retries, the clock tells you on Telegram.
 
 GitHub's schedule stays on as a backup. Both can fire for the same slot: the desk notes each slot it ran
 in the ledger, and the second start says "already ran" and does nothing. The `desk` queue runs them one
-after the other, so they never run at once. The weekly league, the Saturday lab and the overnight tap
+after the other, so they never run at once. That queue holds only one waiting run, and a newer one
+cancels it, so a small gate job keeps GitHub's spare runs out of it: a 15-minute scan more than 30
+minutes late, and, once the repository variable `DESK_CLOCK` is `on` (set it when the clock is
+installed), every GitHub copy of a 15-minute scan. GitHub's copies of the other runs still queue as the
+backup, so a late one can still push out a waiting clock run; the slot then runs from GitHub's copy if
+it is in time, or the health check for it alarms. The weekly league, the Saturday lab and the overnight tap
 check stay on GitHub's schedule only.
 
 ### Ask about a stock, and a watch list

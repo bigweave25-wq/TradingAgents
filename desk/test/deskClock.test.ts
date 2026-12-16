@@ -44,12 +44,12 @@ function calendarTimes(spec: string): string[] {
   );
 }
 
-/** desk.yml's schedules per command, read from the COMMAND mapping of the run step. */
+/** desk.yml's schedules per command, read from the COMMAND mapping of the gate's pick step. */
 function scheduleByCommand(): Map<string, string[]> {
   const desk = parse(readFileSync(join(root, ".github/workflows/desk.yml"), "utf8")) as {
-    jobs: { desk: { steps: { id?: string; env?: Record<string, string> }[] } };
+    jobs: { gate: { steps: { id?: string; env?: Record<string, string> }[] } };
   };
-  const mapping = desk.jobs.desk.steps.find((s) => s.id === "run")?.env?.COMMAND ?? "";
+  const mapping = desk.jobs.gate.steps.find((s) => s.id === "pick")?.env?.COMMAND ?? "";
   const out = new Map<string, string[]>();
   let pending: string[] = [];
   for (const m of mapping.matchAll(/(schedule == |&& )'([^']+)'/g)) {

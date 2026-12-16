@@ -102,18 +102,77 @@ on:
 permissions:
   contents: read
 
-# One run at a time, so two runs never write the ledger at once. A run that starts while another is going
-# waits, but only one run can wait: when a newer one queues, GitHub cancels the waiting one. So no timed
-# run starts at :00 or :15 in hours 12 and 13, just after the morning scan (see the schedule above).
-# Push runs (merges) use their own queue, "desk-push": they can never cancel or replace a scheduled or
-# dispatched run, and a newer merge simply cancels an older push run. They save nothing, so they can't
-# clash with the ledger. A second trigger for a slot that already ran does nothing (desk/src/flow/trigger.ts).
-concurrency:
-  group: ${{ github.event_name == 'push' && 'desk-push' || 'desk' }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
-
 jobs:
+  # GitHub's queue for the desk (the concurrency group on the desk job below) holds one running run and
+  # one waiting run, and a newer waiting run cancels the older one before the desk can look at its slot.
+  # So this gate, which never queues, looks at each scheduled run first and keeps it out of the queue
+  # when it would do nothing: a 15-minute scan too late to send ideas, or any 15-minute scan once the
+  # desk's clock is on (repository variable DESK_CLOCK set to "on", desk/broker/CLOUD.md). Runs by hand,
+  # by the clock and by a merge skip the gate. If a gate step breaks, the run goes ahead.
+  gate:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      go: ${{ steps.check.outputs.go != 'false' }}
+      command: ${{ steps.pick.outputs.command }}
+    steps:
+      # Which command each schedule runs. A cron string is written twice in this file: once to start the
+      # run and once here (desk/test/workflows.test.ts checks they match).
+      - name: Pick the command
+        id: pick
+        env:
+          COMMAND: >-
+            ${{ ((github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5') && 'scan' ||
+            ((github.event.schedule == '3,33 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '3,18,33,48 14-20 * * 1-5' || github.event.schedule == '26 13 * * 1-5') && 'intraday' ||
+            (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
+            (github.event.schedule == '38 0 * * *' && 'crypto' ||
+            (github.event.schedule == '53 21 * * 1-5' && 'futures' ||
+            (github.event.schedule == '23 9 * * 6' && 'weekly' ||
+            (github.event.schedule == '23 3 * * 6' && 'lab' ||
+            ((github.event.schedule == '47 2 * * *' || github.event.schedule == '47 14 * * 0,6') && 'telegram check' ||
+            'telegram check')))))))) }}
+        run: echo "command=$COMMAND" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            desk/src/gate.ts
+            desk/src/flow/trigger.ts
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        continue-on-error: true
+        with:
+          node-version: 22
+      - name: Check the slot
+        id: check
+        continue-on-error: true
+        env:
+          DESK_EVENT: ${{ github.event_name }}
+          DESK_SCHEDULE: ${{ github.event.schedule }}
+          DESK_CLOCK: ${{ vars.DESK_CLOCK }}
+          COMMAND: ${{ steps.pick.outputs.command }}
+        run: node --disable-warning=ExperimentalWarning desk/src/gate.ts
+
   desk:
+    needs: gate
+    # Runs when the gate is skipped (not GitHub's schedule) and when it says go.
+    if: "!cancelled() && (github.event_name != 'schedule' || needs.gate.outputs.go == 'true')"
+    # One run at a time, so two runs never write the ledger at once. A run that starts while another is
+    # going waits, but only one run can wait: when a newer one queues, GitHub cancels the waiting one. So
+    # no timed run starts at :00 or :15 in hours 12 and 13, just after the morning scan (see the schedule
+    # above), and the gate keeps GitHub's spare 15-minute scans out. The morning scan's, the review's and
+    # the other backups still queue, so a late one can still push out a waiting run; the desk then runs
+    # that slot from the other trigger, or the health check for it alarms.
+    # Push runs (merges) use their own queue, "desk-push": they can never cancel or replace a scheduled or
+    # dispatched run, and a newer merge simply cancels an older push run. They save nothing, so they can't
+    # clash with the ledger. A second trigger for a slot that already ran does nothing (desk/src/flow/trigger.ts).
+    concurrency:
+      group: ${{ github.event_name == 'push' && 'desk-push' || 'desk' }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     # The strategy lab replays years of prices for every rule: it gets two and a half hours.
     timeout-minutes: ${{ (github.event.schedule == '23 3 * * 6' || inputs.command == 'lab --force') && 150 || 15 }}
@@ -187,16 +246,7 @@ jobs:
         env:
           COMMAND: >-
             ${{ github.event_name == 'workflow_dispatch' && inputs.command ||
-            github.event_name == 'push' && 'status' ||
-            ((github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5') && 'scan' ||
-            ((github.event.schedule == '3,33 8-11 * * 1-5' || github.event.schedule == '30,45 12 * * 1-5' || github.event.schedule == '30,45 13 * * 1-5' || github.event.schedule == '3,18,33,48 14-20 * * 1-5' || github.event.schedule == '26 13 * * 1-5') && 'intraday' ||
-            (github.event.schedule == '17 21-22 * * 1-5' && 'review' ||
-            (github.event.schedule == '38 0 * * *' && 'crypto' ||
-            (github.event.schedule == '53 21 * * 1-5' && 'futures' ||
-            (github.event.schedule == '23 9 * * 6' && 'weekly' ||
-            (github.event.schedule == '23 3 * * 6' && 'lab' ||
-            ((github.event.schedule == '47 2 * * *' || github.event.schedule == '47 14 * * 0,6') && 'telegram check' ||
-            'telegram check')))))))) }}
+            github.event_name == 'push' && 'status' || needs.gate.outputs.command }}
           # What started the run and which slot it stands for: the desk logs how late it is, refuses ideas
           # that would be stale, and does nothing for a slot that already ran (desk/src/flow/trigger.ts).
           DESK_EVENT: ${{ github.event_name }}

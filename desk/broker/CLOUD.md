@@ -142,6 +142,11 @@ systemctl list-timers 'desk-clock-*'              # the next start of each
 5. Watch the next one fire: `journalctl -u 'desk-clock@*' -f`. It should say "Started intraday for the
    ... slot (GitHub said 204 ...)". On GitHub, that run's log says "Started by the desk's clock for the ...
    slot, 0 minutes late."
+6. Once a clock run has shown up on GitHub, tell GitHub the clock is on: the repository's Settings >
+   Secrets and variables > Actions > Variables > New repository variable, name `DESK_CLOCK`, value `on`.
+   From then on GitHub's own copies of the 15-minute scans stay out of the desk's queue (a small gate
+   job turns them away), so they can't push out a clock run that is waiting its turn. GitHub's copies of
+   the morning scan, the review and the rest still run as the backup.
 
 If GitHub refuses or can't be reached, the clock tries again three times (after 5, 15 and 45 seconds),
 then sends you a Telegram message through the bridge bot (or the desk bot if there is no bridge bot)
@@ -149,7 +154,16 @@ saying which run did not start and why. A wrong or expired token (401) or a toke
 (403) is not retried: fix the token. After a `git pull` that changes these files, copy them again and run
 `sudo systemctl daemon-reload`.
 
-To stop the clock: `sudo systemctl disable --now 'desk-clock-*.timer'`. GitHub's schedule keeps going.
+To stop the clock: `sudo systemctl disable --now 'desk-clock-*.timer'`, and set the `DESK_CLOCK` variable
+to `off` (or delete it), so GitHub's 15-minute scans run again. GitHub's schedule keeps going.
+
+Why the gate: GitHub's queue for the desk holds one running run and one waiting run, and a newer
+waiting run cancels the older one before the desk can look at it. With two starts for every slot, a
+late GitHub copy could push out the clock's run while it waits. The gate keeps out GitHub's 15-minute
+scans (the most numerous) once `DESK_CLOCK` is on, and any 15-minute scan more than 30 minutes late
+even without the clock. A late GitHub copy of the morning scan or the review can still push out a
+waiting clock run; the desk then runs that slot from GitHub's copy (if it is in time), or the scan
+health check alarms.
 
 ## Every day after that
 
