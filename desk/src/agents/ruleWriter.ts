@@ -8,7 +8,7 @@ import type { CreateFn, SeatBudget } from "./seats.ts";
  * before anything uses it, and the lab alone judges the rule. Off without the AI key or over the budget.
  */
 
-const EXPR = {
+export const EXPR_SCHEMA = {
   type: "object",
   properties: {
     kind: {
@@ -35,9 +35,9 @@ const SCHEMA = {
       items: {
         type: "object",
         properties: {
-          left: EXPR,
+          left: EXPR_SCHEMA,
           op: { type: "string", enum: ["above", "below"] },
-          right: EXPR,
+          right: EXPR_SCHEMA,
           times: { type: ["number", "null"] },
         },
         required: ["left", "op", "right", "times"],
@@ -53,8 +53,8 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-const SYSTEM = `You turn a stock trading rule written in plain English into a structured rule for a paper-trading desk's backtester.
-The rule is checked on daily bars at the close; the trade is planned for the next session.
+/** The rule form, in words: shared with the strategy swarm (agents/swarm.ts). */
+export const RULE_FORM = `The rule is checked on daily bars at the close; the trade is planned for the next session.
 Each condition compares two expressions: left is "above" or "below" right, with right optionally multiplied by "times".
 Expressions (each on the bar "ago" sessions before the last bar; ago 0 is the last bar, up to ${RULE_LIMITS.ago}):
 - value: that bar's open, high, low, close or volume ("of").
@@ -65,7 +65,11 @@ Expressions (each on the bar "ago" sessions before the last bar; ago 0 is the la
 Lengths n are whole days from 1 to ${RULE_LIMITS.n}. At most ${RULE_LIMITS.conditions} conditions; all must hold.
 side: "long" to buy, "short" to sell short. holdDays: sessions to hold (1 = day trade, up to ${RULE_LIMITS.holdDays}); null for the default 1.
 stopAtr: stop distance in ATRs (0.25 to 4), null for 1. target1R: first target as a multiple of the risk (0.5 to 6), null for 2.
-Set unused fields to null. Use only what the rule says; do not add conditions of your own.
+Set unused fields to null.`;
+
+const SYSTEM = `You turn a stock trading rule written in plain English into a structured rule for a paper-trading desk's backtester.
+${RULE_FORM}
+Use only what the rule says; do not add conditions of your own.
 If the rule needs anything else (news, earnings, fundamentals, intraday bars, options, other stocks, or a time of day), set ok to false, explain in "problem" in one plain sentence what can't be tested, and leave conditions empty.
 "summary" restates the rule as understood, in one plain sentence a beginner can check.`;
 
@@ -76,7 +80,7 @@ export interface WrittenRule {
 }
 
 /** Drops the nulls the schema needs, so parseRule sees only the fields that were set. */
-function clean(x: unknown): unknown {
+export function clean(x: unknown): unknown {
   if (Array.isArray(x)) return x.map(clean);
   if (x && typeof x === "object")
     return Object.fromEntries(

@@ -18,6 +18,7 @@ import {
   SPECIALISTS,
   type Specialist,
 } from "./agents/seats.ts";
+import { draftRules } from "./agents/swarm.ts";
 import {
   type Briefs,
   bookNote,
@@ -65,10 +66,13 @@ import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { holdsOf, review } from "./flow/review.ts";
 import {
   nextRuleNum,
+  noteSwarmTried,
   passedRuleRecipes,
   queuedRules,
   queueRule,
   saveRule,
+  swarmTried,
+  type TriedRule,
   takeQueuedRule,
 } from "./flow/rules.ts";
 import {
@@ -1084,15 +1088,23 @@ async function testRules(
   desk: ButtonDesk,
   now = new Date(),
 ): Promise<void> {
-  if (queuedRules(ledger).length === 0) return;
+  const ai = aiDesk(ledger, config);
+  const swarmOn = ai.allowed("swarm") && !swarmRanToday(ledger, now);
+  if (queuedRules(ledger).length === 0 && !swarmOn) return;
   const day = now.getUTCDay();
   const hour = now.getUTCHours();
   if (day >= 1 && day <= 5 && hour >= 11 && hour < 22) {
-    console.log("Your rules wait for the evening test.");
+    console.log("Rule tests wait for the evening.");
     return;
   }
-  const ai = aiDesk(ledger, config);
   let groups: Awaited<ReturnType<typeof labGroups>> | null = null;
+  const loadGroups = async () => {
+    if (!groups) {
+      const source = data();
+      groups = await labGroups({ provider: source.provider, batch: source.batch, ledger, config });
+    }
+    return groups;
+  };
   for (let k = 0; k < 2; k++) {
     const text = takeQueuedRule(ledger);
     if (!text) break;
@@ -1108,18 +1120,14 @@ async function testRules(
       );
       continue;
     }
-    if (!groups) {
-      const source = data();
-      groups = await labGroups({ provider: source.provider, batch: source.batch, ledger, config });
-    }
-    if (groups.length === 0) {
+    if ((await loadGroups()).length === 0) {
       queueRule(ledger, text);
       console.log("No market data for the rule test; it stays queued.");
       return;
     }
     const num = nextRuleNum(ledger);
     const recipe = customRecipe(written.draft, num);
-    const result = testRule(recipe, groups, ledger);
+    const result = testRule(recipe, await loadGroups(), ledger);
     saveRule(ledger, {
       num,
       text,
@@ -1143,6 +1151,67 @@ async function testRules(
     );
     console.log(`Tested rule #${num}: ${result.passed ? "passed" : "failed"}.`);
   }
+  if (swarmOn) await runSwarm(ledger, ai, await loadGroups(), desk, now);
+}
+
+const SWARM_DAY = "swarm:lastDay";
+const swarmRanToday = (ledger: Ledger, now: Date) =>
+  ledger.getState(SWARM_DAY) === now.toISOString().slice(0, 10);
+
+/**
+ * The nightly strategy swarm (off unless ai.swarm.enabled): the AI drafts new rules, the lab tests each,
+ * and only a rule that passes is kept and sent to your phone. Everything tried is remembered so the swarm
+ * learns from what failed. Once a night, inside its own monthly limit.
+ */
+async function runSwarm(
+  ledger: Ledger,
+  ai: AiDesk,
+  groups: Awaited<ReturnType<typeof labGroups>>,
+  desk: ButtonDesk,
+  now: Date,
+): Promise<void> {
+  if (groups.length === 0) return;
+  ledger.setState(SWARM_DAY, now.toISOString().slice(0, 10));
+  const drafts = await draftRules(swarmTried(ledger), ai.settings.swarm?.rulesPerNight ?? 8, {
+    create: ai.caller("swarm"),
+    model: ai.settings.model,
+    budget: ai.budget("swarm"),
+  });
+  const tried: TriedRule[] = [];
+  const found: string[] = [];
+  for (const draft of drafts) {
+    const num = nextRuleNum(ledger);
+    const recipe = customRecipe(draft, num, "swarm-rule");
+    const result = testRule(recipe, groups, ledger);
+    tried.push({
+      summary: draft.summary,
+      verdict: result.passed ? "passed" : "failed",
+      why: result.lines.join(" ").slice(0, 200),
+    });
+    if (!result.passed) continue;
+    saveRule(ledger, {
+      num,
+      text: draft.summary,
+      draft,
+      recipeId: recipe.id,
+      testedAt: now.toISOString(),
+      verdict: "passed",
+      lines: result.lines,
+      source: "swarm",
+    });
+    found.push(`#${num}: ${draft.summary}\n${result.lines.join("\n")}`);
+  }
+  noteSwarmTried(ledger, tried);
+  console.log(`Strategy swarm: ${drafts.length} drafted, ${found.length} passed.`);
+  if (found.length)
+    await desk.bot.send(
+      desk.chatId,
+      [
+        `The strategy swarm tested ${drafts.length} new rules tonight; ${found.length} passed the lab:`,
+        ...found,
+        "They join the Saturday lab and the council. Paper only: none can alert unless it keeps passing and the council promotes it.",
+      ].join("\n\n"),
+    );
 }
 
 /** Reruns an idea's setup on the bars saved with it and compares the plan with the one logged. */
