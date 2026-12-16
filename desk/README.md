@@ -603,7 +603,7 @@ can place, change or approve a trade, and every one is off until you add a key.
   daily bars the best price may have come after the stop that day, so it reads as an upper bound.
 - **The learning loop** (code, always on; borrowed from Life City's garage, doctor and school). A
   champion that slips is benched (no alerts). On Saturdays the Doctor replays its last 40 graded ideas
-  as they were and with one setting changed at a time, and keeps the change that helped most. Besides the stop, targets, entry and look-back, it tries a break-even stop after +1R, a trailing stop (both on a 3-day hold) and half size on gappers. Every replay counts as a try against luck. That is
+  as they were and with one setting changed at a time, and keeps the change that helped most. Besides the stop, targets, entry and look-back, it tries a break-even stop after +1R, a trailing stop (both on a 3-day hold) and half size on gappers. The league promotes only 1-day holds for now, so a break-even or trailing change is bred and tracked but cannot replace the champion. Every replay counts as a try against luck. That is
   in-sample, so it proves nothing yet: the School breeds it as a challenger, and it replaces the champion
   only after beating it on 20 or more new forward ideas, plus the league's usual tests. A recipe coming
   back (reinstated, or a School graduate) is on probation: half size for its next 10 graded ideas. If
