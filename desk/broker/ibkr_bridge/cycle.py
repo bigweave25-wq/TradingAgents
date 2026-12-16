@@ -205,9 +205,9 @@ def send_new(p: Pass, tickets: list[Ticket], kill: bool, hold: str | None) -> No
     if hold:
         p.say(f"New tickets are on hold: {hold}")
         return
-    at_ibkr = AtIbkr.read(p.broker)
     for t in waiting:
         try:
+            at_ibkr = AtIbkr.read(p.broker)  # read again for each ticket: the last one may have just gone out
             if at_ibkr.knows(t.id):
                 adopt(p, t)
             else:
@@ -238,7 +238,10 @@ def day_totals(p: Pass, at_ibkr: AtIbkr) -> tuple[int, float]:
 
 def send_one(p: Pass, t: Ticket, at_ibkr: AtIbkr) -> None:
     count, notional = day_totals(p, at_ibkr)
-    problems = ticket_problems(t, p.settings, session=p.session, tickets_sent_today=count, notional_sent_today=notional)
+    problems = ticket_problems(
+        t, p.settings, session=p.session, tickets_sent_today=count, notional_sent_today=notional,
+        holdings=p.broker.holdings(p.account), order_symbols={o.symbol for o in at_ibkr.orders if o.live},
+    )
     if problems:
         p.say(f"skip {t.symbol} ({t.id}): " + "; ".join(problems))
         return
@@ -345,9 +348,10 @@ def out_by_close(p: Pass, row, tl: Tally, own: float) -> None:
         finish(p, row, tally(p.broker.fills(tid), ticket_is_long(row, None)))
         return
     if closing.status == "refused":
-        p.state.log("mismatch", closing.describe(symbol), tid)
-        p.state.update(tid, note="out-by close refused: the account holds a different amount")
         p.say(closing.describe(symbol))
+        if f"refused:{tid}" not in p.alert.seen:  # once per ticket, not every pass
+            p.state.log("mismatch", closing.describe(symbol), tid)
+            p.state.update(tid, note="out-by close refused: the account holds a different amount")
         p.alert(f"refused:{tid}", closing.describe(symbol))
         return
     tries = (row["close_tries"] or 0) + 1
@@ -396,7 +400,8 @@ def settle_one_earlier(p: Pass, row) -> None:
         return  # the close sent before the open waits for the open
     closing = close_ticket(p.broker, tid, symbol, p.account, base=base)
     if closing.status == "refused":
-        p.state.log("mismatch", closing.describe(symbol), tid)
+        if f"refused:{tid}" not in p.alert.seen:
+            p.state.log("mismatch", closing.describe(symbol), tid)
         p.alert(f"refused:{tid}", f"(ticket from {row['session']}) {closing.describe(symbol)}")
         return
     if closing.status == "sent":

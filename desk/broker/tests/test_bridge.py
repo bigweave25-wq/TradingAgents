@@ -631,3 +631,33 @@ def test_flatten_all_sessions_closes_earlier_tickets_too(settings, tickets):
                            all_sessions=True) == 1
     assert b.closed == [("AAPL", "SELL", 25)]
     state.close()
+
+
+# --- keep the bridge's shares apart from yours (B5) ----------------------------------------------------
+
+
+def test_no_ticket_in_a_stock_the_account_already_holds_or_trades(settings, tickets):
+    b = FakeBroker()
+    aapl, tsla = tickets
+    b.positions["AAPL"] = 100  # your own shares
+    b.orders.append(OpenOrder("ticket:other|s1", "TSLA", "BUY", 5, "Submitted", "STP"))  # another ticket's stop
+    lines = cycle(b, settings, tickets, at(9, 0))
+    assert b.placed == []
+    assert any("already holds +100 AAPL" in x for x in lines)
+    assert any("already has orders working in TSLA" in x for x in lines)
+
+
+def test_out_by_refuses_and_alerts_when_the_account_holds_less(settings, tickets):
+    b = FakeBroker()
+    aapl, tsla = tickets
+    cycle(b, settings, tickets[1:], at(9, 0))
+    b.fill(tsla.id, "e1", "SELL", 5, 100.3)  # short 5 for the ticket
+    b.positions["TSLA"] = 100  # ...but the account is long 100: the short sold your own shares
+    sent = []
+    state = State(settings.path("state_db"))
+    lines = run_cycle(b, state, settings, tickets[1:], "DU1", at(15, 46), send=True, kill=False, notify=sent.append)
+    assert b.closed == [] and any("NOT closed" in x for x in lines)
+    assert any("NOT closed" in m for m in sent)
+    assert state.rows(SESSION)[0]["status"] != "done"
+    assert state.db.execute("SELECT COUNT(*) FROM events WHERE kind = 'mismatch'").fetchone()[0] == 1
+    state.close()

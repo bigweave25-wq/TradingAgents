@@ -64,9 +64,17 @@ def ticket_problems(
     session: str,
     tickets_sent_today: int,
     notional_sent_today: float,
+    holdings: dict[str, float] | None = None,
+    order_symbols: set[str] | frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Every reason not to send this ticket today. Empty means it may go."""
+    """Every reason not to send this ticket today. Empty means it may go. `holdings` is what the account
+    holds (symbol -> shares); `order_symbols` the stocks with a live bridge order at IBKR."""
     out = []
+    held = (holdings or {}).get(t.symbol, 0)
+    if held:
+        out.append(f"the account already holds {held:+g} {t.symbol}: the bridge only trades stocks it can keep apart")
+    if t.symbol in order_symbols:
+        out.append(f"the bridge already has orders working in {t.symbol}")
     if t.session != session:
         out.append(f"for session {t.session}, not today ({session})")
     if t.bucket not in settings["buckets"]:

@@ -73,6 +73,9 @@ class FakeBroker:
     def position(self, symbol, account):
         return self.positions.get(symbol, 0.0)
 
+    def holdings(self, account):
+        return {s: q for s, q in self.positions.items() if q}
+
     def positions_text(self, account):
         return [f"{s} {q:g}" for s, q in self.positions.items() if q]
 

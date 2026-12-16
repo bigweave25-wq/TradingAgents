@@ -138,7 +138,14 @@ class IbBroker:
         return out
 
     def position(self, symbol: str, account: str) -> float:
-        return sum(num(p.position) for p in self.ib.positions(account) if p.contract.symbol == symbol)
+        return self.holdings(account).get(symbol, 0.0)
+
+    def holdings(self, account: str) -> dict[str, float]:
+        """Every stock the account holds, signed shares (+ long, - short)."""
+        out: dict[str, float] = {}
+        for p in self.ib.positions(account):
+            out[p.contract.symbol] = out.get(p.contract.symbol, 0.0) + num(p.position)
+        return {k: v for k, v in out.items() if v}
 
     def session_open(self, symbol: str, session: str) -> float | None:
         """Today's regular-session open, or None without market data (a paper account shares the live
