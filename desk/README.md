@@ -639,8 +639,8 @@ with a conviction from 1 to 5 and a reason. Each alert gets a DESK VOTE line: th
 vote and the strongest dissent. The votes are information. They never size, approve or block anything.
 The code keeps every vote and scores each specialist once the ideas are graded: how the ideas it voted
 to take did against the ones it passed on. That score goes into its next debate and its weekly note,
-and every Saturday the desk sends the DESK VOTES board. A specialist that keeps voting wrong is told so,
-with numbers.
+and every Saturday the weekly league report carries the DESK VOTES board, with the deputy and the
+vote weights. A specialist that keeps voting wrong is told so, with numbers.
 
 **Cost.** At Claude Opus 5.5 prices ($4 a million input tokens, $20 output) the estimate is about $13 a
 month: Ivan about $3.84, each specialist about $1.40, and the Chief about $1. A debate happens only when

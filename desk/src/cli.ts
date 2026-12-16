@@ -71,6 +71,7 @@ import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
 import { dayScorecard } from "./flow/dayScore.ts";
 import {
   allVotes,
+  deskVotesText,
   saveVotes,
   takeDebateSlot,
   voteRecord,
@@ -1197,6 +1198,9 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   );
   console.log(`\n${council}`);
   if (loadCouncil(ledger)) weekly.add(council);
+  // The DESK VOTES board: how each AI specialist's votes did, the deputy and the vote weights.
+  const votes = deskVotesText(voteRecord(ledger));
+  if (votes) weekly.add(votes);
   // Yardsticks: each graded alert beside a random same-sector stock, SPY and a plain trend rule.
   const yard = await yardsticks(ledger, config);
   console.log(`\n${yard}`);
