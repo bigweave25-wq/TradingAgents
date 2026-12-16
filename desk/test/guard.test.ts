@@ -69,11 +69,24 @@ const LOADABLE = new Set(["@resvg/resvg-js"]);
 function networkLeaks(text: string): string[] {
   const out: string[] = [];
   if (/\bfetch\(/.test(text)) out.push("calls fetch directly; use dataFetch from core/guard.ts");
-  // Network and shell modules, in any quotes (backticks too).
-  if (/["'`](node:)?(https?|http2|net|tls|dgram|child_process|worker_threads|undici)["'`]/.test(text))
+  // Network, name-lookup and shell modules, in any quotes (backticks too), with or without a subpath.
+  if (
+    /["'`](node:)?(https?|http2|net|tls|dgram|dns|child_process|worker_threads|undici)(\/[\w/]*)?["'`]/.test(
+      text,
+    )
+  )
     out.push("loads a network or shell module");
   if (/\bfetch\b\s*[,;)}]|globalThis\.fetch|XMLHttpRequest|WebSocket\(/.test(text))
     out.push("reaches the network outside core/guard.ts");
+  // fetch by a computed name, or any global looked up by one: globalThis["fetch"], globalThis[name].
+  if (/\[\s*["'`]fetch["'`]\s*\]|\b(globalThis|global)\s*\[/.test(text))
+    out.push("looks up a global by a computed name");
+  // Code built from strings can do anything.
+  if (/\bnew\s+Function\s*\(|\beval\s*\(/.test(text)) out.push("runs code built from a string");
+  // createRequire only as "const require = createRequire(...)", so the require() check below covers it.
+  for (const m of text.matchAll(/^.*\bcreateRequire\s*\(.*$/gm))
+    if (!/\bconst require = createRequire\(/.test(m[0]))
+      out.push("keeps createRequire's result under another name");
   // require() and import(): only a plain string naming an allowed module.
   for (const m of text.matchAll(/\b(require|import)\s*\(\s*([^)]*?)\s*\)/g)) {
     const arg = /^(["'`])([^"'`$]+)\1$/.exec(m[2] ?? "");
@@ -87,12 +100,19 @@ test("the network check catches backtick imports, require() and loading by a var
     networkLeaks('const { Resvg } = require("@resvg/resvg-js") as typeof import("@resvg/resvg-js");'),
     [],
   );
+  assert.deepEqual(networkLeaks("const require = createRequire(import.meta.url);"), []);
   for (const bad of [
     "const https = await import(`node:https`);",
     'const net = require("net");',
     "const mod = require(name);",
     'const { request } = await import("undici");',
     "const x = await import(`./` + file);",
+    'const f = globalThis["fetch"];',
+    "const f = globalThis[name];",
+    'const r = createRequire(import.meta.url);\nr("node:" + "ht" + "tps");',
+    'import { lookup } from "node:dns";',
+    'import { lookup } from "node:dns/promises";',
+    'const go = new Function("return " + "fe" + "tch");',
   ])
     assert.notDeepEqual(networkLeaks(bad), [], bad);
 });
