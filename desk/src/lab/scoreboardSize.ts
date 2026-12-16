@@ -13,10 +13,14 @@ import type { CellStats } from "./scoreboardCells.ts";
  * - The default is 1.0, base size. Unproven or merely promising strategies stay at base: not shown to win,
  *   not shown to lose. Missing evidence, a failed run and an unscored strategy are all 1.0.
  * - It can only subtract until a strategy has earned more. A clear loser (tier reject in force, and the
- *   evidence rule below met) goes to 0.5 at the monthly review that finds it, and to 0 at the next one.
- * - Nothing goes above 1.0 unless the strategy is a champion-candidate (it passed the lock box and the
- *   multiple-testing correction) AND has a forward paper record that clears every gate in SIZE.up. The
- *   steps are 1.0, then 1.25. The hard maximum of 1.5 is not built: it needs a second year to agree.
+ *   evidence rule below met) goes to 0.5 on the day the rule is first met, and to 0 only once the rule has
+ *   held for UPGRADE_DAYS since that first day (the date is stored, so a tier that was reject long before
+ *   the evidence rule was met does not skip the half-size step).
+ * - Nothing goes above 1.0 unless the strategy is a champion-candidate in force AND this week's evidence
+ *   still says champion-candidate (an up-step needs both) AND it has a forward paper record that clears
+ *   every gate in SIZE.up. The steps are 1.0, then 1.25. The hard maximum of 1.5 is not built: it needs
+ *   a second year to agree. Moves that reduce risk are never delayed: a tier falls at the next weekly
+ *   review (lab/scoreboardRound.ts), and the champion check above is made on every run.
  * - When the paper account is halted after a drawdown, every multiplier is 1.0 (no trim, no step up).
  *
  * The evidence rule for a trim: at least SIZE.trim.minTrades graded trades over at least
@@ -40,12 +44,17 @@ export const SIZE = {
 } as const;
 
 export interface SizeInput {
-  /** The tier in force (it changes at most once per 28 days), or null before the first month. */
+  /** The tier in force (it can rise at most once per 28 days and falls at the next weekly review), or null before the first scoring. */
   tier: Tier | null;
-  /** The day that tier took effect, to date the second review. */
-  tierSince: string | null;
+  /** This week's tier from the evidence alone, before the pacing. */
+  freshTier: Tier | null;
+  /** The first day the loser rule was met in a run of weeks it stayed met, or null (not a loser yet). */
+  loserSince: string | null;
   today: string;
-  forward: Pick<CellStats, "n" | "avgR" | "floor" | "t" | "months" | "maxDDR" | "older" | "newer">;
+  forward: Pick<CellStats, "n" | "avgR" | "floor" | "t" | "months" | "maxDDR"> & {
+    older: { n: number; avgR: number | null };
+    newer: { n: number; avgR: number | null };
+  };
   /** The deflated Sharpe ratio of the forward record with every try counted. */
   dsr: number | null;
   /** The league's hold-out replay of the strategy, where the league ran it. */
@@ -102,17 +111,19 @@ export function wouldSize(i: SizeInput): SizeOutput {
   if (i.tier === "reject") {
     const gap = loserGap(i.forward);
     if (gap) return base(`rejected on the score, but the loser rule is not met (${gap}): base size`);
-    const second = i.tierSince !== null && days(i.tierSince, i.today) >= UPGRADE_DAYS;
+    const second = i.loserSince !== null && days(i.loserSince, i.today) >= UPGRADE_DAYS;
     const loss = `${fmtR(i.forward.avgR)} a trade over ${i.forward.n}, both halves below zero`;
     return second
       ? {
           multiplier: 0,
           trimmed: true,
-          reason: `clear loser at a second monthly review (${loss}): switch off`,
+          reason: `clear loser, the loser rule met since ${i.loserSince} (${loss}): switch off`,
         }
       : { multiplier: 0.5, trimmed: true, reason: `clear loser (${loss}): half size` };
   }
   if (i.tier === "champion-candidate") {
+    if (i.freshTier !== "champion-candidate")
+      return base("champion-candidate in force, but this week's evidence no longer says so: base size");
     const gap2 = upGap(i, 1.25);
     if (gap2 === null)
       return {

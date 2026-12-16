@@ -21,7 +21,7 @@ function state(name: string, patch: Partial<StrategyState> = {}): StrategyState 
     score: 30,
     scoreRaw: 30,
     confidence: "Low",
-    capReason: "fails the lock box (needs a positive average over 5+ trades)",
+    capReason: "fails the recent-half check (needs a positive average over 30+ trades in the newer half)",
     n: 30,
     avgR: 0.1,
     floor: -0.05,
@@ -62,7 +62,7 @@ test("one unproven strategy: tier counts, the ranking, no tier change, no edge c
   assert.match(text, /1\. rico-breakout-long \(stocks\): unproven, evidence 30 of 100/);
   assert.match(text, /No tier changed this week/);
   assert.match(text, /every strategy 1\.0, base size/);
-  assert.match(text, /Next day a tier may change: 2027-02-27/);
+  assert.match(text, /Next day a tier may move up: 2027-02-27/);
   assert.match(text, /no size, alert, veto or ticket is changed/);
   assert.equal(claims(text), null, text);
   assert.ok(lines.length <= BOARD_LINES_MAX);
@@ -175,4 +175,68 @@ test("the app card holds aggregates only: no ticker, no fill, no chat id, no liv
   for (const ticker of ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"])
     assert.ok(!json.includes(`"${ticker}"`), ticker);
   assert.equal(claims(card.headline), null);
+});
+
+test("strategies are ranked and headlined by the capped score; the raw points are only shown beside it", () => {
+  const lines = scoreboardLines(
+    summary([
+      state("lucky", { scoreRaw: 76, score: 40, tierInForce: "unproven" }),
+      state("steady", { scoreRaw: 45, score: 45 }),
+      state("meh", { scoreRaw: 30, score: 30 }),
+    ]),
+  );
+  const ranks = lines.filter((l) => /^ {2}\d+\. /.test(l));
+  assert.match(ranks[0] as string, /^ {2}1\. steady /, "45 after no cap beats 76 raw capped to 40");
+  assert.match(ranks[1] as string, /^ {2}2\. lucky .*evidence 40 of 100 \(76 raw, before the cap\)/);
+  assert.doesNotMatch(ranks[0] as string, /raw/);
+  assert.match(ranks[2] as string, /^ {2}3\. meh /);
+  const card = appScoreboard(
+    summary([state("lucky", { scoreRaw: 76, score: 40 }), state("steady", { scoreRaw: 45, score: 45 })]),
+  );
+  assert.deepEqual(
+    card.top.map((t) => [t.name, t.score]),
+    [
+      ["steady", 45],
+      ["lucky", 40],
+    ],
+  );
+});
+
+test("the 25-line cap never drops the would-size, next-date and capped-why lines", () => {
+  const many = Array.from({ length: 30 }, (_, i) =>
+    state(`s${i}`, {
+      scoreRaw: 10 + i,
+      score: 10 + i,
+      pending: { tier: "promising", on: "2027-03-06" },
+      size:
+        i === 3
+          ? { multiplier: 0.5, trimmed: true, reason: "clear loser" }
+          : { multiplier: 1, trimmed: false, reason: "base" },
+    }),
+  );
+  const changes = Array.from({ length: 9 }, (_, i) => ({
+    at: "x",
+    strategy: `c${i}@1`,
+    name: `c${i}`,
+    from: "unproven" as const,
+    to: "reject" as const,
+    reason: "40 graded trades",
+  }));
+  const lines = scoreboardLines(
+    summary(many, { changes: [...changes, ...changes.map((c) => ({ ...c, from: null }))] }),
+  );
+  assert.ok(lines.length <= BOARD_LINES_MAX, `${lines.length} lines`);
+  const text = lines.join("\n");
+  assert.match(text, /Would size \(shadow, nothing is applied\): s3 0\.5/);
+  assert.match(text, /Next day a tier may move up: 2027-02-27/);
+  assert.match(text, /Why the best is capped: s29 fails the recent-half check/);
+  assert.match(lines.at(-1) as string, /Why the best is capped/, "the safety lines are the last ones");
+  assert.match(text, /Top by evidence/);
+  // Worst case for the old truncation: every optional block full at once.
+  for (const k of [0, 1, 5, 14, 30]) {
+    const some = scoreboardLines(summary(many.slice(0, Math.max(1, k)), { changes }));
+    assert.ok(some.length <= BOARD_LINES_MAX);
+    assert.match(some.join("\n"), /Would size \(shadow/);
+    assert.match(some.join("\n"), /Next day a tier may move up/);
+  }
 });

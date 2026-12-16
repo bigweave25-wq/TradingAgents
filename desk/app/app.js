@@ -523,7 +523,7 @@ function scoreboardCard() {
     ? `<div class="muted">Clear losers on file: ${b.losers.map(esc).join(", ")}.</div>`
     : "";
   const next = b.nextStepDate
-    ? `<div class="muted">A tier can change next on ${esc(b.nextStepDate)}.</div>`
+    ? `<div class="muted">A tier can next move up on ${esc(b.nextStepDate)}.</div>`
     : "";
   return `<h2>Strategy scoreboard</h2><div class="card"><h3>${esc(b.headline)}</h3>
 <div class="muted">${t.championCandidate} champion-candidate · ${t.promising} promising · ${t.unproven} unproven · ${t.reject} reject${b.strategiesTooFew ? ` · ${b.strategiesTooFew} too few trades` : ""}</div>

@@ -26,7 +26,8 @@ const WINNING: SizeInput["forward"] = {
 };
 const input = (patch: Partial<SizeInput>): SizeInput => ({
   tier: "unproven",
-  tierSince: "2027-01-01",
+  freshTier: patch.tier ?? "unproven",
+  loserSince: null,
   today: "2027-01-10",
   forward: WINNING,
   dsr: 0.97,
@@ -45,22 +46,52 @@ test("by default every strategy stays at base size", () => {
   assert.equal(wouldSize(input({ forward: { ...WINNING, n: 0 } })).multiplier, 1);
 });
 
-test("a clear loser is trimmed to half at the review that finds it, and off at the next one", () => {
+test("a clear loser is trimmed to half on the day the rule is met, and off 28 days after that day", () => {
   const first = wouldSize(
-    input({ tier: "reject", forward: LOSING, tierSince: "2027-01-01", today: "2027-01-10" }),
+    input({ tier: "reject", forward: LOSING, loserSince: "2027-01-01", today: "2027-01-10" }),
   );
   assert.equal(first.multiplier, 0.5);
   assert.equal(first.trimmed, true);
   assert.match(first.reason, /half size/);
   const second = wouldSize(
-    input({ tier: "reject", forward: LOSING, tierSince: "2027-01-01", today: "2027-01-29" }),
+    input({ tier: "reject", forward: LOSING, loserSince: "2027-01-01", today: "2027-01-29" }),
   );
   assert.equal(second.multiplier, 0);
   assert.match(second.reason, /switch off/);
   const justBefore = wouldSize(
-    input({ tier: "reject", forward: LOSING, tierSince: "2027-01-01", today: "2027-01-28" }),
+    input({ tier: "reject", forward: LOSING, loserSince: "2027-01-01", today: "2027-01-28" }),
   );
   assert.equal(justBefore.multiplier, 0.5, "27 days is not yet a second review");
+});
+
+test("a reject that is old but only just met the loser rule is half size, not off (the late-reject case)", () => {
+  // The tier has been reject since January, but the evidence rule is first met on 2027-03-06: half size.
+  const lateFirst = wouldSize({
+    tier: "reject",
+    freshTier: "reject",
+    loserSince: null,
+    today: "2027-03-06",
+    forward: {
+      ...LOSING,
+      n: 35,
+      months: 5,
+      t: -3.5,
+      older: { n: 17, avgR: -0.3 },
+      newer: { n: 18, avgR: -0.5 },
+    },
+    dsr: 0.1,
+    replay: null,
+    halted: false,
+  });
+  assert.equal(lateFirst.multiplier, 0.5);
+  assert.match(lateFirst.reason, /half size/);
+  // Four weeks after the day the rule was first met it goes off.
+  const later = wouldSize({
+    ...input({ tier: "reject", forward: LOSING }),
+    loserSince: "2027-03-06",
+    today: "2027-04-03",
+  });
+  assert.equal(later.multiplier, 0);
 });
 
 test("the evidence rule: sample, one-sided t and both halves must all hold or nothing is trimmed", () => {
@@ -76,6 +107,15 @@ test("the evidence rule: sample, one-sided t and both halves must all hold or no
   assert.match(trim({ n: 29 }).reason, /only 29 graded trades/);
   // A reject by score alone, without the evidence rule, is no reason to trim.
   assert.equal(wouldSize(input({ tier: "unproven", forward: LOSING })).multiplier, 1);
+});
+
+test("an up-step needs the tier in force AND this week's tier to be champion-candidate", () => {
+  assert.equal(wouldSize(input({ tier: "champion-candidate" })).multiplier, 1.25);
+  const stale = wouldSize(input({ tier: "champion-candidate", freshTier: "promising" }));
+  assert.equal(stale.multiplier, 1);
+  assert.match(stale.reason, /no longer says so/);
+  assert.equal(wouldSize(input({ tier: "champion-candidate", freshTier: null })).multiplier, 1);
+  assert.equal(wouldSize(input({ tier: "promising", freshTier: "champion-candidate" })).multiplier, 1);
 });
 
 test("the drawdown halt forces base size: no trims and no step up", () => {
@@ -123,7 +163,8 @@ test("property: the multiplier is on a step, never above 1 unless a champion-can
           : shape === "winner"
             ? "champion-candidate"
             : maybe(pick(["champion-candidate", "promising", "unproven", "reject"] as Tier[])),
-      tierSince: pick(["2027-01-01", "2026-11-01", null]),
+      freshTier: pick(["champion-candidate", "promising", "unproven", "reject", null] as (Tier | null)[]),
+      loserSince: pick(["2027-01-01", "2026-11-01", null]),
       today: "2027-02-01",
       forward: {
         n: shape === "any" ? Math.floor(rand() * 120) : 60 + Math.floor(rand() * 60),
@@ -145,6 +186,7 @@ test("property: the multiplier is on a step, never above 1 unless a champion-can
     if (s.multiplier > 1) {
       raised++;
       assert.equal(i.tier, "champion-candidate");
+      assert.equal(i.freshTier, "champion-candidate");
       assert.ok(!i.halted && i.forward.n >= SIZE.up.minTradesStep2 && (i.forward.floor ?? 0) > 0);
     }
     if (s.multiplier < 1) {

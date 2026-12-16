@@ -6,15 +6,14 @@ import { seeded } from "../src/lab/stats.ts";
 // The numbers printed in the research write-up's worked examples (all rounded as printed there).
 const BEST: ScoreInput = {
   n: 1510,
+  months: 48,
   wfAvgR: 0.1991,
   tMonth: 2.1506,
-  excessR: 0.1597,
   costR: 0.0599,
   maxDDR: 102.86,
-  lockAvgR: 0.1185,
-  lockN: 286,
-  lockExcessR: 0.05,
-  bootstrapP: 0.016,
+  recentAvgR: 0.1185,
+  recentN: 286,
+  pMonth: 0.016,
   randomShare: 0,
   pBonferroni: 1,
   qFdr: 1,
@@ -27,15 +26,14 @@ const BEST: ScoreInput = {
 
 const LOSER: ScoreInput = {
   n: 35_080,
+  months: 48,
   wfAvgR: -0.07,
   tMonth: -2.9,
-  excessR: 0,
   costR: 0.07,
   maxDDR: 2400,
-  lockAvgR: -0.06,
-  lockN: 10_722,
-  lockExcessR: -0.01,
-  bootstrapP: 1,
+  recentAvgR: -0.06,
+  recentN: 10_722,
+  pMonth: 1,
   randomShare: 1,
   pBonferroni: 1,
   qFdr: 1,
@@ -52,8 +50,8 @@ test("worked example 1: the best row earns 76.3 points, is capped at 40, and is 
   assert.equal(s.score, 40);
   assert.equal(s.tier, "promising");
   assert.equal(s.parts.wf, 14.34);
-  assert.equal(s.parts.lock, 20);
-  assert.equal(s.parts.mcBoot, 8);
+  assert.equal(s.parts.recent, 20);
+  assert.equal(s.parts.mcP, 8);
   assert.equal(s.parts.mcRandom, 7);
   assert.equal(s.parts.mcCorrected, 0);
   assert.equal(s.parts.years, 4.29);
@@ -81,34 +79,37 @@ test("the ten parts add to 100 and the caps are the two hard gates", () => {
     Object.values(SCORE.weights).reduce((a, b) => a + b, 0),
     100,
   );
-  // Fails the lock box: capped at 40 whatever the raw points.
-  const failedLock = scoreRow({ ...BEST, lockAvgR: -0.1 });
-  assert.ok(failedLock.raw > 40 && failedLock.score === 40);
-  assert.equal(failedLock.tier, "unproven");
-  assert.equal(failedLock.confidence, "Very low (failed the lock box)");
+  // Fails the recent-half check: capped at 40 whatever the raw points.
+  const failedRecent = scoreRow({ ...BEST, recentAvgR: -0.1 });
+  assert.ok(failedRecent.raw > 40 && failedRecent.score === 40);
+  assert.equal(failedRecent.tier, "unproven");
+  assert.equal(failedRecent.confidence, "Very low (failed the recent-half check)");
   // Too few unseen trades: capped at 20.
   const few = scoreRow({ ...BEST, n: 99 });
   assert.equal(few.score, 20);
   assert.equal(few.tier, "unproven");
   assert.equal(few.confidence, "None (too few trades)");
-  assert.match(few.capReason ?? "", /too few unseen trades/);
-  // Other asset slices need 15.
-  assert.equal(scoreRow({ ...BEST, n: 14, kind: "other" }).score, 20);
-  assert.ok(scoreRow({ ...BEST, n: 15, kind: "other" }).score > 20);
+  assert.match(few.capReason ?? "", /too few trades/);
+  assert.equal(scoreRow({ ...BEST, n: 100 }).score > 20, true, "a stock cell needs 100");
+  // Crypto and futures cells need 50.
+  assert.equal(scoreRow({ ...BEST, n: 49, kind: "other" }).score, 20);
+  assert.ok(scoreRow({ ...BEST, n: 50, kind: "other" }).score > 20);
 });
 
-test("small lock boxes earn partial credit, saturating at 30 trades", () => {
-  const pts = [3, 30, 300].map((lockN) => scoreRow({ ...BEST, lockN }).parts.lock);
+test("a small recent half earns partial credit, saturating at 30 trades, and passes the check only at 30 (stocks) or 15", () => {
+  const pts = [3, 30, 300].map((recentN) => scoreRow({ ...BEST, recentN }).parts.recent);
   assert.deepEqual(pts, [2, 20, 20]);
-  // Half credit when the lock box does not beat random entries.
-  assert.equal(scoreRow({ ...BEST, lockExcessR: -0.01 }).parts.lock, 10);
+  assert.equal(scoreRow({ ...BEST, recentN: 29 }).failsRecent, true);
+  assert.equal(scoreRow({ ...BEST, recentN: 30 }).failsRecent, false);
+  assert.equal(scoreRow({ ...BEST, recentN: 14, kind: "other", n: 200 }).failsRecent, true);
+  assert.equal(scoreRow({ ...BEST, recentN: 15, kind: "other", n: 200 }).failsRecent, false);
 });
 
 test("with nothing corrected and no false-discovery pass, nothing is a champion-candidate", () => {
-  const perfect: ScoreInput = { ...BEST, tMonth: 6, bootstrapP: 0, yearsPositive: 4, crossPositive: 35 };
+  const perfect: ScoreInput = { ...BEST, tMonth: 6, pMonth: 0, yearsPositive: 4, crossPositive: 35 };
   assert.notEqual(scoreRow({ ...perfect, pBonferroni: 1, qFdr: 1 }).tier, "champion-candidate");
   assert.notEqual(scoreRow({ ...perfect, pBonferroni: null, qFdr: null }).tier, "champion-candidate");
-  // The bar itself: lock box and correction passed, raw at least 60.
+  // The bar itself: recent-half check and correction passed, raw at least 60.
   assert.equal(scoreRow({ ...perfect, pBonferroni: 0.01, qFdr: 0.02 }).tier, "champion-candidate");
   assert.equal(scoreRow({ ...perfect, pBonferroni: 1, qFdr: 0.1 }).tier, "champion-candidate");
   assert.notEqual(scoreRow({ ...perfect, pBonferroni: 1, qFdr: 0.11 }).tier, "champion-candidate");
@@ -117,15 +118,14 @@ test("with nothing corrected and no false-discovery pass, nothing is a champion-
 test("missing numbers score zero for their part and never throw", () => {
   const s = scoreRow({
     n: 500,
+    months: 12,
     wfAvgR: 0.2,
     tMonth: null,
-    excessR: null,
     costR: null,
     maxDDR: null,
-    lockAvgR: null,
-    lockN: 0,
-    lockExcessR: null,
-    bootstrapP: null,
+    recentAvgR: null,
+    recentN: 0,
+    pMonth: null,
     randomShare: null,
     pBonferroni: null,
     qFdr: null,
@@ -136,12 +136,12 @@ test("missing numbers score zero for their part and never throw", () => {
     kind: "other",
   });
   assert.equal(s.parts.wf, 0);
-  assert.equal(s.parts.mcBoot, 0);
+  assert.equal(s.parts.mcP, 0);
   assert.equal(s.parts.drawdown, 0);
   assert.equal(s.parts.years, 0);
   assert.equal(s.parts.cost, 10, "no cost known: nothing to erase the average");
   assert.ok(Number.isFinite(s.raw) && s.tier === "unproven");
-  const nothing = scoreRow({ ...BEST, n: 0, wfAvgR: null, lockN: 0, lockAvgR: null, yearsTested: 0 });
+  const nothing = scoreRow({ ...BEST, n: 0, wfAvgR: null, recentN: 0, recentAvgR: null, yearsTested: 0 });
   assert.ok(Number.isFinite(nothing.score));
 });
 
@@ -159,15 +159,14 @@ test("property: the score never exceeds the raw points, stays in 0..100, and a c
   for (let k = 0; k < 1000; k++) {
     const input: ScoreInput = {
       n: Math.floor(rand() * 2000),
+      months: Math.floor(rand() * 30),
       wfAvgR: maybe(rand() * 1.2 - 0.4),
       tMonth: maybe(rand() * 8 - 3),
-      excessR: maybe(rand() * 0.8 - 0.3),
       costR: maybe(rand() * 0.3),
       maxDDR: maybe(rand() * 150),
-      lockAvgR: maybe(rand() * 0.8 - 0.3),
-      lockN: Math.floor(rand() * 400),
-      lockExcessR: maybe(rand() * 0.6 - 0.3),
-      bootstrapP: maybe(rand()),
+      recentAvgR: maybe(rand() * 0.8 - 0.3),
+      recentN: Math.floor(rand() * 400),
+      pMonth: maybe(rand()),
       randomShare: maybe(rand()),
       pBonferroni: maybe(pick([0.001, 0.04, 0.2, 1])),
       qFdr: maybe(pick([0.02, 0.1, 0.5, 1])),
@@ -186,12 +185,61 @@ test("property: the score never exceeds the raw points, stays in 0..100, and a c
     assert.ok(TIERS.includes(s.tier));
     if (s.tier === "champion-candidate") {
       champions++;
-      assert.ok(!s.failsLock && !s.failsMultipleTesting && !s.insufficient && s.raw >= 60);
+      assert.ok(!s.failsRecent && !s.failsMultipleTesting && !s.insufficient && s.raw >= 60);
+      assert.ok(input.n >= 60 && input.months >= 6, "a champion-candidate has 60+ trades over 6+ months");
     }
     if (s.insufficient) assert.ok(s.score <= SCORE.capInsufficient);
-    else if (s.failsLock || s.failsMultipleTesting) assert.ok(s.score <= SCORE.capUnproven);
+    else if (s.failsRecent || s.failsMultipleTesting) assert.ok(s.score <= SCORE.capUnproven);
   }
   assert.ok(champions > 0, "the generator reaches the top tier, so the property is not vacuous");
+});
+
+test("a champion-candidate needs 60 trades over 6 months even where the other gates are met", () => {
+  const perfect: ScoreInput = {
+    ...BEST,
+    n: 100,
+    months: 8,
+    tMonth: 6,
+    pMonth: 0,
+    yearsPositive: 4,
+    crossPositive: 35,
+    pBonferroni: 0.01,
+    qFdr: 0.02,
+  };
+  assert.equal(scoreRow(perfect).tier, "champion-candidate");
+  assert.notEqual(scoreRow({ ...perfect, months: 5 }).tier, "champion-candidate", "five months");
+  assert.notEqual(scoreRow({ ...perfect, n: 59, kind: "other" }).tier, "champion-candidate", "59 trades");
+});
+
+test("a reject needs a real record: 30 trades over 3 months, not a short bad run", () => {
+  const losing: ScoreInput = { ...LOSER, n: 30, months: 3, recentN: 15 };
+  assert.equal(scoreRow(losing).tier, "reject");
+  assert.equal(scoreRow({ ...losing, n: 29 }).tier, "unproven");
+  assert.equal(scoreRow({ ...losing, months: 2 }).tier, "unproven");
+});
+
+test("confidence depends on how much record there is: a short champion-candidate is never Moderate", () => {
+  const champ: ScoreInput = {
+    ...BEST,
+    n: 100,
+    months: 8,
+    tMonth: 6,
+    pMonth: 0,
+    yearsPositive: 4,
+    crossPositive: 35,
+    pBonferroni: 0.01,
+    qFdr: 0.02,
+  };
+  assert.equal(scoreRow(champ).tier, "champion-candidate");
+  assert.equal(scoreRow(champ).confidence, "Low (a short record)");
+  assert.equal(scoreRow({ ...champ, n: 300, months: 14 }).confidence, "Moderate");
+  assert.equal(scoreRow({ ...champ, n: 300, months: 8 }).confidence, "Low (a short record)");
+  const short = scoreRow({ ...LOSER, n: 30, months: 3, recentN: 15, tMonth: -5 });
+  assert.equal(
+    short.confidence,
+    "Low (a short record) that it loses",
+    "a big t on a short record is not High",
+  );
 });
 
 test("the score is deterministic: the same row gives the same answer", () => {

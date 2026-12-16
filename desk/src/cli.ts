@@ -179,7 +179,7 @@ import {
 } from "./lab/league.ts";
 import { gateOn, updateGate } from "./lab/moodGate.ts";
 import { testRule } from "./lab/ruleTest.ts";
-import { lastScoreboard, safeScoreboard, scoreboardOn } from "./lab/scoreboardRound.ts";
+import { safeScoreboard, scoreboardOn } from "./lab/scoreboardRound.ts";
 import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
 import {
@@ -216,7 +216,7 @@ import {
   monthCardText,
 } from "./report/monthCard.ts";
 import { moodReport, moodReportLines } from "./report/moods.ts";
-import { appScoreboard, scoreboardFailedLines, scoreboardLines } from "./report/scoreboard.ts";
+import { scoreboardFailedLines, scoreboardFeed, scoreboardLines } from "./report/scoreboard.ts";
 import type { Review } from "./report/tradeScore.ts";
 import { backfillMoods, moodHistoryStart, moodLine, moodToday, moodWords } from "./risk/mood.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
@@ -575,10 +575,7 @@ async function main(): Promise<number> {
                   .map((l) => l.slice(2)),
               };
             })(),
-            scoreboard: (() => {
-              const latest = scoreboardOn(config) ? lastScoreboard(ledger) : null;
-              return latest ? appScoreboard(latest) : null;
-            })(),
+            scoreboard: scoreboardFeed(ledger, config),
             swingIds,
             monthCard: (() => {
               try {

@@ -1,33 +1,47 @@
 import { MOONSHOT_NAME } from "../core/buckets.ts";
 import type { Ledger, ScoreboardRow } from "../core/db.ts";
 import type { DeskConfig, Recipe } from "../core/types.ts";
-import { markUpgrade, nextUpgrade, upgradeDue } from "../flow/cadence.ts";
+import { nextAfter } from "../flow/cadence.ts";
 import { lastLeagueTable } from "./league.ts";
 import { TIERS, type Tier } from "./scoreboard.ts";
 import { type Cell, ledgerCells } from "./scoreboardCells.ts";
-import { type SizeOutput, wouldSize } from "./scoreboardSize.ts";
+import { loserGap, type SizeOutput, wouldSize } from "./scoreboardSize.ts";
 
 /**
  * The scoreboard's weekly round, in shadow. It reads the desk's own forward record (lab/scoreboardCells.ts)
  * and the league's own hold-out replay, scores every strategy x asset class x market mood cell, and writes:
  *
  * - the `scoreboard` table (every cell, every week it ran);
- * - each strategy's tier in force, which changes at most once per UPGRADE_DAYS (flow/cadence.ts, one key
- *   per strategy) and moves up at most one rank a month; the fresh tier is shown beside it every week,
- *   with the date a change could take effect;
- * - the size the allocation rule would give each strategy (lab/scoreboardSize.ts);
+ * - each strategy's tier in force. A strategy's first scoring is held at "unproven" whatever the evidence
+ *   says, and a tier then moves UP at most one rank per UPGRADE_DAYS (flow/cadence.ts, one key per
+ *   strategy, `scoreboard:upgrade:<strategy>`). A tier moves DOWN at the next weekly review: a move that
+ *   reduces risk is never delayed, and it restarts the wait for the next move up. The fresh tier is shown
+ *   beside it every week, with the date a move up could take effect;
+ * - the size the allocation rule would give each strategy (lab/scoreboardSize.ts), with the first date its
+ *   loser rule was met kept under `scoreboard:losers`;
  * - `scoreboard:latest`, the summary the weekly report and the phone app read.
  *
- * It writes only those keys and that table. Nothing it writes is read by the Risk Desk, the alerts, the
- * tickets or the grading: shadow mode. It fails neutral: an error here is caught by the caller and the
- * report says sizes stay at base.
+ * Weekly looks add to the multiple-testing count (the number of days the table has been saved), and the
+ * first-scoring hold plus the 28-day wait mean a tier cannot rise on one lucky week.
+ *
+ * It writes only those keys and that table, all in one transaction: the rows, the tiers and the pacing
+ * dates are saved together. Nothing it writes is read by the Risk Desk, the alerts, the tickets or the
+ * grading: shadow mode. A rerun on the same day gives the same tiers and reports the same changes. It
+ * fails neutral: an error here is caught by the caller and the report says sizes stay at base.
  */
 
 export const BOARD_STATE = {
   tiers: "scoreboard:tiers",
   changes: "scoreboard:changes",
   latest: "scoreboard:latest",
+  /** The first day each strategy's loser rule was met, while it stays met. */
+  losers: "scoreboard:losers",
 } as const;
+
+/** Where a strategy's last tier change is kept for the 28-day pacing. */
+export const paceKey = (strategy: string) => `scoreboard:upgrade:${strategy}`;
+/** The key the pacing date used before it moved under the scoreboard: prefix; read once, then moved. */
+const oldPaceKey = (strategy: string) => `upgrade:scoreboard:${strategy}`;
 
 /** The most tier changes kept in the ledger. */
 const KEEP_CHANGES = 200;
@@ -55,11 +69,11 @@ export interface StrategyState {
   classes: string[];
   /** Under the minimum number of graded trades: no score. */
   tooFew: boolean;
-  /** This week's tier from the evidence, before the monthly pacing. */
+  /** This week's tier from the evidence, before the pacing. */
   tier: Tier | null;
   tierInForce: Tier | null;
   tierSince: string | null;
-  /** The tier the evidence points to now, when it differs, and the first day it may take effect. */
+  /** The next rank up the evidence points to, and the first day it may take effect. */
   pending: { tier: Tier; on: string } | null;
   score: number | null;
   scoreRaw: number | null;
@@ -69,6 +83,8 @@ export interface StrategyState {
   avgR: number | null;
   floor: number | null;
   cumR: number;
+  /** Ideas with a random same-sector peer: the (alerted-only) population of the random-entry share. */
+  randomN?: number;
   /** The league's own hold-out replay of this strategy (lab/league.ts), where it ran one. */
   replay: { trades: number; avgR: number | null; dsr: number | null } | null;
   size: SizeOutput;
@@ -78,10 +94,10 @@ export interface ScoreboardSummary {
   asOf: string;
   mode: "shadow";
   states: StrategyState[];
-  /** The tier changes that took effect this run. */
+  /** The tier changes that took effect today (a rerun on the same day lists the same ones). */
   changes: ScoreboardChange[];
   cells: { scored: number; tooFew: number };
-  /** The first day a tier could change for any strategy. */
+  /** The first day a tier waiting to move up could do so, or null when none is waiting. */
   nextStepDate: string | null;
 }
 
@@ -110,9 +126,6 @@ function nameOf(strategy: string, recipes: readonly Recipe[]): string {
   return recipes.find((r) => r.id === strategy)?.name ?? strategy;
 }
 
-/** The pacing key for one strategy's tier (flow/cadence.ts keeps its last change under it). */
-const cadenceKey = (strategy: string) => `scoreboard:${strategy}`;
-
 export function runScoreboard(opts: {
   ledger: Ledger;
   recipes: readonly Recipe[];
@@ -122,8 +135,11 @@ export function runScoreboard(opts: {
 }): ScoreboardSummary {
   const { ledger, recipes, config, today } = opts;
   const at = (opts.now ?? new Date()).toISOString();
-  const cells = ledgerCells(ledger, config);
+  // Today's look counts, however many times today's run is repeated.
+  const cells = ledgerCells(ledger, config, ledger.scoreboardLooksBefore(today) + 1);
   const inForce = tiersInForce(ledger);
+  const losers = readJson<Record<string, string>>(ledger, BOARD_STATE.losers, {});
+  const previous = lastScoreboard(ledger);
   const replayByRecipe = new Map(
     (lastLeagueTable(ledger)?.rows ?? []).map((r) => [
       r.recipeId,
@@ -134,6 +150,11 @@ export function runScoreboard(opts: {
   const changes: ScoreboardChange[] = [];
   const states: StrategyState[] = [];
   const rows: ScoreboardRow[] = [];
+  // Pacing dates are read from the ledger (or the old key) and written with the tiers, never before them.
+  const paced = new Map<string, string>();
+  const staleKeys: string[] = [];
+  const lastChange = (strategy: string): string | null =>
+    paced.get(strategy) ?? ledger.getState(paceKey(strategy)) ?? ledger.getState(oldPaceKey(strategy));
 
   for (const total of cells.filter((c) => c.level === "strategy")) {
     const strategy = total.strategy;
@@ -142,45 +163,69 @@ export function runScoreboard(opts: {
     const fresh = total.score?.tier ?? null;
     let held = inForce[strategy] ?? null;
     let pending: StrategyState["pending"] = null;
+    const old = ledger.getState(oldPaceKey(strategy));
+    if (old !== null) {
+      // The pacing date moved under the scoreboard's own prefix: carry it over once.
+      if (ledger.getState(paceKey(strategy)) === null) paced.set(strategy, old);
+      staleKeys.push(oldPaceKey(strategy));
+    }
+    const record = `${total.stats.n} graded trades, ${total.score?.capReason ?? "no cap"}`;
     if (fresh !== null) {
       if (held === null) {
-        // First month with enough trades: the tier takes effect, and its monthly wait starts.
-        held = { tier: fresh, since: today };
+        // First scoring: held at unproven whatever the evidence says, and its wait starts.
+        held = { tier: "unproven", since: today };
         inForce[strategy] = held;
-        markUpgrade(ledger, cadenceKey(strategy), today);
+        paced.set(strategy, today);
         changes.push({
           at,
           strategy,
           name,
           from: null,
-          to: fresh,
-          reason: `first scored with ${total.stats.n} graded trades`,
+          to: "unproven",
+          reason: `first scored with ${total.stats.n} graded trades; a new strategy starts at unproven, the evidence says ${fresh}`,
         });
-      } else if (held.tier !== fresh) {
-        // Up one rank a month; down as far as the evidence says, at the monthly date.
-        const target: Tier =
-          rankOf(fresh) < rankOf(held.tier) ? (TIERS[rankOf(held.tier) - 1] as Tier) : fresh;
-        if (upgradeDue(ledger, cadenceKey(strategy), today)) {
-          changes.push({
-            at,
-            strategy,
-            name,
-            from: held.tier,
-            to: target,
-            reason: `${total.stats.n} graded trades, ${total.score?.capReason ?? "no cap"}; the evidence says ${fresh}`,
-          });
-          held = { tier: target, since: today };
-          inForce[strategy] = held;
-          markUpgrade(ledger, cadenceKey(strategy), today);
-          if (target !== fresh)
-            pending = { tier: fresh, on: nextUpgrade(ledger, cadenceKey(strategy), today) };
-        } else pending = { tier: target, on: nextUpgrade(ledger, cadenceKey(strategy), today) };
+      } else if (rankOf(fresh) > rankOf(held.tier)) {
+        // A fall takes effect at this weekly review and restarts the wait for any move up.
+        changes.push({
+          at,
+          strategy,
+          name,
+          from: held.tier,
+          to: fresh,
+          reason: `${record}; the evidence says ${fresh}`,
+        });
+        held = { tier: fresh, since: today };
+        inForce[strategy] = held;
+        paced.set(strategy, today);
+      } else if (rankOf(fresh) < rankOf(held.tier) && nextAfter(lastChange(strategy), today) <= today) {
+        // Up one rank, and only once per UPGRADE_DAYS.
+        const target = TIERS[rankOf(held.tier) - 1] as Tier;
+        changes.push({
+          at,
+          strategy,
+          name,
+          from: held.tier,
+          to: target,
+          reason: `${record}; the evidence says ${fresh}`,
+        });
+        held = { tier: target, since: today };
+        inForce[strategy] = held;
+        paced.set(strategy, today);
       }
+      if (held.tier !== fresh)
+        pending = {
+          tier: TIERS[rankOf(held.tier) - 1] as Tier,
+          on: nextAfter(lastChange(strategy), today),
+        };
     }
     const replay = replayByRecipe.get(strategy) ?? null;
+    // The day the loser rule was first met, kept while it stays met: the second step waits 28 days from it.
+    if (held?.tier === "reject" && loserGap(total.stats) === null) losers[strategy] ??= today;
+    else delete losers[strategy];
     const size = wouldSize({
       tier: held?.tier ?? null,
-      tierSince: held?.since ?? null,
+      freshTier: fresh,
+      loserSince: losers[strategy] ?? null,
       today,
       forward: total.stats,
       dsr: total.dsr,
@@ -204,6 +249,7 @@ export function runScoreboard(opts: {
       avgR: total.stats.avgR,
       floor: total.stats.floor,
       cumR: total.stats.cumR,
+      randomN: total.stats.randomN,
       replay,
       size,
     });
@@ -211,25 +257,28 @@ export function runScoreboard(opts: {
   }
 
   const scored = cells.filter((c) => !c.tooFew).length;
-  const dates = states
-    .filter((s) => s.tierInForce !== null)
-    .map((s) => s.pending?.on ?? nextUpgrade(ledger, cadenceKey(s.strategy), today));
+  const dates = states.filter((s) => s.pending).map((s) => (s.pending as { on: string }).on);
+  // A rerun on the same day reports the changes the first run made, plus any new one.
+  const carried = previous?.asOf === today ? previous.changes : [];
   const summary: ScoreboardSummary = {
     asOf: today,
     mode: "shadow",
     states,
-    changes,
+    changes: [...carried, ...changes],
     cells: { scored, tooFew: cells.length - scored },
     nextStepDate: dates.length ? ([...dates].sort()[0] as string) : null,
   };
-  ledger.saveScoreboard(today, rows);
-  ledger.setState(BOARD_STATE.tiers, JSON.stringify(inForce));
+  const writes: Record<string, string> = {
+    [BOARD_STATE.tiers]: JSON.stringify(inForce),
+    [BOARD_STATE.losers]: JSON.stringify(losers),
+    [BOARD_STATE.latest]: JSON.stringify(summary),
+  };
   if (changes.length)
-    ledger.setState(
-      BOARD_STATE.changes,
-      JSON.stringify([...scoreboardChanges(ledger), ...changes].slice(-KEEP_CHANGES)),
+    writes[BOARD_STATE.changes] = JSON.stringify(
+      [...scoreboardChanges(ledger), ...changes].slice(-KEEP_CHANGES),
     );
-  ledger.setState(BOARD_STATE.latest, JSON.stringify(summary));
+  for (const [strategy, day] of paced) writes[paceKey(strategy)] = day;
+  ledger.saveScoreboard(today, rows, writes, staleKeys);
   return summary;
 }
 

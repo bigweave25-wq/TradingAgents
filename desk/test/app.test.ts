@@ -272,7 +272,7 @@ test("the scoreboard card in the app feed is aggregates only and null until the 
     pending: null,
     score: 30,
     scoreRaw: 41,
-    confidence: "Very low (failed the lock box)",
+    confidence: "Very low (failed the recent-half check)",
     capReason: null,
     n: 22,
     avgR: 0.1,

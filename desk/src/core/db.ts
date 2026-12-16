@@ -829,11 +829,19 @@ export class Ledger {
 
   /**
    * Saves a week's scoreboard. A rerun of the same day replaces that day's rows, so the weekly job can be
-   * run twice without doubling anything.
+   * run twice without doubling anything. `writes` and `deletes` are state keys set and removed in the same
+   * transaction, so the rows, the tiers in force and their pacing dates are saved together or not at all.
    */
-  saveScoreboard(asOf: string, rows: readonly ScoreboardRow[]): void {
+  saveScoreboard(
+    asOf: string,
+    rows: readonly ScoreboardRow[],
+    writes: Readonly<Record<string, string>> = {},
+    deletes: readonly string[] = [],
+  ): void {
     this.db.exec("BEGIN");
     try {
+      for (const [key, value] of Object.entries(writes)) this.setState(key, value);
+      for (const key of deletes) this.deleteState(key);
       this.db.prepare("DELETE FROM scoreboard WHERE as_of = ?").run(asOf);
       const insert = this.db.prepare(
         `INSERT INTO scoreboard (as_of, strategy, asset_class, mood, name, n, avg_r, win_rate, floor_r, t, cum_r,
@@ -869,6 +877,12 @@ export class Ledger {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /** How many distinct days the scoreboard was saved before `day`: the weekly looks already taken. */
+  scoreboardLooksBefore(day: string): number {
+    const row = this.db.prepare("SELECT COUNT(DISTINCT as_of) AS n FROM scoreboard WHERE as_of < ?").get(day);
+    return Number(row?.n ?? 0);
   }
 
   /** The newest saved scoreboard, every cell, strategy roll-ups first. */

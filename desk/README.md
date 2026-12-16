@@ -827,33 +827,73 @@ the weekly report says it could not run, and every size stays at base.
   formula is `quant@v1`, `quant@v2`, and so on. The league's own hold-out replay (`league:table`) is read
   beside it. Nothing comes from a file outside the ledger. A cell with under 15 graded trades says "too
   few" and gets no score.
-- **The score** (`src/lab/scoreboard.ts`), 0 to 100, ten visible parts: the unseen average R after costs
-  (20, as a month-clustered t out of 3), the lock box (20, by trades out of 30), the bootstrap p (8), the
-  random-entry share (7), the multiple-testing correction (5), stable across years (10), stable across the
-  strategy's other cells (10), drawdown (5), sample size (5) and surviving double costs (10). Caps: a failed
-  lock box or a failed correction holds the score at 40 ("unproven"), too few trades at 20. For the
-  desk's cells the "unseen" trades are the cell's forward trades and the lock box is their newer half by
-  date, which shares no trade with the older one; the correction counts every variant in the trial ledger
-  plus every cell tested. Tiers: champion-candidate (passes the lock box and the correction, raw 60+),
-  promising, unproven and reject. The weights and caps are frozen; a change to one waits a month.
-- **Pacing**. The tier in force for a strategy changes at most once per 28 days (`flow/cadence.ts`, one key
-  per strategy) and moves up one rank at a time; a tier the evidence already points to waits for its date,
-  and the weekly report says which ("would move X from unproven to promising on 2027-01-13").
+- **The two halves, and what they are not.** A cell's trades are cut in two by date. The walk-forward
+  part reads the **older half** only and the **recent-half check** reads the **newer half** only, so the
+  two share no trade. **This is not a held-out lock box.** Nothing was sealed away: the desk saw both
+  halves as they happened, and the older half is not "tuned on" either, because nothing is tuned on the
+  desk's own ideas here. What the check does say is that the newer half has to agree with the older one:
+  a record that only worked early does not pass. (The strategy lab's lock box, a sealed replay window, is
+  a different thing and lives in `src/lab/lab.ts`.) The headline p and the t cover the whole record.
+- **The score** (`src/lab/scoreboard.ts`), 0 to 100, ten visible parts: the older half's average R after
+  costs (20, as a month-clustered t out of 3), the recent half (20, by trades out of 30), the month-clustered
+  p (8), the random-entry share (7), the multiple-testing correction (5), stable across years (10), stable
+  across the strategy's other cells (10), drawdown (5), sample size (5) and surviving double costs (10).
+  Caps: a failed recent-half check (a positive average over 30+ trades in the newer half, 15+ for crypto
+  and futures) or a failed correction holds the score at 40 ("unproven"); too few trades holds it at 20
+  (stock cells need 100 trades, crypto and futures cells 50). A **champion-candidate** also needs 60+
+  trades over 6+ months; a **reject** needs 30+ trades over 3+ months. Tiers: champion-candidate,
+  promising, unproven and reject. Confidence is worded from how much record there is: a champion-candidate
+  with under 200 trades or 12 months is "Low (a short record)", never "Moderate". The weights and caps are
+  frozen; a change to one waits a month. Reports rank and headline by the **capped** score; the raw points
+  before the cap are shown only beside it.
+- **Why a p of 0.001 from a few months is not believed.** The headline p comes from Student's t with
+  months - 1 degrees of freedom on the month-clustered average, which stays large when there are two or
+  three months. The month-block bootstrap is shown beside it for reference, scores nothing, and returns
+  nothing under 6 month blocks (resampling two or three blocks can only give extreme answers).
+- **Counting every try.** The correction counts the variants in the trial ledger, but never fewer than
+  1000 (a frozen floor for the research search that left no rows), plus one for every weekly look at the
+  record so far, plus every cell tested. Bonferroni uses all of that and holds whatever the dependence.
+  The false-discovery q (Benjamini-Hochberg) is worked out over one test per strategy only, because the
+  asset class and mood cells re-use a strategy's own trades and would count one result several times; those
+  cells have a Bonferroni p and no q. The weekly looks are counted rather than waved away: a tier cannot
+  rise on one lucky week anyway (below), and each look adds to the count.
+- **Random entries cover alerted ideas only.** Only alerted ideas are given a random same-sector peer (the
+  yardsticks, `src/lab/benchmarks.ts`), so the random-entry share describes that subset, with its own count
+  kept in the stats (`randomN`), while the other numbers cover every graded idea in the cell. The share is
+  worked out only with 10+ ideas that have a peer and 6+ months, and is not mixed into the average. The
+  old average-above-random penalties were never fed and have been removed.
+- **Pacing.** A strategy's first scoring is held at **unproven** whatever the evidence says (it never goes
+  straight to champion-candidate or to reject). A tier then moves **up** at most one rank per 28 days
+  (`flow/cadence.ts`, kept under `scoreboard:upgrade:<strategy>`, and an older `upgrade:scoreboard:<strategy>`
+  key is carried over once). A tier moves **down** at the next weekly review, with no wait: a move that
+  cuts risk is never delayed, and a fall restarts the wait for the next rise. The weekly report says which
+  moves are waiting ("would move X from unproven to promising on 2027-01-13"). The pacing dates, the tiers
+  and the table rows are written in one transaction, and running the round twice on the same day gives the
+  same tiers and reports the same changes.
 - **The allocation rule, as a "would size" value** (`src/lab/scoreboardSize.ts`). Per strategy, the size
   multiplier it would get, written to the `scoreboard` table and the weekly report and applied nowhere.
   The default is 1.0 (base size); unproven and promising strategies stay there. It only subtracts until a
   strategy has earned more: a **clear loser** (tier reject, 30+ trades over 3+ months, a one-sided t at
-  5%, and both the older and newer halves below zero) would go to 0.5 at the monthly review that finds it
-  and to 0 at the next. Above 1.0 needs a champion-candidate with a forward record that clears every gate
-  (60+ trades over 6+ months, a positive floor, drawdown under 12R, deflated Sharpe 0.95, the league's
-  replay agreeing) and then only 1.25. The drawdown halt forces 1.0. No strategy is near that today.
+  5%, and both the older and newer halves below zero) would go to 0.5 on the day that rule is first met
+  (the date is stored under `scoreboard:losers`) and to 0 only 28 days after that day, so a tier that has
+  been reject for a long time does not skip the half-size step. A size above 1.0 needs the tier in force
+  AND this week's tier to be champion-candidate, with a forward record that clears every gate (60+ trades
+  over 6+ months, a positive floor, drawdown under 12R, deflated Sharpe 0.95, the league's replay
+  agreeing), and then only 1.25. The drawdown halt forces 1.0. No strategy is near that today.
 - **The weekly block** (`src/report/scoreboard.ts`, at most 25 lines): strategies scored and too few, tier
-  counts, the top 5 and bottom 5 by evidence, what changed this week, tier changes waiting for a date, the
-  would-size values and the next date a tier may change. It says "No strategy has a proven edge" until a
-  champion-candidate is in force, and then still calls it a candidate.
+  counts, the top 5 and bottom 5 by capped score, what changed this week, tier moves waiting for a date,
+  the would-size values, the next date a tier may move up and why the best is capped. When the block is
+  long the ranking is shortened first; the would-size, next-date and capped-why lines are never cut. It
+  says "No strategy has a proven edge" until a champion-candidate is in force, and then still calls it a
+  candidate.
 - **The phone app** shows a Strategy scoreboard card under Market mood: tier counts, up to five strategies
   with tier, score and confidence, the clear losers and the next date, with the line "Ranked in shadow; no
-  money is moved by this score." The card is aggregates only: no ticker, fill, level or chat id.
+  money is moved by this score." The card is aggregates only: no ticker, fill, level or chat id. The feed
+  gets it from `scoreboardFeed` in `src/report/scoreboard.ts`, and a test builds the feed that way.
+- **Shadow, enforced by tests.** A test dumps every table in the ledger and every state key outside
+  `scoreboard:` before and after a round and requires them to be identical; another checks that nothing
+  under `src/risk`, `src/exec`, `src/notify`, `src/flow`, `src/engine`, `src/agents`, `src/data` or
+  `broker/` imports a scoreboard module or reads a `scoreboard:` key.
 - **Not built.** Anything that applies the multiplier (no code path reaches `riskDesk.ts`, `exec/` or the
   broker), the 1.5 step (it needs a second year to agree), and trial sleeves and the kill rule for new
   ideas (nothing new is sized from the scoreboard).

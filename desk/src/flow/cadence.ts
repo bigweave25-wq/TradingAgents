@@ -18,6 +18,13 @@ function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** The first day something last changed on `last` (or never: null) may change again. */
+export function nextAfter(last: string | null, today: string): string {
+  if (!last) return today;
+  const next = addDays(last, UPGRADE_DAYS);
+  return next > today ? next : today;
+}
+
 /** When `what` last changed (YYYY-MM-DD), or null if never. */
 export function lastUpgrade(ledger: Ledger, what: string): string | null {
   return ledger.getState(key(what));
@@ -25,10 +32,7 @@ export function lastUpgrade(ledger: Ledger, what: string): string | null {
 
 /** The first day `what` may change again. */
 export function nextUpgrade(ledger: Ledger, what: string, today: string): string {
-  const last = lastUpgrade(ledger, what);
-  if (!last) return today;
-  const next = addDays(last, UPGRADE_DAYS);
-  return next > today ? next : today;
+  return nextAfter(lastUpgrade(ledger, what), today);
 }
 
 /** May `what` change today? */
