@@ -64,6 +64,7 @@ test("the swing ticket is a bracket to type in by hand: stop-limit for one day, 
   };
   const t = swingTicket(p, 21, 3);
   assert.match(t, /Entry: Stop limit, Day, Mon, Apr 1 only\. Stop \$10\.00, limit \$10\.20/);
+  assert.match(t, /Cancel it if it opens above \$10\.20/, "a gap past the range is expired on paper");
   assert.match(t, /Stop loss: Sell 21 at \$9\.50 \(stop, GTC\)/);
   assert.match(t, /Sell 10 at \$11\.60 \(2\.0R\) and 11 at \$13\.00 \(4\.0R\), limit, GTC/);
   assert.match(t, /Valid until: the close of Wed, Apr 3 \(session 3\)/);

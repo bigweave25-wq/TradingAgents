@@ -424,7 +424,7 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 
 ## Your own trades, the self-review and the lessons page
 
-- **Copy-ready order.** Every alert ends with an order ticket to copy into your own app by hand: symbol, side, quantity, a stop-limit entry (stop at the near end of the range, limit at the far end, so it fills the way the paper engine does), the stop, and both targets. The desk places, changes and cancels nothing, anywhere.
+- **Copy-ready order.** Every alert ends with an order ticket to copy into your own app by hand: symbol, side, quantity, a stop-limit entry (stop at the near end of the range, limit at the far end), the stop, and both targets. A stop-limit can still fill later in the day after a gap past the far end; the paper engine counts that day as expired, so the ticket says to cancel it if the stock opens past the far end. The desk places, changes and cancels nothing, anywhere.
 - **Real vs paper.** After you tap Paper trade it, reply to the "Your fill" question with your entry and exit. Send `/scorecard` to the bot for your results beside the paper results on the same alerts. It stays in your chat: Actions logs show only how many taps and replies were handled. Broker API keys for individual accounts can trade as well as read, so the desk holds none and the log is by hand.
 - **Self-review.** After each grading the desk checks its own record. A champion whose last 20 graded ideas average below zero is benched (its ideas are graded in shadow, never alerted) until that average is back above zero. A champion more than two standard errors below its backtest is flagged. A challenger with 30+ graded ideas, a cautious floor above zero and a better record than the champion is flagged as a candidate. Only the league promotes (below), from the same kind of forward record; no recipe file is edited. Each change goes to Telegram once.
 - **Lessons learned.** `desk/lessons.json` lists what has gone wrong for other trading bots and backtests, with sources, and what the desk does about each. The dashboard publishes it as `lessons.html`.
@@ -665,7 +665,8 @@ on the day's finished bar, so an idea reaches your phone after the close (about 
 with the Paper trade it, Pass and Kill switch buttons. Each comes with a bracket ticket to type into
 your own app; the desk places nothing:
 
-- **Entry:** stop-limit, good for the next session only. Not filled that day: cancel it.
+- **Entry:** stop-limit, good for the next session only. Cancel it if the stock opens past the far end
+  of the range, or if it is not filled that day.
 - **Stop:** GTC, placed once the entry fills. **Targets:** half at 2R, half at 4R, limit, GTC.
 - **Valid until:** the close of the last session of the hold; whatever is left is closed then.
 
@@ -705,9 +706,11 @@ half-size step and the 50% pause, the day-trade and intraday-margin checks),
 wash-sale tracking across brokers, and the Webull adapter with split routing.
 Nothing else is exempt, and the exemption never loosens a limit.
 
-- **Top-pick bracket.** The top pick's alert carries an entry limit, a
-  take-profit limit and a stop to type into your broker before 7:30 AM MT.
-  Text only.
+- **Top-pick bracket.** The top pick's alert carries a stop-limit entry (stop
+  at the near end of the range, limit at the far end), a take-profit limit
+  and a stop to type into your broker before 7:30 AM MT. Cancel it if the
+  stock opens past the far end. Plans that enter at the open or on a pullback
+  get no bracket. Text only.
 - **Harsher paper costs.** Paper trades pay the lab's harsh costs, plus more
   for gaps of 3% or more and floats of 50M shares or less.
 - **Your fills in the money gate.** `/scorecard` on Telegram counts your

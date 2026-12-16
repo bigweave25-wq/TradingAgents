@@ -172,7 +172,8 @@ const usd = (x: number) => `$${x.toFixed(2)}`;
 
 /**
  * The bracket ticket to type into your own app. The entry is a stop-limit good for the next session
- * only, so a hand-placed order fills as the paper grade does. Stop and targets are good-till-cancelled
+ * only. It says to cancel it after a gap past the far end, which the paper grade counts as expired (a
+ * working stop-limit could still fill on a pullback that day). Stop and targets are good-till-cancelled
  * because the trade is held overnight; whatever is left is sold at the close of the last session.
  */
 export function swingTicket(p: Proposal, shares: number, holdDays: number): string {
@@ -197,7 +198,7 @@ export function swingTicket(p: Proposal, shares: number, holdDays: number): stri
     `Symbol: ${p.symbol}`,
     `Side: ${long ? "Buy" : "Sell short"}`,
     `Quantity: ${shares}`,
-    `Entry: Stop limit, Day, ${dayLabel(first)} only. Stop ${usd(near)}, limit ${usd(far)}. Not filled that day: cancel it.`,
+    `Entry: Stop limit, Day, ${dayLabel(first)} only. Stop ${usd(near)}, limit ${usd(far)}. Cancel it if it opens ${long ? "above" : "below"} ${usd(far)}, or if it is not filled that day.`,
     `Stop loss: ${exit} ${shares} at ${usd(p.stop)} (stop, GTC), placed once the entry fills.`,
     `Targets: ${targets}`,
     `Valid until: the close of ${dayLabel(last)} (session ${holdDays}). Whatever is left then, ${long ? "sell it" : "buy it back"} at the close and cancel the rest.`,

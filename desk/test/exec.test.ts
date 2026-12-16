@@ -86,6 +86,7 @@ test("the copy-ready ticket lists symbol, side, size, stop-limit entry, stop and
       "Side: Buy",
       "Quantity: 25",
       "Order type: Stop limit, Day. Stop $100.00, limit $101.00",
+      "Cancel it if it opens above $101.00: the paper record counts that day as expired.",
       "Stop loss: Sell 25 at $99.00 (stop, Day)",
       "Target: Sell 12 at $105.00 and 13 at $107.00 (limit, Day)",
       "Out by: 1:45 PM MT. Cancel whatever is left and close the position.",
@@ -94,6 +95,7 @@ test("the copy-ready ticket lists symbol, side, size, stop-limit entry, stop and
   const short = copyTicket(buildTicket({ ...IDEA, side: "short" }, 10, CONFIG, T0));
   assert.match(short, /Side: Sell short\n.*\nOrder type: Stop limit, Day\. Stop \$101\.00, limit \$100\.00/);
   assert.match(short, /Buy to cover 5 at/);
+  assert.match(short, /Cancel it if it opens below \$100\.00/, "a short's gap is downward");
   assert.match(copyTicket(buildTicket(IDEA, 0, CONFIG, T0)), /size is 0 shares/);
   assert.equal(copyTicket(buildTicket(IDEA, 1, CONFIG, T0)).includes("Sell 1 at $107.00"), true);
 });

@@ -61,16 +61,22 @@ test("the freeze counts trading days with an on-time morning scan", () => {
 
 // --- 2. Workday bracket on the top pick ---
 
-test("the top pick carries a bracket to enter by hand before 7:30 MT", () => {
+test("the top pick carries a stop-limit bracket to enter by hand before 7:30 MT", () => {
   assert.deepEqual(bracketLines(P, 40), [
     "🕖 <b>Set before 7:30 AM MT</b> (bracket, Day):",
-    "BUY 40 LIMIT $100.00 · take profit SELL LIMIT $110.00 · stop loss SELL STOP $95.00",
+    "BUY 40 STOP LIMIT · stop $99.00 · limit $100.00 · take profit SELL LIMIT $110.00 · stop loss SELL STOP $95.00",
+    "Cancel it if it opens above $100.00.",
   ]);
   const short = bracketLines({ ...P, side: "short", stop: 105, target1: 90 }, 10);
   assert.match(
     short[1] ?? "",
-    /SELL SHORT 10 LIMIT \$99\.00 · take profit BUY LIMIT \$90\.00 · stop loss BUY STOP \$105\.00/,
+    /SELL SHORT 10 STOP LIMIT · stop \$100\.00 · limit \$99\.00 · take profit BUY LIMIT \$90\.00 · stop loss BUY STOP \$105\.00/,
   );
+  assert.equal(short[2], "Cancel it if it opens below $99.00.");
+  // No resting buy limit: it would fill on a gap down through the stop, which the paper grade calls no fill.
+  assert.doesNotMatch(bracketLines(P, 40).join("\n"), /BUY 40 LIMIT/);
+  assert.deepEqual(bracketLines({ ...P, anchor: "open" }, 40), [], "open-anchored plans get no bracket");
+  assert.deepEqual(bracketLines({ ...P, anchor: "pullback" }, 40), [], "pullback plans get no bracket");
   const caption = alertCaption({ p: P, score: 8, top: true, bracket: { shares: 40 } });
   assert.match(caption, /Set before 7:30 AM MT/);
   assert.ok(caption.length <= 1024);
