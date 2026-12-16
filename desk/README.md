@@ -675,7 +675,8 @@ your own app; the desk places nothing:
 - **Valid until:** the close of the last session of the hold; whatever is left is closed then.
 
 Overnight limits: half the usual risk per trade, no position over 20% of the account, at most 3 swing
-trades open, no stock that reports earnings inside the hold, no longs while SPY is under its average,
+trades open, no stock that reports earnings inside the hold, no swing longs at all unless SPY's trend
+is up (day trades may still take one long a day, at half size),
 and every desk-wide stop (kill switch, drawdown halt, daily and weekly stops) still applies. A gap can
 open past the stop; the paper grade exits at that open, so a loss can be more than 1R.
 

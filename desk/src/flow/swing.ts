@@ -6,7 +6,7 @@ import { estimatedEarnings, loadCatalysts } from "../data/catalysts.ts";
 import { holdBlackout } from "../data/earnings.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
-import { regimeOn, regimeVeto } from "../risk/regime.ts";
+import { regimeOn, swingRegimeVeto } from "../risk/regime.ts";
 import { rule } from "../risk/riskDesk.ts";
 import { deskState } from "./state.ts";
 
@@ -316,8 +316,7 @@ export async function swingScan(opts: {
       swingConfig,
     );
     const reasons = [...ruling.vetoes];
-    const swingLongs = result.alerts.filter((a) => a.proposal.side === "long").length;
-    const mood = regime ? regimeVeto(proposal.side, regime, swingLongs) : null;
+    const mood = regime ? swingRegimeVeto(proposal.side, regime) : null;
     if (mood) reasons.push(mood);
     if (openSymbols.has(proposal.symbol) || sentToday.has(proposal.symbol))
       reasons.push(`${proposal.symbol} already has a swing trade on`);

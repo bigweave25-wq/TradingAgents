@@ -187,9 +187,15 @@ test("the kill switch and the market mood hold swing alerts back", async () => {
       provider: fakeProvider(data),
       now: afterClose(lastDate(data)),
     });
-    // In a downtrend a long is still allowed, one a day at half size: the trend dial leans, it doesn't ban.
-    assert.ok(moody.alerts.length <= 1, "one swing long at most while SPY is in a downtrend");
-    for (const a of moody.alerts) assert.equal(a.proposal.side, "long");
+    // No swing long at all while SPY is in a downtrend: held overnight, there is no day budget to cap it.
+    assert.equal(moody.alerts.length, 0, "no swing long while SPY is in a downtrend");
+    const turned = ledger2.proposals().filter((p) => p.side === "long");
+    assert.ok(turned.length > 0, "the longs were found, then turned down");
+    assert.ok(
+      turned.every((p) =>
+        ledger2.verdicts(p.id).some((v) => /no swing longs until the trend is up/.test(v.reason)),
+      ),
+    );
   } finally {
     ledger2.close();
   }
