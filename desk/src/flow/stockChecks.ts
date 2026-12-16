@@ -3,7 +3,7 @@
 // its last check gets a ping, inside the daily alert limit. No ping while the kill switch or the drawdown
 // halt is on; from 8:00 PM to 6:00 AM desk time a ping waits for the morning list. Paper only: nothing
 // here can trade.
-import { wallClock } from "../core/calendar.ts";
+import { sessionTradedOn, wallClock } from "../core/calendar.ts";
 import { completedBars, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Recipe } from "../core/types.ts";
@@ -134,7 +134,8 @@ export async function runStockChecks(opts: CheckOpts): Promise<CheckRun> {
       run.quiet.push(symbol);
       continue;
     }
-    const used = deskState(ledger, config, "", now).alertsToday;
+    // Today's real alerts count too: they are filed under the session they were planned from.
+    const used = deskState(ledger, config, sessionTradedOn(today), now).alertsToday;
     if (watchPingsOn(ledger, today) >= WATCH.maxPerDay || used >= config.risk.maxAlertsPerDay) {
       run.held.push(symbol);
       continue;

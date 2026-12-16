@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { Bar, Proposal } from "../src/core/types.ts";
@@ -7,10 +8,17 @@ import { PAPER_EXTRA, paperCosts } from "../src/exec/paperCosts.ts";
 import { buildTicket } from "../src/exec/ticket.ts";
 import { freezeLine, freezeStatus, onTimeDays } from "../src/flow/freeze.ts";
 import { noteTest, TEST_CAPS, testsLeft } from "../src/flow/rules.ts";
-import { blendWeights } from "../src/flow/scoring.ts";
+import { blendWeights, unsentReviews } from "../src/flow/scoring.ts";
 import { harshCosts } from "../src/lab/lab.ts";
 import { alertCaption, bracketLines, OWN_ACCOUNT_PCT_PER_TRADE } from "../src/notify/fancy.ts";
-import { lastMonth, monthCard, monthCardText, spyMonthPct } from "../src/report/monthCard.ts";
+import {
+  lastMonth,
+  markMonthCardSent,
+  monthCard,
+  monthCardSent,
+  monthCardText,
+  spyMonthPct,
+} from "../src/report/monthCard.ts";
 import { realVsPaper, scorecardText } from "../src/report/scorecard.ts";
 import { DEFAULT_WEIGHTS, FACTORS, SCORE } from "../src/report/tradeScore.ts";
 import { CONFIG } from "./helpers.ts";
@@ -70,6 +78,7 @@ test("the top pick's card writes out the ticket's own orders: a stop-limit and o
     "⚠️ 40 shares ($4,000) is the paper ticket's size, not yours: put at most 10% of your own account in one trade (10% of it divided by $100.00 a share, split between the brackets).",
     "1) BUY 20 STOP LIMIT stop $99.00 limit $100.00 · take profit SELL LIMIT $110.00 · stop loss SELL STOP $95.00",
     "2) BUY 20 STOP LIMIT stop $99.00 limit $100.00 · take profit SELL LIMIT $120.00 · stop loss SELL STOP $95.00",
+    "Cancel it if it opens above $100.00.",
     "Flat by 1:45 PM MT: cancel what's left and close.",
   ]);
   // Every number on the card is the ticket's: quantities per half, the near/far entry, both targets.
@@ -77,6 +86,7 @@ test("the top pick's card writes out the ticket's own orders: a stop-limit and o
   assert.equal((t1?.quantity ?? 0) + (t2?.quantity ?? 0), t.quantity);
   const short = buildTicket({ ...P, side: "short", stop: 105, target1: 90, target2: 85 }, 9, CONFIG, "x");
   const lines = bracketLines(short);
+  assert.equal(lines.at(-2), "Cancel it if it opens below $99.00.");
   assert.equal(
     lines[2],
     "1) SELL SHORT 4 STOP LIMIT stop $100.00 limit $99.00 · take profit BUY LIMIT $90.00 · stop loss BUY STOP $105.00",
@@ -89,6 +99,8 @@ test("the top pick's card writes out the ticket's own orders: a stop-limit and o
   const one = bracketLines(buildTicket(P, 1, CONFIG, "x"));
   assert.equal(one[0], "🕖 <b>Set before 7:30 AM MT</b> (1 bracket, Day):");
   assert.match(one[2] ?? "", /^BUY 1 STOP LIMIT .* SELL LIMIT \$120\.00/);
+  // No resting buy limit: it would fill on a gap down through the stop, which the paper grade calls no fill.
+  assert.doesNotMatch(bracketLines(t).join("\n"), /BUY \d+ LIMIT/);
   // A plan a bracket can't play gets no bracket on the card.
   assert.match(
     bracketLines(buildTicket({ ...P, anchor: "open" }, 40, CONFIG, "x"))[0] ?? "",
@@ -238,4 +250,35 @@ test("the report card splits code-only, AI-debated and top picks, against SPY", 
   assert.equal(lastMonth("2027-01-05"), "2026-12");
   assert.equal(lastMonth("2027-03-01"), "2027-02");
   assert.equal(spyMonthPct([], "2027-01"), null);
+});
+
+test("the month's card is marked sent only after the evening message carrying it went", () => {
+  const ledger = new Ledger(":memory:");
+  assert.equal(monthCardSent(ledger, "2027-01"), false);
+  markMonthCardSent(ledger, "2027-01");
+  assert.equal(monthCardSent(ledger, "2027-01"), true);
+  assert.equal(monthCardSent(ledger, "2027-02"), false);
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  const report = cli.slice(cli.indexOf("function monthReport("));
+  assert.doesNotMatch(report.slice(0, report.indexOf("\n}\n")), /setState\(key, "sent"\)|markMonthCardSent/);
+  assert.match(
+    cli,
+    /if \(sent\) \{[^}]*markReviewSent[\s\S]{0,200}markMonthCardSent\(ledger, report\.month\)/,
+  );
+});
+
+test("reviews an evening message failed to deliver are offered again for a week", () => {
+  const ledger = new Ledger(":memory:");
+  ledger.saveReview("a", "missed", { proposalId: "a", title: "A" });
+  ledger.saveReview("b", "missed", { proposalId: "b", title: "B" });
+  ledger.markReviewSent("b");
+  const now = new Date(Date.now() + 60_000);
+  assert.deepEqual(
+    unsentReviews(ledger, now).map((r) => r.proposalId),
+    ["a"],
+  );
+  assert.deepEqual(unsentReviews(ledger, now, new Set(["a"])), [], "this run's new ones aren't doubled");
+  assert.deepEqual(unsentReviews(ledger, new Date(Date.now() + 8 * 86_400_000)), [], "a week old: dropped");
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.match(cli, /const reviews = \[\.\.\.unsentReviews\(ledger/);
 });

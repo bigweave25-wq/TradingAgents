@@ -1,5 +1,5 @@
 // The desk's side of the trade score: works out and keeps each idea's pre score when it is alerted,
-// adds the post score once it is graded, refits the weights once a week, and writes the review of
+// adds the post score once it is graded, refits the weights once a month, and writes the review of
 // every outlier. The maths is in report/tradeScore.ts. Paper only: nothing here can trade.
 import { addDays } from "../core/calendar.ts";
 import type { Ledger, ProposalRow } from "../core/db.ts";
@@ -21,7 +21,8 @@ import {
   type ScoreContext,
   type Weights,
 } from "../report/tradeScore.ts";
-import { allVotes, voteRecord, voteWeights, weightedVotes } from "./debate.ts";
+import { allVotes, weightedVotes } from "./debate.ts";
+import { adoptedBook, liveWeightBook, type WeightBook, weightsIn } from "./scorecards.ts";
 
 const WEIGHTS_KEY = "score_weights";
 
@@ -31,7 +32,7 @@ interface StoredWeights {
   trades: number;
 }
 
-/** The weights in use: the last weekly fit, or the starting ones. */
+/** The weights in use: the last monthly fit, or the starting ones. */
 export function currentWeights(ledger: Ledger): StoredWeights {
   try {
     const raw = ledger.getState(WEIGHTS_KEY);
@@ -50,6 +51,7 @@ function context(
   config: DeskConfig,
   spy: readonly Bar[] | null,
   bars?: readonly Bar[] | null,
+  backfilled = false,
 ): ScoreContext {
   return {
     ideas: ledger.proposals(),
@@ -57,8 +59,16 @@ function context(
     verdicts: (id) => ledger.verdicts(id),
     votes: (() => {
       const all = allVotes(ledger);
-      const weights = voteWeights(voteRecord(ledger));
-      return (id: string) => (all[id] ? weightedVotes(all[id], weights) : null);
+      // The weights in force, in the mood each idea was made in (flow/scorecards.ts). A pre score worked
+      // out after the idea was graded counts every vote once: those weights were learned partly from the
+      // idea's own result, and its votes were cast before it.
+      let book: WeightBook | null = null;
+      return (id: string) => {
+        if (!all[id]) return null;
+        if (backfilled) return weightedVotes(all[id], {});
+        book ??= adoptedBook(ledger) ?? liveWeightBook(ledger, "");
+        return weightedVotes(all[id], weightsIn(book, ledger.moodOf(id)?.label));
+      };
     })(),
     bars: bars ?? null,
     spy,
@@ -80,7 +90,7 @@ export function preFor(
 ): number {
   const stored = ledger.scoreOf(p.id);
   if (stored) return stored.pre;
-  const ctx = context(ledger, config, spy, bars ?? ledger.snapshot(p.id)?.bars ?? null);
+  const ctx = context(ledger, config, spy, bars ?? ledger.snapshot(p.id)?.bars ?? null, backfilled);
   const { weights } = currentWeights(ledger);
   const f = factorsOf(p, ctx);
   const pre = preScore(f, weights);
@@ -88,9 +98,29 @@ export function preFor(
   return pre;
 }
 
-/** True once the score has enough graded trades behind it to drop the "rough" label. */
+/**
+ * An idea's pre score worked out now but not kept: the stored one when it has one. Used to rank
+ * the morning list before the debate, so the votes still count in the score that is kept.
+ */
+export function previewPre(
+  ledger: Ledger,
+  config: DeskConfig,
+  p: ProposalRow,
+  spy: readonly Bar[] | null,
+): number {
+  const stored = ledger.scoreOf(p.id);
+  if (stored) return stored.pre;
+  const ctx = context(ledger, config, spy, ledger.snapshot(p.id)?.bars ?? null);
+  return preScore(factorsOf(p, ctx), currentWeights(ledger).weights);
+}
+
+/** True until the score has enough filled, graded trades behind it to drop the "rough" label. */
 export const scoreIsRough = (ledger: Ledger) =>
-  ledger.graded({ alertedOnly: true }).length < SCORE.roughUntil;
+  filledCount(ledger.graded({ alertedOnly: true })) < SCORE.roughUntil;
+
+/** Graded trades that filled: an idea that never filled risked nothing and tells the score little. */
+export const filledCount = (graded: readonly { worst: { fill: number | null } }[]) =>
+  graded.filter((g) => g.worst.fill !== null).length;
 
 /** Moves each weight `share` of the way from the old toward the new, then renormalises to sum to 1. */
 export function blendWeights(old: Weights, next: Weights, share: number): Weights {
@@ -103,7 +133,10 @@ export function blendWeights(old: Weights, next: Weights, share: number): Weight
   return out;
 }
 
-/** Refits the weights when the last fit is a week old (or there was none). Returns the new weights, or null. */
+/**
+ * Refits the weights when the last fit is SCORE.refitDays old (or there was none) and enough filled trades are
+ * graded (SCORE.minFit). Returns the new weights, or null.
+ */
 export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null {
   const last = currentWeights(ledger);
   if (last.fittedOn && last.fittedOn > addDays(today, -SCORE.refitDays)) return null;
@@ -115,6 +148,8 @@ export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null 
   // Fit on the latest SCORE.fitWindow trades, then move only part of the way toward the new fit, so one
   // week's trades can't swing the score: a slow blend, not a weekly reset.
   const recent = samples.slice(-SCORE.fitWindow);
+  // Too few filled trades to fit: no refit, so nothing claims the weights were refitted.
+  if (recent.length < SCORE.minFit) return null;
   const fitted: StoredWeights = {
     weights: blendWeights(last.weights, fitWeights(recent), SCORE.blend),
     fittedOn: today,
@@ -198,6 +233,21 @@ export async function scoreGraded(
     if (ledger.saveReview(g.proposal.id, kind, review)) out.push(review);
   }
   return out;
+}
+
+/** How long a review that failed to reach the phone is offered again in the evening message. */
+export const REVIEW_RESEND_DAYS = 7;
+
+/**
+ * Reviews saved but never sent (the evening message that carried them failed), from the last
+ * REVIEW_RESEND_DAYS days, oldest first, leaving out `skip` (this run's new ones).
+ */
+export function unsentReviews(ledger: Ledger, now: Date, skip: ReadonlySet<string> = new Set()): Review[] {
+  const since = new Date(now.getTime() - REVIEW_RESEND_DAYS * 86_400_000).toISOString();
+  return ledger
+    .reviews()
+    .filter((r) => !r.sent && r.createdAt >= since && !skip.has(r.proposalId))
+    .map((r) => r.body as Review);
 }
 
 /** The short Telegram note for a new review, in Telegram HTML. */

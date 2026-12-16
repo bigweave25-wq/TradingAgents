@@ -13,7 +13,10 @@ import { runSetup } from "../engine/setups.ts";
 import type { ExecutionAdapter } from "../exec/adapter.ts";
 import { PaperAdapter } from "../exec/paper.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
+import { heldBack } from "../lab/moodGate.ts";
+import { flips, LINK_FLIP, moonshotFlips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
+import { type Mood, moodBars, readMood } from "../risk/mood.ts";
 import { type Regime, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { budgetOnly, highConvictionExtra, issueAlert, memoProvider } from "./morning.ts";
@@ -36,7 +39,8 @@ export interface IntradayResult {
   alerts: Alert[];
   tickets: OrderTicket[];
   cases: (CaseAgainst | null)[];
-  vetoed: { proposal: Proposal; reasons: string[] }[];
+  /** flips: what would have made each check say yes (risk/flip.ts), a learning aid only. */
+  vetoed: { proposal: Proposal; reasons: string[]; flips?: string[] }[];
   /** Setups that fired on today's bar so far, new or not. */
   ideas: number;
   /** Ideas already logged today, by the morning scan or an earlier intraday run. */
@@ -44,6 +48,8 @@ export interface IntradayResult {
   dataErrors: string[];
   watchOnly: string | null;
   regime: Regime | null;
+  /** On a trading day in the scan's window, no daily bars or no live prices at all: a data outage. */
+  outage?: boolean;
 }
 
 /**
@@ -129,19 +135,39 @@ export async function intradayScan(opts: {
       .map((b) => b.at(-1)?.date ?? "")
       .sort()
       .at(-1) || null;
-  if (!session) return { ...result, skipped: "no market data" };
+  if (!session) return { ...result, skipped: "no market data", outage: true };
 
   let quotes: Map<string, LiveQuote>;
   try {
     quotes = await opts.live(symbols, phase);
   } catch (error) {
     if (!(error instanceof DataError)) throw error;
-    return { ...result, skipped: `no live prices: ${error.message}` };
+    return { ...result, skipped: `no live prices: ${error.message}`, outage: true };
   }
 
+  let mood: Mood | null = null;
   if (config.regime) {
-    const spy = daily.get(config.regime.symbol);
-    result.regime = spy ? regimeOn(config.regime.symbol, spy, config.regime.days, session) : null;
+    const { symbol, days } = config.regime;
+    let spy = daily.get(symbol);
+    if (!spy)
+      try {
+        spy = completedBars(await provider.dailyBars(symbol), now);
+      } catch (error) {
+        if (!(error instanceof DataError)) throw error;
+      }
+    result.regime = spy ? regimeOn(symbol, spy, days, session) : null;
+    // Every idea this run records is tagged with the mood of its signal day (risk/mood.ts).
+    try {
+      mood = readMood(
+        ledger,
+        await moodBars(provider, symbol, session, days, now, spy),
+        days,
+        session,
+        symbol,
+      );
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+    }
   }
   // Today's alerts that are already over (the whole position out, or an entry that expired) count now, not
   // only after the evening review: the daily stop, the 2-losses rule, no re-entry after a stop and the
@@ -170,7 +196,10 @@ export async function intradayScan(opts: {
   const spottedAt = wallClock(now, tz);
 
   const plans: { recipe: Recipe; symbols: readonly string[]; moonshot: boolean }[] = [
-    ...champions.map((recipe) => ({ recipe, symbols: config.watchlist, moonshot: false })),
+    // A champion the mood gate holds back in today's mood plans nothing here; the morning grades it in shadow.
+    ...champions
+      .filter((recipe) => !heldBack(ledger, config, recipe.id, mood?.label))
+      .map((recipe) => ({ recipe, symbols: config.watchlist, moonshot: false })),
     ...(opts.moonshot && config.moonshot
       ? [{ recipe: opts.moonshot.recipe, symbols: moonSymbols, moonshot: true }]
       : []),
@@ -294,7 +323,16 @@ export async function intradayScan(opts: {
         kind: "veto",
         reason: reasons.join("; "),
       });
-      result.vetoed.push({ proposal, reasons });
+      result.vetoed.push({
+        proposal,
+        reasons,
+        flips: [
+          ...(c.moonshot
+            ? moonshotFlips(proposal, state, config, result.regime ?? null)
+            : flips(proposal, state, config, 1, result.regime ?? null)),
+          ...(link ? [LINK_FLIP] : []),
+        ],
+      });
       continue;
     }
     await issueAlert(

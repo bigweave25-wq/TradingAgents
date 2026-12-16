@@ -1,4 +1,4 @@
-import { dataFetch } from "../core/guard.ts";
+import { DataStalledError, dataFetch } from "../core/guard.ts";
 import type { Bar } from "../core/types.ts";
 import type { AlpacaKeys } from "./alpaca.ts";
 import { type DailyBarsProvider, DataError } from "./provider.ts";
@@ -53,6 +53,7 @@ export function alpacaDaily(
       try {
         res = await get(url, headers);
       } catch (error) {
+        if (error instanceof DataStalledError) throw new DataError(error.message);
         // A dropped connection is retried like a busy minute, then reported as missing data.
         if (attempt < 4) {
           await sleep(2000 * 2 ** attempt);

@@ -25,6 +25,8 @@ export interface Benchmark {
   spyPct: number | null;
   /** The trend rule on the same stock: the move when the trend agreed with the side, else 0. */
   trendPct: number | null;
+  /** Set while the sector list is still incomplete: the peer is filled in on a later run. */
+  peerPending?: boolean;
 }
 
 const KEY = (id: string) => `bench:${id}`;
@@ -82,37 +84,64 @@ const nextDay = (bars: readonly Bar[], basedOn: string) => bars.find((b) => b.da
 
 /**
  * Benchmarks every graded, filled alert that has none yet. `barsFor` gives a symbol's daily bars (null
- * when it can't); `pool` gives the other stocks in a symbol's sector. Saved in the ledger.
+ * when it can't); `pool` gives the other stocks in a symbol's sector. Saved in the ledger. SPY and the
+ * trend rule are saved at once; while the sector list is incomplete the peer waits for a later run.
  */
 export async function benchmarkGraded(opts: {
   ledger: Ledger;
   spy: readonly Bar[] | null;
   barsFor: (symbol: string) => Promise<Bar[] | null>;
-  /** null: the sector list isn't complete yet (lookup budget spent), so try this idea again next run. */
+  /** null: the sector list isn't complete yet (lookup budget spent), so the peer is drawn on a later run. */
   pool: (symbol: string) => Promise<string[] | null>;
   limit?: number;
 }): Promise<Benchmark[]> {
   const made: Benchmark[] = [];
-  const todo = opts.ledger
-    .graded({ alertedOnly: true })
-    .filter((g) => g.worst.fill !== null && opts.ledger.getState(KEY(g.proposal.id)) === null)
-    .slice(0, opts.limit ?? 60);
-  for (const g of todo) {
-    const p = g.proposal;
-    const own = await opts.barsFor(p.symbol);
-    const pct = ideaPct(g);
-    if (!own || pct === null) continue;
-    const from = nextDay(own, p.basedOn);
-    if (!from) continue;
-    const to = g.worst.tradeDate;
+  const saved = (id: string): Benchmark | null => {
+    try {
+      return JSON.parse(opts.ledger.getState(KEY(id)) ?? "null") as Benchmark | null;
+    } catch {
+      return null;
+    }
+  };
+  const filled = opts.ledger.graded({ alertedOnly: true }).filter((g) => g.worst.fill !== null);
+  // New ideas first, then those still owed a peer, so a slow sector list never holds up the rest.
+  const todo = [
+    ...filled.filter((g) => opts.ledger.getState(KEY(g.proposal.id)) === null),
+    ...filled.filter((g) => saved(g.proposal.id)?.peerPending === true),
+  ].slice(0, opts.limit ?? 60);
+  const peerOf = async (p: GradedRow["proposal"], from: string, to: string) => {
     const pool = await opts.pool(p.symbol);
-    if (pool === null) continue;
+    if (pool === null) return { pending: true, peer: null };
     const peerSymbol = drawPeer(
       p.id,
       pool.filter((s) => s !== p.symbol),
     );
     const peerBars = peerSymbol ? await opts.barsFor(peerSymbol) : null;
     const peerPct = peerBars ? windowPct(peerBars, from, to, p.side) : null;
+    return {
+      pending: false,
+      peer: peerSymbol && peerPct !== null ? { symbol: peerSymbol, pct: peerPct } : null,
+    };
+  };
+  for (const g of todo) {
+    const p = g.proposal;
+    const prior = saved(p.id);
+    if (prior?.peerPending) {
+      const { pending, peer } = await peerOf(p, prior.from, prior.to);
+      if (pending) continue;
+      const { peerPending: _, ...rest } = prior;
+      const b: Benchmark = { ...rest, peer };
+      opts.ledger.setState(KEY(p.id), JSON.stringify(b));
+      made.push(b);
+      continue;
+    }
+    const own = await opts.barsFor(p.symbol);
+    const pct = ideaPct(g);
+    if (!own || pct === null) continue;
+    const from = nextDay(own, p.basedOn);
+    if (!from) continue;
+    const to = g.worst.tradeDate;
+    const { pending, peer } = await peerOf(p, from, to);
     const b: Benchmark = {
       proposalId: p.id,
       agent: p.agent,
@@ -120,9 +149,10 @@ export async function benchmarkGraded(opts: {
       from,
       to,
       ideaPct: pct,
-      peer: peerSymbol && peerPct !== null ? { symbol: peerSymbol, pct: peerPct } : null,
+      peer,
       spyPct: opts.spy ? windowPct(opts.spy, from, to, "long") : null,
       trendPct: trendRulePct(own, p.basedOn, from, to, p.side),
+      ...(pending ? { peerPending: true } : {}),
     };
     opts.ledger.setState(KEY(p.id), JSON.stringify(b));
     made.push(b);

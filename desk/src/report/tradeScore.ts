@@ -1,6 +1,6 @@
 // The trade score: a 0-10 number (to two places) for each idea when it is alerted (the pre score),
 // built from seven weighted checks, and a second 0-10 number once the trade is graded (the post score).
-// The weights start as a sensible guess and are refitted each week from graded results, so a higher
+// The weights start as a sensible guess and are refitted once a month from graded results, so a higher
 // score really does win more often; a calibration table shows whether it does. A big gap between the
 // two scores flags the trade for a full review of why it missed, or why it worked. Reviews suggest rule
 // changes for the lab to test; nothing here changes a rule, and nothing here can trade.
@@ -40,8 +40,8 @@ export const SCORE = {
   roughUntil: 50,
   /** Graded trades needed before the weights are refitted at all. */
   minFit: 60,
-  /** Days between refits. */
-  refitDays: 7,
+  /** Days between refits: weekly review, monthly upgrades (flow/cadence.ts UPGRADE_DAYS). */
+  refitDays: 28,
   /** Each refit fits on the latest this-many graded trades... */
   fitWindow: 250,
   /** ...and moves the weights only this share of the way toward the new fit. */

@@ -23,7 +23,7 @@ export interface IvanOptions {
   model: string;
   /** For tests: stands in for the API call. */
   create?: (params: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message>;
-  /** The AI seats' monthly budget (agents/seats.ts): Ivan is one of the eight and spends from it. */
+  /** The AI seats' monthly budget (agents/seats.ts): Ivan is one of the ten and spends from it. */
   budget?: SeatBudget;
 }
 

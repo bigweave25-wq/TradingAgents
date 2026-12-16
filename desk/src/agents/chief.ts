@@ -143,7 +143,7 @@ export function noteDataOutage(ledger: Ledger, scan: string, errors: readonly st
   ledger.setState(key, `the ${scan} got no market data (${first})`);
 }
 
-const OUTAGE_SCANS = ["morning scan", "crypto scan", "futures and commodities scan"];
+const OUTAGE_SCANS = ["morning scan", "intraday scan", "crypto scan", "futures and commodities scan"];
 
 /** Scans whose last run got no market data at all (cli.ts noteDataOutage). */
 export function dataOutages(ledger: Ledger): string[] {

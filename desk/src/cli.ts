@@ -30,10 +30,10 @@ import {
 } from "./agents/team.ts";
 import { spottedIntraday } from "./core/buckets.ts";
 import { outByFor, wallClock, zonedInstant } from "./core/calendar.ts";
-import { clockLabel, dayLabel, newYorkNow } from "./core/clock.ts";
+import { clockLabel, completedBars, dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { isRealFill, Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
-import { dataFetch, earningsFetch } from "./core/guard.ts";
+import { dataFetch, dataStall, earningsFetch } from "./core/guard.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Proposal, Recipe } from "./core/types.ts";
 import {
@@ -65,18 +65,18 @@ import {
   saveGateVerdicts,
   settleTickets,
 } from "./exec/engine.ts";
-import { PaperAdapter } from "./exec/paper.ts";
-import { paperCosts } from "./exec/paperCosts.ts";
+import type { PaperAdapter } from "./exec/paper.ts";
+import { harshPaperAdapter } from "./exec/paperCosts.ts";
 import { buildTicket } from "./exec/ticket.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
 import { dayScorecard } from "./flow/dayScore.ts";
 import {
   allVotes,
+  deskVotesText,
   saveVotes,
   takeDebateSlot,
   voteRecord,
   voteRecordLine,
-  voteWeights,
   weightLines,
 } from "./flow/debate.ts";
 import {
@@ -87,7 +87,6 @@ import {
   sendMorningList,
 } from "./flow/digest.ts";
 import {
-  cachedOverview,
   type Edges,
   edgesOf,
   freshNewsCount,
@@ -97,14 +96,14 @@ import {
   sectorBoard,
   sectorLine,
 } from "./flow/edges.ts";
-import { sendCues, type Taken } from "./flow/exitCues.ts";
+import { sendCues, type Taken, tradesOn } from "./flow/exitCues.ts";
 import { freezeLine, freezeStatus } from "./flow/freeze.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
 import { openingCheck } from "./flow/openCheck.ts";
 import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
-import { gradingCosts, holdsOf, review } from "./flow/review.ts";
+import { holdsOf, review } from "./flow/review.ts";
 import {
   nextRuleNum,
   noteSwarmTried,
@@ -118,17 +117,20 @@ import {
   takeQueuedRule,
   testsLeft,
 } from "./flow/rules.ts";
+import { adoptWeightsIfDue, scorecardLines, weightsFor } from "./flow/scorecards.ts";
 import {
   currentWeights,
   preFor,
+  previewPre,
   refitIfDue,
   reviewLink,
   reviewNote,
   scoreGraded,
   scoreIsRough,
+  unsentReviews,
 } from "./flow/scoring.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
-import { deskState, phoneStop } from "./flow/state.ts";
+import { deskState, killSwitchOn, phoneStop, resumeDesk } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
 import { isEligible, pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
@@ -144,7 +146,7 @@ import {
   type Trigger,
   triggerLine,
 } from "./flow/trigger.ts";
-import { saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
+import { openR, saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
 import { isQuietTime, quietPings, takeQuietPings } from "./flow/watchList.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
@@ -174,6 +176,7 @@ import {
   leagueRecipes,
   runLeague,
 } from "./lab/league.ts";
+import { gateOn, updateGate } from "./lab/moodGate.ts";
 import { testRule } from "./lab/ruleTest.ts";
 import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
@@ -181,6 +184,7 @@ import {
   type ButtonDesk,
   type Fancy,
   handleUpdates,
+  readTaps,
   sendAlert,
   sendAlerts,
   TEST_ALERT_ID,
@@ -201,8 +205,17 @@ import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. The desk itself never places orders; the IBKR bridge (desk/broker) is a separate program.
 import { lessonsHtml } from "./report/lessons.ts";
-import { lastMonth, type MonthCard, monthCard, monthCardText } from "./report/monthCard.ts";
+import {
+  lastMonth,
+  type MonthCard,
+  markMonthCardSent,
+  monthCard,
+  monthCardSent,
+  monthCardText,
+} from "./report/monthCard.ts";
+import { moodReport, moodReportLines } from "./report/moods.ts";
 import type { Review } from "./report/tradeScore.ts";
+import { backfillMoods, moodHistoryStart, moodLine, moodToday, moodWords } from "./risk/mood.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
@@ -220,7 +233,7 @@ Paper journal:
   review      grade logged ideas whose session has finished
   journal     every alert and idea with its outcome, and the scoreboard
   status      the paper account, today's limits and the kill switch
-  team        the eight AI seats: on or off, this month's spend and the cost estimate
+  team        the ten AI seats: on or off, this month's spend and the cost estimate
   tickets     every paper ticket, its fill and P&L, and the money gate's score
 Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
@@ -242,7 +255,8 @@ Dashboard:
   dashboard   write the public dashboard page (--out <dir>, default desk/data/site)
 Safety:
   kill        kill switch: stop all alerts until "resume"
-  resume      clear the kill switch and the drawdown halt
+  resume      clear the kill switch (also from the Run workflow menu, or /resume on Telegram)
+              --halt: also clear the drawdown halt, by hand after a review
 
 Options:
   --db <file>          ledger (default desk/data/desk.db)
@@ -281,6 +295,7 @@ async function main(): Promise<number> {
       out: { type: "string" },
       send: { type: "boolean" },
       force: { type: "boolean" },
+      halt: { type: "boolean" },
       minutes: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -494,10 +509,12 @@ async function main(): Promise<number> {
           )}\n`,
         );
         // The phone app: the same public data, shaped for five small screens.
+        const swingIds = swingAlerted(ledger);
+        const swingSet = new Set(swingIds);
         const shown = new Set(
           ledger
             .proposals()
-            .filter((p) => p.status === "alerted")
+            .filter((p) => p.status === "alerted" || swingSet.has(p.id))
             .slice(-30)
             .map((p) => p.symbol),
         );
@@ -530,6 +547,18 @@ async function main(): Promise<number> {
             })(),
             health,
             topPicks: topPicks(ledger),
+            moods: (() => {
+              const m = moodReport(ledger, recipes);
+              const today = moodToday(ledger);
+              return {
+                today: today ? moodWords(today.label) : null,
+                // The best-and-worst lines only: the heading and today's line are shown by the app itself.
+                lines: moodReportLines(m)
+                  .filter((l) => l.startsWith("- ") && !l.startsWith("- Today"))
+                  .map((l) => l.slice(2)),
+              };
+            })(),
+            swingIds,
             monthCard: (() => {
               try {
                 return JSON.parse(ledger.getState("monthcard:last") ?? "null") as MonthCard | null;
@@ -545,14 +574,22 @@ async function main(): Promise<number> {
       case "telegram":
         return await telegram(positionals[1], ledger, config);
       case "kill":
-        ledger.setState("kill_switch", "on");
+        killSwitchOn(ledger, process.env.GITHUB_ACTIONS ? "menu" : "cli");
         console.log('Kill switch on: no alerts until you run "resume".');
         console.log("IBKR orders: send /stop to the bridge bot.");
         return 0;
       case "resume":
-        ledger.setState("kill_switch", "off");
-        ledger.setState("halted", "off");
-        console.log("Kill switch off and drawdown halt cleared. Alerts resume at the next scan.");
+        // Taps first: a Kill tapped just before must be logged now, or the next run would read it and
+        // turn the switch back on. If the taps can't be read, nothing is resumed.
+        await logTaps(buttonDesk(ledger));
+        if (tapsUnread) {
+          console.error("Not resumed: your taps could not be read, and a Kill may be waiting. Try again.");
+          return 1;
+        }
+        // The kill switch only; the drawdown halt needs --halt, by hand after a review (flow/state.ts).
+        console.log(
+          resumeDesk(ledger, process.env.GITHUB_ACTIONS ? "menu" : "cli", values.halt ?? false, config),
+        );
         return 0;
       default:
         throw new ConfigError(`unknown command "${command}"\n\n${USAGE}`);
@@ -583,7 +620,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     provider: data().provider,
     alertsDir: join(DESK_ROOT, "data", "alerts"),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, budget: ai.budget("ivan") },
-    adapter: paperAdapter(config),
+    adapter: paperAdapter(config, ledger),
     ...(moonshot ? { moonshot } : {}),
   });
   printGraded(
@@ -597,7 +634,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
   printSettled(result.execution);
   if (result.review.halted)
     console.log(
-      `\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high. Run "resume" after a review.`,
+      `\nHALTED: the paper account fell ${config.risk.drawdownHaltPct}% from its high. Run "resume --halt" on the desk after a review.`,
     );
   for (const e of result.dataErrors) console.error(`  data: ${e}`);
   if (result.closed) {
@@ -617,6 +654,9 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     return;
   }
   console.log(`\nSession after ${dayLabel(result.session)}:`);
+  if (result.mood) console.log(moodLine(result.mood));
+  for (const h of result.heldBack ?? [])
+    console.log(`MOOD GATE: ${h.proposal.symbol} ${h.proposal.side} ${h.reason}.`);
   if (config.caseAgainst && !process.env.ANTHROPIC_API_KEY)
     console.log("Ivan (case against) is off: set ANTHROPIC_API_KEY to turn him on.");
   if (result.watchOnly)
@@ -656,6 +696,12 @@ async function deliver(
   ai: AiDesk | null = null,
   now: Date = new Date(),
 ): Promise<void> {
+  if (tapsUnread) {
+    console.log(
+      "Nothing sent to the phone: your taps could not be read. Today's alerts wait for the next run.",
+    );
+    return;
+  }
   const plan = morningDelivery(ledger, config, fresh, now);
   if (plan.stopped) {
     // The kill switch or the drawdown halt: nothing goes, and what was waiting never goes.
@@ -692,7 +738,8 @@ async function deliver(
       const spy = await data()
         .provider.dailyBars("SPY")
         .catch(() => null);
-      const scoreOf = (p: ProposalRow) => preFor(ledger, config, p, spy);
+      // Not kept yet: the debate comes later, and the kept score must count its votes.
+      const scoreOf = (p: ProposalRow) => previewPre(ledger, config, p, spy);
       const edges = await topPickEdges(ledger, alerts, spy, now).catch((error) => {
         console.error(`  top pick edges skipped (${(error as Error).message})`);
         return { byId: new Map<string, Edges>(), board: null };
@@ -1012,8 +1059,8 @@ async function runExitCues(
       const p = ledger.proposal(alert.proposalId);
       if (!p) continue;
       const dayTrade = spottedIntraday(p.id) || holdOf(p.recipeId) === 1;
-      const today = newYorkNow(new Date(alert.createdAt)).date === ny.date;
-      taken.push({ alert, p, dayTrade, outBy: dayTrade && today ? outByToday : null });
+      // The session it trades in, not the day it was sent: a plan sent the evening before counts too.
+      taken.push({ alert, p, dayTrade, outBy: dayTrade && tradesOn(p, ny.date) ? outByToday : null });
     }
     if (taken.length === 0) return;
     const quotes = await alpacaSnapshots(keys, [...new Set(taken.map((t) => t.p.symbol))]);
@@ -1029,6 +1076,7 @@ async function runExitCues(
 
 /** The opening check on the top pick, once a day just before the open. Never fails the run. */
 async function runOpeningCheck(ledger: Ledger, desk: ButtonDesk | null, keys: AlpacaKeys): Promise<void> {
+  if (tapsUnread) return;
   // It says where to buy: not while the kill switch or the drawdown halt is on.
   if (!desk || phoneStop(ledger)) return;
   try {
@@ -1069,7 +1117,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
         ? alpacaPreMarket(keys, symbols, newYorkNow().date)
         : alpacaSnapshots(keys, symbols),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, budget: ai.budget("ivan") },
-    adapter: paperAdapter(config),
+    adapter: paperAdapter(config, ledger),
     minutes: alpacaMinutes(keys),
     ...(config.moonshot && moonList
       ? {
@@ -1081,6 +1129,11 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
       : {}),
   });
   for (const e of result.dataErrors) console.error(`  data: ${e}`);
+  if (result.outage) {
+    // A trading day with no prices is a broken data source, not a quiet scan: the run ends red.
+    noteDataOutage(ledger, "intraday scan", [...result.dataErrors, `all: ${result.skipped}`]);
+    process.exitCode = 1;
+  } else if (!result.skipped) noteDataOutage(ledger, "intraday scan", null);
   if (result.skipped) {
     console.log(`Intraday scan skipped: ${result.skipped}.`);
     ledger.finishRun(ledger.startRun("intraday"), `nothing scanned: ${result.skipped}`);
@@ -1090,8 +1143,10 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
   }
   if (result.watchOnly) console.log(`WATCH-ONLY: ${result.watchOnly}. Ideas are logged, none is sent.`);
   for (const alert of result.alerts) console.log(`\n${alert.text}`);
-  for (const v of result.vetoed)
+  for (const v of result.vetoed) {
     console.log(`  turned down: ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`);
+    for (const f of v.flips ?? []) console.log(`    would flip it: ${f}`);
+  }
   console.log(
     `Intraday: ${result.ideas} setups on today's prices, ${result.repeats} already logged, ${result.alerts.length} new alerts.`,
   );
@@ -1135,11 +1190,37 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   );
   // The full money gate (trades, average R, its floor, costs doubled, drawdown, SPY), saved per bucket.
   const gate = saveGateVerdicts(ledger, config, await spyBars(config));
-  const { table: board, changes } = runLeague({
+  // SPY reaching back far enough for a full mood on every day of the window (risk/mood.ts), so the
+  // back-fill and the mood gate read the same moods the live scans do.
+  let spyMoods: Bar[] | null = null;
+  if (config.regime)
+    try {
+      spyMoods = completedBars(
+        await tauric.dailyBars(config.regime.symbol, moodHistoryStart(from, config.regime.days), today),
+      );
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      spyMoods = regimeBars;
+    }
+  // Moods for ideas that have none yet, from those SPY bars (each read only up to its own day).
+  if (config.regime && spyMoods) {
+    const filled = backfillMoods(ledger, spyMoods, config.regime.days, config.regime.symbol);
+    if (filled.tagged + filled.unknown)
+      console.log(
+        `Moods: ${filled.tagged} ideas tagged, ${filled.unknown} left unknown (no bars for their day).`,
+      );
+  }
+  const {
+    table: board,
+    changes,
+    upgrades,
+    gate: gateBook,
+  } = runLeague({
     base,
     ledger,
     series,
     regimeBars,
+    moodBars: spyMoods,
     config,
     from,
     to: today,
@@ -1163,6 +1244,19 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   const lines = changes.map(leagueLine);
   console.log(lines.length ? lines.join("\n") : "No changes this round.");
   weekly.add(lines.join("\n"));
+  // Weekly review, monthly upgrades: the same-days comparisons, the mood gate, the mood report and the
+  // scorecards, every week; the changes they lead to wait for their monthly date (flow/cadence.ts).
+  const current = leagueRecipes(base, ledger);
+  const gateLines = updateGate(ledger, gateBook, today, new Map(current.map((r) => [r.id, r.name])));
+  if (!gateOn(config))
+    gateLines.push('MOOD GATE: switched off in desk.json ("moodGate"), so nothing is held back.');
+  const moods = moodReportLines(moodReport(ledger, current));
+  const cards = [...scorecardLines(ledger, current, today), `- ${adoptWeightsIfDue(ledger, today)}`];
+  const upkeep = [upgrades.join("\n"), gateLines.join("\n"), moods.join("\n"), cards.join("\n")].filter(
+    Boolean,
+  );
+  console.log(`\n${upkeep.join("\n\n")}`);
+  for (const part of upkeep) weekly.add(part);
   const holds = [
     holdBoardText(holdBoard(leagueRecipes(base, ledger), ledger.graded())),
     swingRecordText(swingRecord(leagueRecipes(base, ledger), ledger.graded(), swingAlerted(ledger))),
@@ -1176,6 +1270,9 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   );
   console.log(`\n${council}`);
   if (loadCouncil(ledger)) weekly.add(council);
+  // The DESK VOTES board: how each AI specialist's votes did, the deputy and the vote weights.
+  const votes = deskVotesText(voteRecord(ledger));
+  if (votes) weekly.add(votes);
   // Yardsticks: each graded alert beside a random same-sector stock, SPY and a plain trend rule.
   const yard = await yardsticks(ledger, config);
   console.log(`\n${yard}`);
@@ -1223,8 +1320,10 @@ async function yardsticks(ledger: Ledger, config: DeskConfig): Promise<string> {
     return cache.get(symbol) ?? null;
   };
   // The draw must come from a complete sector list, or it isn't random: while lookups are still owed,
-  // the idea waits for a later run instead of being saved without a peer.
+  // the idea's SPY and trend parts are saved and its peer is drawn on a later run.
   const pool = async (symbol: string): Promise<string[] | null> => {
+    // Owed is per idea: one SEC error must not leave every later idea without a peer this run.
+    owed = false;
     const own = await sector(symbol);
     if (own === null) return owed ? null : [];
     if (!own) return [];
@@ -1274,7 +1373,7 @@ async function lab(ledger: Ledger, config: DeskConfig, force: boolean): Promise<
     return;
   }
   const started = Date.now();
-  // Your rules that passed their first test are retested every Saturday with the library.
+  // Your rules that passed their first test are retested with the library at each full retest.
   const report = runLab({
     groups,
     ledger,
@@ -1463,7 +1562,7 @@ async function testRules(
           settings,
           ...result.lines,
           result.passed
-            ? "It passed, so it joins the Saturday lab and the council in shadow: graded every day, never sent as an alert. Paper only."
+            ? "It passed, so it joins the lab's next full retest (once a quarter). If it survives that, it can take a council seat in shadow: graded every day, never sent as an alert. Paper only."
             : "It failed, so nothing changes. Try a variation with /rule.",
         ].join("\n"),
       ),
@@ -1535,7 +1634,7 @@ async function runSwarm(
         [
           `The strategy swarm tested ${drafts.length} new rules tonight; ${found.length} passed the lab:`,
           ...found,
-          "They join the Saturday lab and the council in shadow: graded every day, never sent as an alert. Paper only.",
+          "They join the lab's next full retest (once a quarter). Those that survive it can take a council seat in shadow: graded every day, never sent as an alert. Paper only.",
         ].join("\n\n"),
       ),
     );
@@ -1694,7 +1793,8 @@ async function withDebate(ledger: Ledger, alerts: Alert[], ai: AiDesk | null): P
   });
   const votes = await debate(ai, ideas, specialistBriefs(ledger, recipes));
   saveVotes(ledger, votes);
-  const weights = voteWeights(voteRecord(ledger));
+  // The weights in force, in today's market mood (flow/scorecards.ts).
+  const weights = weightsFor(ledger, moodToday(ledger)?.label);
   console.log(`Desk debate: ${votes.length} votes on ${ideas.length} ideas.`);
   return alerts.map((a) => {
     const idea = ideas.find((i) => i.proposalId === a.proposalId);
@@ -1744,7 +1844,7 @@ async function chief(ledger: Ledger, config: DeskConfig, recipes: Recipe[], warn
   }
 }
 
-/** The eight seats, on or off, with the month's spend and what a month would cost at the set prices. */
+/** The ten seats, on or off, with the month's spend and what a month would cost at the set prices. */
 function team(ledger: Ledger, config: DeskConfig): void {
   const ai = aiDesk(ledger, config);
   const estimate = estimateMonthly(ai.settings);
@@ -1762,7 +1862,7 @@ function team(ledger: Ledger, config: DeskConfig): void {
   console.log(
     `\nModel ${ai.settings.model}. Estimate: about $${estimate.total.toFixed(2)} a month; budget cap $${ai.settings.monthlyBudgetUsd}; spent this month $${spend.total.toFixed(2)} over ${spend.calls} calls.`,
   );
-  if (!ai.hasKey) console.log("All eight agents are off: add the ANTHROPIC_API_KEY secret to turn them on.");
+  if (!ai.hasKey) console.log("All ten AI seats are off: add the ANTHROPIC_API_KEY secret to turn them on.");
 }
 
 /**
@@ -1794,22 +1894,17 @@ async function withFilings(ledger: Ledger, config: DeskConfig, alerts: readonly 
 }
 
 /** The paper engine, on Alpaca minute bars when the free data keys are set, else on daily bars. */
-function paperAdapter(config: DeskConfig, ledger: Ledger | null = null): PaperAdapter {
+/** The paper engine for any run, at the harsh costs (exec/paperCosts.ts). */
+function paperAdapter(config: DeskConfig, ledger: Ledger): PaperAdapter {
   const keys = alpacaKeys();
-  const minutes = keys ? alpacaMinutes(keys) : null;
-  if (!ledger) return PaperAdapter.fromConfig(config, minutes);
-  // Settling pays the lab's harsh costs, plus gap and small-float charges (exec/paperCosts.ts).
-  return new PaperAdapter(config.costs, minutes, config.timezone, (t, session, prev) => {
-    const p = ledger.proposal(t.proposalId);
-    if (!p) return config.costs;
-    const floatShares = cachedOverview(ledger, p.symbol, session.date)?.floatShares ?? null;
-    return paperCosts(gradingCosts(p.symbol, config), p, { session, prev, floatShares });
-  });
+  return harshPaperAdapter(config, ledger, keys ? alpacaMinutes(keys) : null);
 }
 
 /** The bot and your chat, or null when phone alerts aren't set up. */
 /** Answers /ask questions and pings watched stocks whose score moved (flow/stockChecks.ts). */
 async function stockChecks(ledger: Ledger, config: DeskConfig, desk: ButtonDesk | null): Promise<void> {
+  // Watch pings are new ideas: none while the taps are unread. The checks wait for the next run.
+  if (tapsUnread) return;
   try {
     const run = await runStockChecks({
       ledger,
@@ -1880,20 +1975,31 @@ async function refuseLate(
  */
 async function logTaps(desk: ButtonDesk | null): Promise<void> {
   if (!desk) return;
-  try {
-    const lines = await handleUpdates(desk);
-    const failed = tapFailures(lines);
-    // Actions logs are public: there, counts and errors only, nothing about which alerts.
-    if (process.env.GITHUB_ACTIONS)
-      console.log(
-        `Phone: handled ${lines.length - failed.length} taps and replies, ${failed.length} failed.`,
-      );
-    else for (const line of lines) if (!failed.includes(line)) console.log(`Phone: ${line}`);
-    for (const line of failed) console.error(`  Phone: ${line}`);
-  } catch (error) {
-    console.error(`  Phone: could not read taps: ${(error as Error).message}`);
+  const { lines, unread } = await readTaps(desk);
+  if (unread) {
+    // A Kill switch tap may be waiting unread: this run sends no new ideas, and ends red.
+    tapsUnread = unread;
+    console.error(`  Phone: could not read taps: ${unread}. Watch-only: no new ideas go out this run.`);
+    process.exitCode = 1;
+    return;
   }
+  const failed = tapFailures(lines);
+  // Actions logs are public: there, counts and errors only, nothing about which alerts.
+  if (process.env.GITHUB_ACTIONS)
+    console.log(`Phone: handled ${lines.length - failed.length} taps and replies, ${failed.length} failed.`);
+  else for (const line of lines) if (!failed.includes(line)) console.log(`Phone: ${line}`);
+  for (const line of failed) console.error(`  Phone: ${line}`);
 }
+
+/**
+ * Why this run could not read your taps, or null. While set, nothing new goes to the phone: no alerts,
+ * no watch pings, no opening check, no swing alerts. Today's unsent alerts wait for the next run, which
+ * reads the taps first (and drops them if a kill was waiting). Exit cues for open trades still go.
+ */
+let tapsUnread: string | null = null;
+
+/** Why a side scan (crypto, futures) must send nothing: your taps could not be read. */
+const tapsStop = () => (tapsUnread ? "your taps could not be read" : null);
 
 function buttonDesk(ledger: Ledger): ButtonDesk | null {
   const token = telegramToken();
@@ -2156,7 +2262,7 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
       .provider.dailyBars("SPY")
       .catch(() => null),
   );
-  if (report) evening.add(report);
+  if (report) evening.add(report.text);
   const freeze = freezeStatus(config, ledger.recentRuns(5000));
   if (freeze) evening.add(freezeLine(freeze));
   const wait = await waitOpenTest(ledger, config, recipes, result.graded, keys);
@@ -2167,7 +2273,9 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
     if (tookIt(ledger, g.proposal)) await sendFollowUp(desk, g.proposal, g.worst, text, base);
     else evening.add(followCaption(g.proposal, g.worst) ?? html(text));
   }
-  const reviews = await scoreAndReview(ledger, config);
+  const fresh = await scoreAndReview(ledger, config);
+  // Reviews an earlier evening message failed to deliver go again with tonight's.
+  const reviews = [...unsentReviews(ledger, new Date(), new Set(fresh.map((r) => r.proposalId))), ...fresh];
   for (const r of reviews) {
     const link = base ? reviewLink(base, r.proposalId) : null;
     evening.add(`${reviewNote(r)}${link ? `\n<a href="${html(link)}">📖 Full review</a>` : ""}`);
@@ -2193,7 +2301,11 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
         true,
       ),
     );
-    if (sent) for (const r of reviews) ledger.markReviewSent(r.proposalId);
+    if (sent) {
+      for (const r of reviews) ledger.markReviewSent(r.proposalId);
+      // The month's card counts as sent only once it reached the phone; else the next review tries again.
+      if (report) markMonthCardSent(ledger, report.month);
+    }
   }
   await secCatalysts(ledger, config);
   await afterCloseSwings(ledger, config, recipes, desk);
@@ -2223,7 +2335,9 @@ async function waitOpenTest(
       );
       if (bars.length === 0) continue;
       const outBy = zonedInstant(session, outByFor(session, config.outBy, config.timezone), config.timezone);
-      saveWait(ledger, p.id, worst.r, waitR(p.id, p, bars, session, outBy, config.costs));
+      // Both copies on minutes: an intraday idea's own grade already is; a morning plan's is regraded.
+      const deskR = spottedIntraday(p.id) ? worst.r : openR(p.id, p, bars, session, outBy, config.costs);
+      saveWait(ledger, p.id, deskR, waitR(p.id, p, bars, session, outBy, config.costs));
     } catch (error) {
       console.error(`  wait test: ${(error as Error).message}`);
     }
@@ -2237,10 +2351,9 @@ async function waitOpenTest(
  * The monthly report card (report/monthCard.ts), once, on the first evening of a new month: last month's
  * code-only ideas, AI-debated ideas and top picks against SPY. Saved for the app too.
  */
-function monthReport(ledger: Ledger, spy: Bar[] | null): string | null {
+function monthReport(ledger: Ledger, spy: Bar[] | null): { text: string; month: string } | null {
   const month = lastMonth(newYorkNow().date);
-  const key = `monthcard:${month}`;
-  if (ledger.getState(key)) return null;
+  if (monthCardSent(ledger, month)) return null;
   const card = monthCard(
     month,
     ledger.graded({ alertedOnly: true }).map((g) => ({ p: g.proposal, worst: g.worst })),
@@ -2248,9 +2361,8 @@ function monthReport(ledger: Ledger, spy: Bar[] | null): string | null {
     new Set(Object.values(topPicks(ledger))),
     spy,
   );
-  ledger.setState(key, "sent");
   ledger.setState("monthcard:last", JSON.stringify(card));
-  return monthCardText(card);
+  return { text: monthCardText(card), month };
 }
 
 /** Insider trades and estimated earnings dates for the watch list and recent ideas (data/catalysts.ts). */
@@ -2285,6 +2397,10 @@ async function afterCloseSwings(
   recipes: Recipe[],
   desk: ButtonDesk | null,
 ): Promise<void> {
+  if (tapsUnread) {
+    console.log("Swing alerts: skipped, your taps could not be read. The second review run tries again.");
+    return;
+  }
   try {
     const wide = await widen(ledger, config);
     const result = await swingScan({ ledger, config: wide, recipes, provider: data().provider });
@@ -2465,10 +2581,12 @@ async function crypto(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Pr
     console.log('Crypto is off: add a "crypto" section to desk/config/desk.json.');
     return;
   }
+  // Taps first, as before any new idea: a Kill tapped in the evening stops tonight's ideas.
+  await logTaps(buttonDesk(ledger));
   await sideReport(
     ledger,
     "Crypto",
-    await cryptoScan({ ledger, config, recipes, provider: data().provider }),
+    await cryptoScan({ ledger, config, recipes, provider: data().provider, stopped: tapsStop() }),
   );
 }
 
@@ -2478,10 +2596,11 @@ async function futures(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): P
     console.log('Futures are off: add a "futures" section to desk/config/desk.json.');
     return;
   }
+  await logTaps(buttonDesk(ledger));
   await sideReport(
     ledger,
     "Futures and commodities",
-    await futuresScan({ ledger, config, recipes, provider: data().provider }),
+    await futuresScan({ ledger, config, recipes, provider: data().provider, stopped: tapsStop() }),
   );
 }
 
@@ -2496,8 +2615,10 @@ async function sideReport(ledger: Ledger, label: string, result: SideResult): Pr
     })),
   );
   if (!result.day) {
+    // Not one symbol had a bar: a broken data source, not a quiet day. The run ends red.
     console.log(`No prices, so no ${label.toLowerCase()} scan.`);
     noteDataOutage(ledger, `${label.toLowerCase()} scan`, result.dataErrors);
+    process.exitCode = 1;
     return;
   }
   noteDataOutage(ledger, `${label.toLowerCase()} scan`, null);
@@ -2544,6 +2665,12 @@ function status(ledger: Ledger, config: DeskConfig, spy: Bar[] | null): void {
       `${r.maxAlertsPerDay} alerts a day, ${r.drawdownHaltPct}% drawdown halt`,
   );
   console.log(stop ? `Desk is WATCH-ONLY: ${stop}` : "Desk is live (paper alerts only).");
+  const changes = ledger.safetyLog().slice(-5);
+  if (changes.length) {
+    console.log("Kill switch and halt changes (latest 5):");
+    for (const e of changes)
+      console.log(`  ${e.at.slice(0, 16).replace("T", " ")} UTC, from ${e.source}: ${e.change}`);
+  }
   console.log(gateLine(gateScore(ledger.tickets(), config, spy)));
 }
 
@@ -2685,7 +2812,10 @@ main().then(
     // phone send turns the run red too, here at the very end, after its work is done and saved.
     const failed = phone.summary();
     if (failed) console.error(failed);
-    process.exitCode = Math.max(Number(process.exitCode ?? 0) || 0, code, failed ? 1 : 0);
+    // A data server that stalled: the run stopped early and must not look green.
+    const stalled = dataStall();
+    if (stalled) console.error(`Data: ${stalled}.`);
+    process.exitCode = Math.max(Number(process.exitCode ?? 0) || 0, code, failed || stalled ? 1 : 0);
   },
   (error: unknown) => {
     console.error(`Error: ${(error as Error).message}`);

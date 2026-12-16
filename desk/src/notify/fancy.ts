@@ -15,7 +15,10 @@ export const html = (s: string) =>
 const usd = (x: number) => `$${x.toFixed(2)}`;
 
 export interface CaptionInput {
-  p: Pick<Proposal, "symbol" | "side" | "agent" | "entryLow" | "entryHigh" | "target1" | "stop" | "why">;
+  p: Pick<
+    Proposal,
+    "symbol" | "side" | "agent" | "entryLow" | "entryHigh" | "target1" | "stop" | "why" | "anchor"
+  >;
   /** The 1-10 score, shown as given. */
   score: number;
   /** Marks the score rough: too few graded trades behind it yet. */
@@ -115,6 +118,12 @@ export const OWN_ACCOUNT_PCT_PER_TRADE = 10;
  * its own target and the shared stop. The shares are the paper ticket's, sized for the desk's paper
  * account, not for yours; the card says so and gives the per-trade cap to size it down by (the IBKR
  * bridge cuts its own orders to its caps the same way). Text only: the desk sends nothing to any broker.
+ *
+ * The entry is a stop-limit, the way the paper engine grades it: a buy starts once price trades up to the
+ * near end of the range, and never above the far end. A plain limit would fill on a gap down through the
+ * stop, and the stop would then fire at once. The order can't see the open, so a line says to cancel it
+ * if the stock opens past the far end (the paper engine counts that as expired). Plans that enter at the
+ * open or on a pullback, and the other shapes a bracket can't play, get no bracket.
  */
 export function bracketLines(t: CardTicket): string[] {
   const long = t.side === "long";
@@ -137,6 +146,7 @@ export function bracketLines(t: CardTicket): string[] {
       (x, i) =>
         `${n > 1 ? `${i + 1}) ` : ""}${open} ${x.quantity} STOP LIMIT stop ${usd(near)} limit ${usd(far)} · take profit ${close} LIMIT ${usd(x.price)} · stop loss ${close} STOP ${usd(t.stop)}`,
     ),
+    long ? `Cancel it if it opens above ${usd(far)}.` : `Cancel it if it opens below ${usd(far)}.`,
     `Flat by ${clockLabel(t.timeLimit.outBy)} ${html(t.timeLimit.timezone)}: cancel what's left and close.`,
   ];
 }

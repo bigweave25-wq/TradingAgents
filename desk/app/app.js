@@ -155,7 +155,7 @@ function journalRows() {
     if (f === "wins") return e.r !== null && e.r > 0;
     if (f === "losses") return e.r !== null && e.r <= 0;
     if (f === "outliers") return e.outlier !== null;
-    if (f === "waiting") return e.r === null;
+    if (f === "waiting") return e.status === "Waiting";
     return true;
   });
 }
@@ -168,7 +168,7 @@ function journalList() {
       (
         e,
       ) => `<details class="card jentry"><summary><span><span class="side-${e.side}">${e.side === "long" ? "Buy" : "Short"}</span> <b>${esc(e.symbol)}</b> <span class="muted">${esc(e.date)}</span></span>
-<span class="jnums">${e.r === null ? `${fmtScore(e.pre)} · waiting` : `${fmtScore(e.pre)} → ${fmtScore(e.post)} · ${signedR(e.r)}`}${e.outlier ? ` <span class="flag flag-${e.outlier}">${e.outlier === "missed" ? "missed" : "beat"}</span>` : ""}</span></summary>
+<span class="jnums">${e.r === null ? `${fmtScore(e.pre)} · ${e.status === "Waiting" ? "waiting" : esc(e.status.toLowerCase())}` : `${fmtScore(e.pre)} → ${fmtScore(e.post)} · ${signedR(e.r)}`}${e.outlier ? ` <span class="flag flag-${e.outlier}">${e.outlier === "missed" ? "missed" : "beat"}</span>` : ""}</span></summary>
 <div>${esc(e.status)} · ${esc(e.agent)} · ${esc(e.strategy)}</div>
 ${e.mfeR !== null && e.maeR !== null ? `<div class="muted">Best ${signedR(e.mfeR)}, worst ${signedR(e.maeR)}</div>` : ""}
 <div>${esc(e.lesson)}</div>
@@ -288,8 +288,8 @@ function weightsCard() {
     .map((w) => `<tr><td>${esc(w.name)}</td><td>${Math.round(w.weight * 100)}%</td></tr>`)
     .join("")}</table><div class="muted">${
     j.weightsFittedOn
-      ? `Refitted ${esc(j.weightsFittedOn)} from graded trades, once a week.`
-      : "Starting weights; they refit weekly once 30 trades are graded."
+      ? `Refitted ${esc(j.weightsFittedOn)} from graded trades, once a month.`
+      : "Starting weights; they refit monthly once 60 filled trades are graded."
   }</div></div>`;
 }
 
@@ -491,9 +491,18 @@ function doing() {
   const deeper = j
     ? `<a class="card linkcard" href="#journal"><h3>Journal →</h3><div class="muted">Every idea with its score before and after, searchable.</div></a>${calibrationCard()}${lessonsCard()}${statsTable("By strategy", j.stats.strategies)}${statsTable("By desk member", j.stats.agents)}`
     : "";
+  // The market mood: today's, and where each champion and desk member does best and worst (15+ trades a mood).
+  const m = feed.moods;
+  const moods = m
+    ? `<h2>Market mood</h2><div class="card"><h3>Today: ${esc(m.today ?? "unknown")}</h3>${
+        m.lines.length
+          ? m.lines.map((l) => `<div class="muted">${esc(l)}</div>`).join("")
+          : `<div class="muted">No graded trades by mood yet.</div>`
+      }</div>`
+    : "";
   return `${lesson}${deeper}<h2>The desk</h2>${agents}<h2>Strategies</h2>${top.map(strat).join("") || `<p class="muted">None graded yet.</p>`}${
     rest.length ? `<details><summary>${rest.length} more</summary>${rest.map(strat).join("")}</details>` : ""
-  }`;
+  }${moods}`;
 }
 
 // The paper account against holding SPY over the same days, as two lines in percent.

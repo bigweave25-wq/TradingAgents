@@ -53,7 +53,10 @@ export interface Genes {
    * next session on (a break-even stop). Within one day the order is unknown, so it never acts the same day.
    */
   breakEvenR?: number;
-  /** Half size when the stock opens past the entry range (a gapper): half the risk, half the R. */
+  /**
+   * Half size when the stock opens inside the entry range, past its near end (a gapper): half the risk,
+   * half the R. An open past the far end still skips the trade.
+   */
   gapHalf?: true;
   /** Strategy-library settings (lab/library.ts), by name, e.g. { rsiBelow: 10 }. */
   params?: Record<string, number>;
@@ -256,7 +259,7 @@ export interface DeskConfig {
   /** Ivan's case against, an AI second opinion on each alert. Runs only when ANTHROPIC_API_KEY is set. */
   caseAgainst?: { model: string };
   /**
-   * The eight AI seats (agents/seats.ts): model, prices and a monthly cap. All off without
+   * The ten AI seats (agents/seats.ts): model, prices and a monthly cap. All off without
    * ANTHROPIC_API_KEY. Optional; defaults apply when absent.
    */
   ai?: AiSettings;
@@ -281,6 +284,11 @@ export interface DeskConfig {
    * to reach before switching them back on; it is shown in the reason. Optional; shorts are on when absent.
    */
   shorts?: { enabled: boolean; minAccount?: number };
+  /**
+   * The mood gate (lab/moodGate.ts): a champion is held back in a market mood only when the lab proves it
+   * loses there. On when absent; `enabled: false` turns it off.
+   */
+  moodGate?: { enabled: boolean };
 }
 
 export interface FuturesSettings {

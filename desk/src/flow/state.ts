@@ -1,13 +1,13 @@
 import { bucketOf } from "../core/buckets.ts";
 import { nextTradingDay } from "../core/calendar.ts";
 import { newYorkNow, weekStart } from "../core/clock.ts";
-import type { Ledger } from "../core/db.ts";
+import type { Ledger, SafetySource } from "../core/db.ts";
 import type { DeskConfig } from "../core/types.ts";
 import { estimatedEarnings, loadCatalysts } from "../data/catalysts.ts";
 import { earningsBlackout } from "../data/earnings.ts";
 import { econDay } from "../data/econ.ts";
 import { type PastTrade, protectionsOn } from "../risk/protections.ts";
-import { DEFAULT_MAX_OPEN_DAY_TRADES, type DeskState } from "../risk/riskDesk.ts";
+import { DEFAULT_MAX_OPEN_DAY_TRADES, type DeskState, deskStop } from "../risk/riskDesk.ts";
 import { onProbation } from "./probation.ts";
 import { watchPingsOn } from "./watchList.ts";
 
@@ -176,7 +176,8 @@ export function deskState(
     coolingOff: guard.coolingOff,
     pause: guard.pause,
     earnings: withEstimates(earningsBlackout(ledger, session, now), session, today),
-    econ: econDay(session, config),
+    // The session these plans trade in, not the bar they were drawn from (the same day as tradeDay above).
+    econ: session ? econDay(nextTradingDay(session), config) : null,
     probation: onProbation(ledger),
     killSwitch: ledger.getState("kill_switch") === "on",
     halted: ledger.getState("halted") === "on",
@@ -191,6 +192,50 @@ export function phoneStop(ledger: Ledger): string | null {
   if (ledger.getState("kill_switch") === "on") return "the kill switch is on";
   if (ledger.getState("halted") === "on") return "the desk is halted after a drawdown";
   return null;
+}
+
+/**
+ * Clears the kill switch you set, from the desk ("resume"), the Run workflow menu or a confirmed /resume
+ * on Telegram. It never clears the drawdown halt: that is a risk rule, cleared only by "resume --halt"
+ * run by hand on the desk after a review (`halt`). Even then the live drawdown check in the Risk Desk
+ * still applies. Every call is kept in the safety log with where it came from. Returns what changed, in
+ * plain words; with `config` it also names a live stop that still keeps the desk watch-only.
+ */
+export function resumeDesk(ledger: Ledger, source: SafetySource, halt = false, config?: DeskConfig): string {
+  const wasKilled = ledger.getState("kill_switch") === "on";
+  ledger.setState("kill_switch", "off");
+  ledger.deleteState(RESUME_ASK);
+  const lines = [wasKilled ? "Kill switch off." : "The kill switch was already off."];
+  const changes = [wasKilled ? "kill switch off" : "kill switch already off"];
+  if (ledger.getState("halted") === "on") {
+    if (halt) {
+      ledger.setState("halted", "off");
+      lines.push("Drawdown halt cleared.");
+      changes.push("drawdown halt cleared");
+    } else {
+      lines.push(
+        'The drawdown halt is still on: only "resume --halt", run by hand on the desk after a review, clears it.',
+      );
+      changes.push("drawdown halt still on");
+    }
+  }
+  ledger.logSafety(source, `resume: ${changes.join(", ")}`);
+  const still = phoneStop(ledger) ?? (config ? deskStop(deskState(ledger, config, ""), config) : null);
+  lines.push(still ? `Still watch-only: ${still}.` : "New trade ideas start again at the next run.");
+  return lines.join(" ");
+}
+
+/** The /resume question waiting for its confirm tap (its message id), in the ledger's state. */
+export const RESUME_ASK = "resume_ask";
+
+/**
+ * Turns the kill switch on, voids any /resume question still waiting for its tap, and keeps the change
+ * in the safety log.
+ */
+export function killSwitchOn(ledger: Ledger, source: SafetySource): void {
+  ledger.setState("kill_switch", "on");
+  ledger.deleteState(RESUME_ASK);
+  ledger.logSafety(source, "kill switch on");
 }
 
 /** The calendar's blackout, plus SEC-estimated report dates for stocks the calendar doesn't cover. */
