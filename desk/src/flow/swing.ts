@@ -8,6 +8,7 @@ import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
 import { regimeOn, swingRegimeVeto } from "../risk/regime.ts";
 import { rule } from "../risk/riskDesk.ts";
+import { panelLine } from "./panel.ts";
 import { deskState } from "./state.ts";
 
 /**
@@ -355,6 +356,12 @@ export async function swingScan(opts: {
       `OVERNIGHT RISK: sized at half the usual risk, about ${usd(atStop)} at the stop. A gap can open past the stop; the paper grade then exits at the open, so a loss can be bigger than 1R. Open swing trades: ${open.length + result.alerts.length + 1} of ${SWING.maxOpen}.`,
     ].join("\n");
     result.alerts.push({ proposal, shares: ruling.shares, holdDays, text });
+  }
+  // The strategy panel's count, once every swing recipe has logged its view of today's bars.
+  const all = ledger.proposals();
+  for (const a of result.alerts) {
+    const row = ledger.proposal(a.proposal.id);
+    if (row) a.text = `${a.text}\n${panelLine(all, row)}`;
   }
   ledger.finishRun(runId, `${result.alerts.length} swing alerts, ${result.skipped.length} held back`);
   return result;

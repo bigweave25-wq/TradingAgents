@@ -5,6 +5,7 @@ import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type CouncilRun, councilScan } from "../lab/council.ts";
+import { panelLine } from "./panel.ts";
 import { holdsOf, type ReviewResult, review } from "./review.ts";
 
 export interface SideIdea {
@@ -241,6 +242,12 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
       cls.footer,
     ].join("\n");
     result.ideas.push({ proposal, quantity, riskDollars: quantity * perUnit, text });
+  }
+  // The strategy panel's count, once every champion has logged its view of the day.
+  const all = ledger.proposals();
+  for (const idea of result.ideas) {
+    const row = ledger.proposal(idea.proposal.id);
+    if (row) idea.text = `${idea.text}\n${panelLine(all, row)}`;
   }
   ledger.finishRun(
     runId,

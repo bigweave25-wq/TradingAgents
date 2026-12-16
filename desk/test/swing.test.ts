@@ -101,6 +101,8 @@ test("after the close, swing recipes alert with the UNPROVEN label; the next mor
     assert.deepEqual(swingAlerted(ledger).length, result.alerts.length);
     // Each swing alert keeps the bars and recipe it came from, so `desk replay` can show it.
     for (const x of result.alerts) assert.equal(ledger.snapshot(x.proposal.id)?.bars.at(-1)?.date, day);
+    // And the strategy panel's count, as the morning list's alerts carry it.
+    for (const x of result.alerts) assert.match(x.text, /\nPANEL: (no other strategy flagged it|.*agree)/);
     // The day-trade recipe is not a swing recipe.
     assert.ok(result.alerts.every((x) => x.proposal.recipeId !== DAY.id));
 
