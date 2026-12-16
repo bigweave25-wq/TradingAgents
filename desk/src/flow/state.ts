@@ -125,7 +125,8 @@ export function deskState(
     coolingOff: guard.coolingOff,
     pause: guard.pause,
     earnings: withEstimates(earningsBlackout(ledger, session, now), session, today),
-    econ: econDay(session, config),
+    // The session these plans trade in, not the bar they were drawn from (the same day as tradeDay above).
+    econ: session ? econDay(nextTradingDay(session), config) : null,
     probation: onProbation(ledger),
     killSwitch: ledger.getState("kill_switch") === "on",
     halted: ledger.getState("halted") === "on",
