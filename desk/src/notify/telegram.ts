@@ -197,8 +197,8 @@ export class Telegram {
 
   /**
    * Sends text, with tap buttons or a reply box if asked, and returns the new message's ID. A text over
-   * Telegram's 4096 characters goes as several messages, split at blank lines, then line breaks, never
-   * inside an HTML tag; the buttons ride on the last one, whose ID is returned. A part Telegram can't
+   * Telegram's 4096 characters goes as several messages, split at blank lines, then line breaks (as HTML,
+   * never inside a tag or entity); the buttons ride on the last one, whose ID is returned. A part Telegram can't
    * read as HTML goes again as plain text, so nothing is lost.
    */
   async send(
@@ -206,7 +206,7 @@ export class Telegram {
     text: string,
     options: { buttons?: Buttons; askReply?: string; html?: boolean } = {},
   ): Promise<number> {
-    const parts = text.length > TEXT_MAX ? chunk([text], TEXT_MAX) : [text];
+    const parts = text.length > TEXT_MAX ? chunk([text], TEXT_MAX, options.html === true) : [text];
     let id = 0;
     for (const [i, part] of parts.entries()) {
       const params: Record<string, string> = {

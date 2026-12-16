@@ -102,7 +102,7 @@ test("a 6,000-character memo arrives whole, in two parts split at a blank line",
 test("long HTML is never cut inside a tag or entity", () => {
   const line = "🟢 <b>NVDA</b> hit its target · +1.23R on paper &amp; AT&amp;T held.";
   const text = Array.from({ length: 120 }, () => line).join(" ");
-  for (const part of splitLong(text, 1000)) {
+  for (const part of splitLong(text, 1000, true)) {
     assert.ok(part.length <= 1000);
     assert.equal((part.match(/<b>/g) ?? []).length, (part.match(/<\/b>/g) ?? []).length, part.slice(-40));
     assert.doesNotMatch(part, /<[^>]*$/, "no open tag at the end");
@@ -110,11 +110,28 @@ test("long HTML is never cut inside a tag or entity", () => {
   }
   // With no space at all, the hard cut still steps back out of a tag.
   const dense = `${"x".repeat(998)}<b>bold</b>${"y".repeat(50)}`;
-  assert.equal(splitLong(dense, 1000)[0], "x".repeat(998));
+  assert.equal(splitLong(dense, 1000, true)[0], "x".repeat(998));
   const entity = `${"x".repeat(997)}&amp;${"y".repeat(50)}`;
-  assert.equal(splitLong(entity, 1000)[0], "x".repeat(997));
+  assert.equal(splitLong(entity, 1000, true)[0], "x".repeat(997));
   // chunk() keeps short parts whole and packs them.
   assert.deepEqual(chunk(["a", "b"], 10), ["a\n\nb"]);
+});
+
+test("plain text with '<' or '&' still splits at a blank line, never mid-word", async () => {
+  // A plain memo (no HTML): its '<' is a less-than sign, not a tag.
+  const paras = Array.from({ length: 40 }, (_, i) => `Paragraph ${i}: ${"word ".repeat(28)}end.`);
+  const memo = `Chief weekly memo: win rate < 40% this week.\n\n${paras.join("\n\n")}\n\nTHREE THINGS.`;
+  assert.ok(memo.length > TEXT_MAX && memo.length < 2 * TEXT_MAX);
+  const t = scripted([]);
+  await t.bot.send("42", memo);
+  const texts = t.calls.map((c) => c.params.get("text") ?? "");
+  assert.equal(texts.length, 2, "two parts, not three");
+  assert.equal(texts.join("\n\n"), memo, "cut at a blank line");
+  assert.ok(texts[0]?.startsWith("Chief weekly memo: win rate < 40% this week."));
+  // '&' in plain text is just a character.
+  const att = `${"x".repeat(4090)} AT&T rest of text ${"y".repeat(100)}`;
+  assert.equal(splitLong(att, TEXT_MAX)[0], `${"x".repeat(4090)} AT&T`);
+  assert.equal(chunk([att], TEXT_MAX)[0], `${"x".repeat(4090)} AT&T`);
 });
 
 test("a part Telegram can't read as HTML goes again as plain text", async () => {

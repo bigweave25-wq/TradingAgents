@@ -2153,8 +2153,10 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
   }
   if (desk) {
     const sent = await phone.send("evening results", () =>
-      evening.flush("🌙 <b>Today's results</b> · paper only", (t) =>
-        desk.bot.send(desk.chatId, t, { html: true }),
+      evening.flush(
+        "🌙 <b>Today's results</b> · paper only",
+        (t) => desk.bot.send(desk.chatId, t, { html: true }),
+        true,
       ),
     );
     if (sent) for (const r of reviews) ledger.markReviewSent(r.proposalId);
