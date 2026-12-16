@@ -309,12 +309,15 @@ jobs:
 
       # A daily backup that outlives the cache: encrypted, because artifacts of a public repository
       # can be downloaded by anyone signed in to GitHub, and the ledger holds your taps and notes.
+      # After the morning scan (GitHub's or the desk clock's; the IBKR bridge downloads it) and after a run
+      # by hand. Not after every clock run, which would make fifty a day.
       - name: Encrypt the ledger backup
         id: pack
         if: >-
           always() && github.event_name != 'push' && github.ref == 'refs/heads/main' &&
-          hashFiles('desk/data/desk.db') != '' && (github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5' ||
-          github.event_name == 'workflow_dispatch')
+          hashFiles('desk/data/desk.db') != '' &&
+          (github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5' ||
+          (github.event_name == 'workflow_dispatch' && (inputs.slot == '' || inputs.command == 'scan')))
         env:
           PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
         run: |

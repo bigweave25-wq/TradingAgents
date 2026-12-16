@@ -359,6 +359,21 @@ repository can be downloaded by signed-in users, hence the encryption), and a ru
 restores the latest backup. Without either, the run starts a new ledger and says so with a warning. Don't run `telegram listen` elsewhere at the same time: whichever
 reads a tap first logs it in its own ledger.
 
+### The desk's clock (cloud server)
+
+GitHub's own schedule can start a run hours late, or not at all. The fix is a clock on the same small
+cloud server that runs the IBKR bridge (`desk/broker/CLOUD.md`, "The desk's clock"). Systemd timers
+there start `scan`, `intraday`, `review`, `futures` and `crypto` on the minute, at the same UTC times as
+the schedule in `desk.yml`, by asking GitHub to run the workflow ("workflow_dispatch") with the command
+and the slot it stands for. It needs one token in the server's `.env`: `GITHUB_TOKEN_DISPATCH`, a
+fine-grained token for this repository only, with Actions: read and write. If GitHub won't start a run
+after three retries, the clock tells you on Telegram.
+
+GitHub's schedule stays on as a backup. Both can fire for the same slot: the desk notes each slot it ran
+in the ledger, and the second start says "already ran" and does nothing. The `desk` queue runs them one
+after the other, so they never run at once. The weekly league, the Saturday lab and the overnight tap
+check stay on GitHub's schedule only.
+
 ### Ask about a stock, and a watch list
 
 Send the desk bot `/ask TSLA` (several at once is fine) and the desk answers on its next run, within

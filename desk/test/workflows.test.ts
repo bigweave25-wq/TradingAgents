@@ -138,6 +138,11 @@ test("push runs are read-only: no phone, no ledger save, no backup", () => {
       gh(`github.event_name != 'push' && secrets.${secret} || ''`),
       `a push run never gets ${secret}`,
     );
+  assert.match(
+    stepNamed(steps, "pack").if ?? "",
+    /github\.event_name == 'workflow_dispatch' && \(inputs\.slot == '' \|\| inputs\.command == 'scan'\)/,
+    "a backup after the morning scan and after a run by hand, not after every clock run",
+  );
   for (const name of ["lock", "pack"])
     assert.match(stepNamed(steps, name).if ?? "", /github\.event_name != 'push'/, `${name} skips push runs`);
 });
