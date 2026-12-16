@@ -14,9 +14,16 @@
     "max_new_tickets_per_day": 3,
     "max_shares_per_ticket": 500,
     "max_notional_per_ticket": 10000,
+    "max_pct_of_netliq_per_ticket": 10,
+    "max_pct_of_available_funds_per_ticket": 90,
     "max_notional_per_day": 25000,
     "min_price": 5,
-    "allow_short": false
+    "allow_short": false,
+    "min_net_liquidation_pct_of_high": 75,
+    "half_size_below_pct_of_high": 80
+  },
+  "paper": {
+    "min_net_liquidation": 2000
   },
   "times": {
     "place_from_ny": "08:00",

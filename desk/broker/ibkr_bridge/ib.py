@@ -110,7 +110,7 @@ class IbBroker:
         return list(self.ib.managedAccounts())
 
     def summary(self, account: str) -> dict[str, str]:
-        wanted = {"NetLiquidation", "TotalCashValue", "BuyingPower", "AvailableFunds", "AccountType"}
+        wanted = {"NetLiquidation", "TotalCashValue", "BuyingPower", "AvailableFunds", "AccountType", "DayTradesRemaining"}
         return {v.tag: f"{v.value} {v.currency}".strip() for v in self.ib.accountSummary(account) if v.tag in wanted}
 
     def positions_text(self, account: str) -> list[str]:
@@ -199,6 +199,20 @@ class IbBroker:
             if v.tag == "NetLiquidation":
                 return num(v.value, default=None)
         return None
+
+    # The account tags the bridge's checks read at send time.
+    ACCOUNT_TAGS = ("NetLiquidation", "AvailableFunds", "DayTradesRemaining")
+
+    def account_values(self, account: str) -> dict[str, float]:
+        """NetLiquidation, AvailableFunds and DayTradesRemaining (-1 means no limit), as plain floats; a tag IBKR
+        has not sent, or sent empty, is left out."""
+        out: dict[str, float] = {}
+        for v in self.ib.accountSummary(account):
+            if v.tag in self.ACCOUNT_TAGS and v.tag not in out:
+                value = num(v.value, default=None)
+                if value is not None:
+                    out[v.tag] = value
+        return out
 
     def quote(self, symbol: str) -> Quote:
         """A snapshot: last price, yesterday's close and whether trading is halted now. Empty fields without

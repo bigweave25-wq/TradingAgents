@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, TypeVar
 from zoneinfo import ZoneInfo
 
+from . import calendar as cal
 from .cycle import NY, Alerts, error_kind, hhmm, run_cycle
 from .settings import Settings
 from .state import State
@@ -102,9 +103,11 @@ class Day:
         self.tickets[:] = self.load_tickets()
 
     def last_out_by(self) -> str:
-        """The latest out-by time of today's tickets (desk time), worked out again on every pass."""
+        """The latest out-by time of today's tickets (desk time), worked out again on every pass; on an
+        early-close day none is later than 15 minutes before the close."""
         times = [t.out_by for t in self.tickets] + [r["body_out_by"] for r in self.open_rows() if r["body_out_by"]]
-        return max(times, default=self.settings["times"]["no_new_entries_after"])
+        last = hhmm(max(times, default=self.settings["times"]["no_new_entries_after"]))
+        return f"{cal.out_by(self.session, last, self.settings.desk_timezone()):%H:%M}"
 
     def open_rows(self) -> list[dict]:
         out = []

@@ -975,11 +975,12 @@ def test_an_entry_is_cancelled_when_todays_open_cannot_be_read(settings, tickets
     b = FakeBroker()  # no opening prices: like a paper account without market data
     aapl = tickets[0]
     cycle(b, settings, tickets[:1], at(9, 0))
-    cycle(b, settings, tickets[:1], at(9, 31))
-    assert b.cancelled == []  # a minute for the data to arrive
-    lines = cycle(b, settings, tickets[:1], at(9, 33))
+    cycle(b, settings, tickets[:1], at(9, 33))
+    cycle(b, settings, tickets[:1], at(9, 49))
+    assert b.cancelled == []  # 20 minutes for delayed data to arrive
+    lines = cycle(b, settings, tickets[:1], at(9, 51))
     assert b.cancelled == [(aapl.id, True)]
-    assert any("open could not be read" in line for line in lines)
+    assert any("open could not be read by 20 minutes" in line for line in lines)
 
 
 def test_a_known_open_inside_the_range_keeps_the_entry(settings, tickets):
@@ -1104,7 +1105,7 @@ def test_a_dry_run_does_not_raise_the_high_and_reset_high_forgets_it(settings):
     from ibkr_bridge.guards import high_key
 
     settings.data["mode"] = "live"
-    state = State(settings.path("state_db"))
+    state = State(settings.state_path())  # live keeps its own ledger
     assert _money(settings, state, 9_000.0, send=False) is None
     assert state.stored_value(high_key("live", "U1")) is None
     _money(settings, state, 1_500.0)
@@ -1115,7 +1116,7 @@ def test_a_dry_run_does_not_raise_the_high_and_reset_high_forgets_it(settings):
     data["mode"] = "live"
     live.write_text(json.dumps(data))
     assert main(["reset-high", "--settings", str(live)]) == 0
-    state = State(settings.path("state_db"))
+    state = State(settings.state_path())
     assert state.stored_value(high_key("live", "U1")) is None
     state.close()
 
@@ -1290,9 +1291,13 @@ def test_a_ticket_over_the_caps_is_shrunk_never_grown(settings, tickets):
 def test_a_shrunk_ticket_that_no_longer_pays_its_costs_is_skipped(settings, tickets):
     from ibkr_bridge.sizing import fit_to_caps
 
+    from ibkr_bridge.tickets import parse_ticket
+
+    raw = dict(tickets[0].raw)
+    raw["targets"] = [{"price": 101.5, "quantity": 12}, {"price": 107.3, "quantity": 13}]
     settings.data["limits"]["max_shares_per_ticket"] = 2  # 1 share a bracket
-    settings.data["costs"]["min_commission_per_order"] = 1.5  # $3 of commission on one share, for $4.40 reward
-    fit = fit_to_caps(tickets[0], settings)
+    # $1 a share each way on one share (1% of $100.50 caps it at $1.005), for a $1.00 reward
+    fit = fit_to_caps(parse_ticket(raw), settings)
     assert fit.ticket is None and "round-trip cost" in fit.note
 
 

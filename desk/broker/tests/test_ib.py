@@ -184,3 +184,27 @@ def test_completed_orders_are_read_for_the_bridges_tickets():
 
     done = IbBroker.attach(Completed()).completed_orders()
     assert [(o.ref, o.status, o.quantity, o.limit) for o in done] == [(f"{TID}|e1", "Cancelled", 12.0, 100.5)]
+
+
+def test_account_values_for_the_send_time_checks():
+    """NetLiquidation, AvailableFunds and DayTradesRemaining (-1: no limit) as floats; an empty tag is left out."""
+    from ib_async import AccountValue
+
+    class Summary(StubIB):
+        def __init__(self, values):
+            super().__init__()
+            self.values = values
+
+        def accountSummary(self, _account=""):
+            return self.values
+
+    broker = IbBroker.attach(Summary([
+        AccountValue("U1", "NetLiquidation", "1500.25", "USD", ""),
+        AccountValue("U1", "AvailableFunds", "1420", "USD", ""),
+        AccountValue("U1", "DayTradesRemaining", "-1", "", ""),
+        AccountValue("U1", "BuyingPower", "5680", "USD", ""),
+    ]))
+    assert broker.account_values("U1") == {"NetLiquidation": 1500.25, "AvailableFunds": 1420.0,
+                                           "DayTradesRemaining": -1.0}
+    empty = IbBroker.attach(Summary([AccountValue("U1", "DayTradesRemaining", "", "", "")]))
+    assert empty.account_values("U1") == {}

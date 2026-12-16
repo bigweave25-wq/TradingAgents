@@ -33,7 +33,7 @@ from .orders import brackets_for, describe
 from .safety import Refusal, choose_account, paper_record_problems, ticket_problems
 from .settings import load_settings
 from .sizing import fit_to_caps
-from .state import State
+from .state import open_state
 from .lock import AlreadyRunning, single_bridge
 from .reconcile import reconcile
 from .runner import EXIT_ALREADY_RUNNING, EXIT_NO_CONNECTION, EXIT_NO_LEDGER, EXIT_REFUSED, Day
@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         return _pull(settings, env, session, args.wait_until)
 
     if args.command == "reset-high":
-        state = State(settings.path("state_db"))
+        state = open_state(settings)
         gone = state.forget_prefix(f"netliq_high:{settings['mode']}:")
         print(f"Forgot {gone} stored high{'' if gone == 1 else 's'} for {settings['mode']} mode.")
         return 0
@@ -98,12 +98,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "report":
         from .report import report_text
 
-        state = State(settings.path("state_db"))
+        state = open_state(settings)
         print(report_text(state.rows()))
         return 0
 
     if args.command == "status":
-        state = State(settings.path("state_db"))
+        state = open_state(settings)
         rows = state.rows()
         for r in rows:
             pnl = "" if r["pnl"] is None else f" P&L ${r['pnl']:,.2f}"
@@ -127,8 +127,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"note: {p}")
 
     if args.command == "tickets":
-        state = State(settings.path("state_db"))
-        count, notional = state.day_totals(session)
+        state = open_state(settings)
+        # No connection here: the account's own caps (share of NetLiquidation and AvailableFunds, half size,
+        # day trades left) are checked at send time. A "would send" counts against the day's caps, as a send would.
+        count, notional = state.day_totals(session, settings["mode"])
         if not tickets:
             print(f"No tickets for {session}.")
         for t in tickets:
@@ -138,8 +140,14 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             t = fit.ticket
             print(describe(t, brackets_for(t)) + (f"\n  ({fit.note})" if fit.note else ""))
+            if state.was_sent(t.id):
+                print("  -> already sent")
+                continue
             why = ticket_problems(t, settings, session=session, tickets_sent_today=count, notional_sent_today=notional)
-            print("  -> " + ("already sent" if state.was_sent(t.id) else ("SKIP: " + "; ".join(why) if why else "would send")))
+            print("  -> " + ("SKIP: " + "; ".join(why) if why else "would send"))
+            if not why:
+                count, notional = count + 1, notional + t.quantity * t.far
+        print("(The account's own caps, half size and IBKR's day trades left are checked when sending.)")
         return 0
 
     if args.send and args.command in ("cycle", "run", "flatten"):
@@ -173,11 +181,15 @@ def main(argv: list[str] | None = None) -> int:
         broker.close_connection()
         return EXIT_REFUSED
 
-    state = State(settings.path("state_db"))
+    state = open_state(settings)
     # Only the commands that open trades are locked: check and flatten always work, so a live position can
-    # always be closed.
+    # always be closed. The paper record is read from the paper ledger, and only paper mismatches count.
     if settings.live and args.command in ("cycle", "run") and not args.manage_only:
-        problems = paper_record_problems(state.rows(), settings["live"], state.mismatch_times())
+        paper = open_state(settings, paper=True)
+        try:
+            problems = paper_record_problems(paper.rows(), settings["live"], paper.mismatch_times(mode="paper"))
+        finally:
+            paper.close()
         if problems:
             print("REFUSED: live trading is locked: " + "; ".join(problems))
             state.close()
@@ -271,9 +283,10 @@ def _watchdog(settings, env, session: str, send: bool) -> int:
     def account_of(broker) -> str:
         return choose_account(settings, broker.managed_accounts())
 
-    state = State(settings.path("state_db"))
+    state = open_state(settings)
     try:
-        return run_watchdog(settings, state, session, account_of, connect, notify, send=send)
+        return run_watchdog(settings, state, session, account_of, connect, notify, send=send,
+                            now=datetime.now(timezone.utc))
     except Refusal as e:
         print(f"REFUSED: {e}")
         return EXIT_REFUSED
@@ -320,10 +333,10 @@ def _pull(settings, env, session, wait_until) -> int:
 def _left_open(settings, session: str, *, today: bool = False) -> str:
     """Unfinished tickets from earlier days (and today's too, with `today`), as "AAPL from 2026-12-15, ...";
     "" when there are none or the bridge has no ledger yet."""
-    path = settings.path("state_db")
+    path = settings.state_path()
     if not path.exists():
         return ""
-    state = State(path)
+    state = open_state(settings)
     try:
         rows = state.earlier_unfinished(session) + (state.rows(session, unfinished=True) if today else [])
     finally:

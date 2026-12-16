@@ -7,8 +7,8 @@ ticket id as their IBKR order reference.
 What it does, in order:
 1. Kill switch (the desk's `npm run desk -- kill`, or a file named STOP next to settings.json): cancels every
    unfilled entry and sends nothing new. Stops and targets on filled shares stay at the broker.
-2. Sends today's tickets that pass every check in safety.py, from `place_from_ny` until
-   `no_new_entries_after`.
+2. Sends today's tickets that pass every check in safety.py and guards.py, from `place_from_ny` until
+   `no_new_entries_after` (earlier on an early-close day; nothing on a market holiday, see calendar.py).
 3. For each ticket already sent:
    - an entry still unfilled after the open, when the stock opened past the far end of the range, is
      cancelled (the paper engine calls that "expired");
@@ -26,18 +26,23 @@ from datetime import datetime, time
 from typing import Callable
 from zoneinfo import ZoneInfo
 
+from . import calendar as cal
 from . import orders as O
 from .safety import ticket_problems
 from .settings import Settings
 from .state import SETTLED, State, record_in_desk
 from .close import close_ticket
-from .sizing import fit_to_caps
-from .guards import losses_hold, money_hold, pace_hold, quote_problems
+from .sizing import Room, fit_to_caps
+from .guards import (
+    day_trade_hold, half_size, losses_hold, money_hold, pace_hold, past_the_range, quote_problems,
+)
 from .model import AtIbkr, Broker, FillRow, OpenOrder, Tally, UnknownStock, exit_kinds, of_ticket, ref, shares_held, tally, unprotected_brackets  # noqa: F401
 from .tickets import Ticket
 
 NY = ZoneInfo("America/New_York")
 MARKET_OPEN = time(9, 30)
+# The note on an entry cancelled because today's open could not be read (counted in the day's report).
+OPEN_UNKNOWN = "today's open could not be read"
 
 
 def hhmm(s: str) -> time:
@@ -73,6 +78,13 @@ class Alerts:
         self.seen.add(kind)
         self.notify(f"{self.prefix} {text}")
 
+    def once(self, kind: str) -> bool:
+        """True the first time `kind` comes up in this run (for something said and logged, not sent)."""
+        if kind in self.seen:
+            return False
+        self.seen.add(kind)
+        return True
+
 
 def error_kind(e: BaseException) -> str:
     return type(e).__name__
@@ -93,6 +105,9 @@ class Pass:
     report: list[str]
     # Today's tickets: id -> entry dollars, for the day's caps as IBKR sees them.
     todays: dict[str, float] = field(default_factory=dict)
+    # A dry run's "would send" tickets this pass (id -> entry dollars): counted against the day's caps, so the
+    # dry run previews what a real pass would send.
+    would_send: dict[str, float] = field(default_factory=dict)
 
     @property
     def session(self) -> str:
@@ -104,7 +119,9 @@ class Pass:
 
     @property
     def cutoff(self) -> time:
-        return hhmm(self.settings["times"]["no_new_entries_after"])
+        """No new entries from this time (desk time): the setting, or earlier on an early-close day."""
+        return cal.entry_cutoff(self.session, hhmm(self.settings["times"]["no_new_entries_after"]),
+                                self.settings.desk_timezone())
 
     def say(self, text: str) -> None:
         self.report.append(text)
@@ -242,6 +259,15 @@ def send_new(p: Pass, tickets: list[Ticket], kill: bool, hold: str | None) -> No
     if kill:
         p.say("Kill switch is on: no new orders.")
         return
+    closed = cal.holiday(p.session)
+    if closed:
+        p.say(f"The market is closed today ({closed}): no new orders.")
+        return
+    if not cal.covered(p.session) and p.alert.once("calendar"):
+        p.say(f"The bridge's market calendar does not cover {p.session[:4]}: treating today as a normal full day."
+              " Add the year's holidays and early closes to ibkr_bridge/calendar.py.")
+        p.alert("calendar", f"the bridge's market calendar does not cover {p.session[:4]}; update"
+                " ibkr_bridge/calendar.py (holidays and early closes).")
     if not (p.clock.ny.time() >= hhmm(times["place_from_ny"]) and p.clock.desk.time() < p.cutoff):
         p.say(f"Outside the sending window ({times['place_from_ny']} NY to {p.cutoff:%H:%M} desk time).")
         return
@@ -288,15 +314,32 @@ def adopt(p: Pass, t: Ticket) -> None:
 
 
 def day_totals(p: Pass, at_ibkr: AtIbkr) -> tuple[int, float]:
-    """Tickets and entry dollars sent today: the larger of the bridge's ledger and what IBKR shows, so a lost
-    ledger cannot reset the day's caps."""
-    count, notional = p.state.day_totals(p.session)
+    """Tickets and entry dollars sent today by this mode and account: the larger of the bridge's ledger and
+    what IBKR shows, so a lost ledger cannot reset the day's caps. A dry run adds what it would have sent."""
+    count, notional = p.state.day_totals(p.session, p.settings["mode"], p.account)
     b_count, b_notional = at_ibkr.day_totals(p.todays)
-    return max(count, b_count), max(notional, b_notional)
+    return (max(count, b_count) + len(p.would_send), max(notional, b_notional) + sum(p.would_send.values()))
+
+
+def open_today(p: Pass) -> int:
+    """Today's tickets still open (orders live or shares held): each may yet become a day trade."""
+    return sum(1 for r in p.state.rows(p.session, unfinished=True)
+               if r["mode"] == p.settings["mode"] and r["account"] == p.account)
+
+
+def room_of(values: dict[str, float], at_ibkr: AtIbkr) -> Room:
+    working = sum(o.quantity * (o.limit or 0.0) for o in at_ibkr.orders if o.leg.startswith("e") and o.live)
+    return Room(values.get("NetLiquidation"), values.get("AvailableFunds"), working)
 
 
 def send_one(p: Pass, t: Ticket, at_ibkr: AtIbkr) -> None:
-    fit = fit_to_caps(t, p.settings)
+    values = p.broker.account_values(p.account)
+    held = day_trade_hold(p, values.get("DayTradesRemaining"), open_today(p))
+    if held:
+        p.say(f"skip {t.symbol} ({t.id}): {held}")
+        p.alert("day-trades", f"no new tickets: {held}.")
+        return
+    fit = fit_to_caps(t, p.settings, room_of(values, at_ibkr), half_size(p, values.get("NetLiquidation")))
     if fit.ticket is None:
         p.say(f"skip {t.symbol} ({t.id}): {fit.note}")
         return
@@ -309,13 +352,22 @@ def send_one(p: Pass, t: Ticket, at_ibkr: AtIbkr) -> None:
     if problems:
         p.say(f"skip {t.symbol} ({t.id}): " + "; ".join(problems))
         return
-    problems = quote_problems(p, t.symbol)
+    q = p.broker.quote(t.symbol)
+    problems = quote_problems(p, t.symbol, q)
     if problems:
         p.say(f"skip {t.symbol} ({t.id}): " + "; ".join(problems))
         p.alert(f"quote:{t.id}", f"skipped {t.symbol} for now: " + "; ".join(problems))
         return
+    late = past_the_range(p, t, q.price)
+    if late:
+        # For good: sending it later would only catch a pullback into a range the stock already left.
+        if p.send:
+            p.state.record_skipped(t, p.account, p.settings["mode"], late)
+        p.say(f"skip {t.symbol} ({t.id}): {late}")
+        return
     brackets = O.brackets_for(t)
     if not p.send:
+        p.would_send[t.id] = t.quantity * t.far
         p.act("send " + O.describe(t, brackets) + (f"\n  ({fit.note})" if fit.note else ""), t.id)
         return
     p.broker.qualify(t.symbol)
@@ -346,11 +398,14 @@ def ticket_is_long(row, t: Ticket | None) -> bool:
     return t.long if t else json.loads(row["body"]).get("action") == "buy"
 
 
-def out_by_of(row, t: Ticket | None, fallback: time) -> time:
+def out_by_of(p: Pass, row, t: Ticket | None) -> time:
+    """The ticket's out-by time (desk time), never later than 15 minutes before an early close."""
     if t:
-        return hhmm(t.out_by)
-    written = (json.loads(row["body"]).get("timeLimit") or {}).get("outBy")
-    return hhmm(written) if written else fallback
+        written = t.out_by
+    else:
+        written = (json.loads(row["body"]).get("timeLimit") or {}).get("outBy")
+    when = hhmm(written) if written else p.cutoff
+    return cal.out_by(p.session, when, p.settings.desk_timezone())
 
 
 def watch(p: Pass, row, t: Ticket | None) -> None:
@@ -384,7 +439,7 @@ def watch(p: Pass, row, t: Ticket | None) -> None:
         protect(p, row, unprotected_brackets(fills, orders))
         return
     now_desk = p.clock.desk.time()
-    if now_desk >= out_by_of(row, t, p.cutoff):
+    if now_desk >= out_by_of(p, row, t):
         out_by_close(p, row, tl, own)
         return
     if status == "flat" and own != 0 and not any(o.leg == "flat" for o in orders):
@@ -477,7 +532,7 @@ def open_problem(p: Pass, t: Ticket, long: bool) -> str | None:
             return None
         p.alert("open-unknown", "could not read today's opening price from IBKR (market data?). Entries are"
                 " cancelled rather than traded blind.")
-        return f"today's open could not be read by {grace} minutes after 9:30"
+        return f"{OPEN_UNKNOWN} by {grace} minutes after 9:30"
     if (opened > t.far) if long else (opened < t.far):
         return f"opened at {opened:.2f}, past the far end {t.far:.2f}"
     return None
