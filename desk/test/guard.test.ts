@@ -2,7 +2,18 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
-import { checkRequest, DATA_HOSTS, GuardError } from "../src/core/guard.ts";
+import {
+  checkRequest,
+  DATA_HOSTS,
+  DataStalledError,
+  dataFetch,
+  dataStall,
+  GuardError,
+  MAX_TIMEOUTS_IN_A_ROW,
+  resetDataStall,
+} from "../src/core/guard.ts";
+import { alpacaDaily } from "../src/data/alpacaDaily.ts";
+import { DataError } from "../src/data/provider.ts";
 
 const SRC = join(import.meta.dirname, "..", "src");
 
@@ -89,5 +100,41 @@ test("the strategy lab and its rules import no AI agent: the past is graded by c
       /from "\.\.\/agents\/|from "\.\/agents\//,
       `${relative(SRC, file)} imports an AI agent`,
     );
+  }
+});
+
+test("a data server that times out a few times in a row stops the run's data requests at once", async () => {
+  const real = globalThis.fetch;
+  let calls = 0;
+  let stall = true;
+  globalThis.fetch = (async () => {
+    calls++;
+    if (stall) throw new DOMException("The operation timed out.", "TimeoutError");
+    return new Response("{}");
+  }) as typeof fetch;
+  try {
+    resetDataStall();
+    const url = "https://api.tauric.ai/v1/securities/AAPL/history";
+    // A success in between resets the count: only timeouts in a row stop the run.
+    await assert.rejects(dataFetch(url));
+    stall = false;
+    await dataFetch(url);
+    stall = true;
+    for (let i = 0; i < MAX_TIMEOUTS_IN_A_ROW; i++)
+      await assert.rejects(dataFetch(url), { name: "TimeoutError" });
+    assert.match(dataStall() ?? "", /timed out 3 times in a row/);
+    const before = calls;
+    await assert.rejects(dataFetch(url), DataStalledError);
+    assert.equal(calls, before, "no more requests go out");
+    // The data code gives up at once instead of retrying with waits.
+    let waited = 0;
+    const alpaca = alpacaDaily({ keyId: "k", secret: "s" }, dataFetch, undefined, async (ms) => {
+      waited += ms;
+    });
+    await assert.rejects(alpaca.dailyBars("AAPL"), DataError);
+    assert.equal(waited, 0, "no retry waits once stalled");
+  } finally {
+    globalThis.fetch = real;
+    resetDataStall();
   }
 });

@@ -1,4 +1,4 @@
-import { dataFetch } from "../core/guard.ts";
+import { DataStalledError, dataFetch } from "../core/guard.ts";
 import type { Bar } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "./provider.ts";
 
@@ -33,6 +33,7 @@ async function get(path: string, query: Record<string, string>): Promise<BarsRes
     try {
       response = await dataFetch(url, { Authorization: `Bearer ${key}` });
     } catch (error) {
+      if (error instanceof DataStalledError) throw new DataError(error.message);
       if (attempt < 2) {
         await sleep(1000 * 2 ** attempt);
         continue;

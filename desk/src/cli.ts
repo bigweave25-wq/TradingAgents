@@ -33,7 +33,7 @@ import { outByFor, wallClock, zonedInstant } from "./core/calendar.ts";
 import { clockLabel, dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { isRealFill, Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
-import { dataFetch, earningsFetch } from "./core/guard.ts";
+import { dataFetch, dataStall, earningsFetch } from "./core/guard.ts";
 import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Proposal, Recipe } from "./core/types.ts";
 import {
@@ -2695,7 +2695,10 @@ main().then(
     // phone send turns the run red too, here at the very end, after its work is done and saved.
     const failed = phone.summary();
     if (failed) console.error(failed);
-    process.exitCode = Math.max(Number(process.exitCode ?? 0) || 0, code, failed ? 1 : 0);
+    // A data server that stalled: the run stopped early and must not look green.
+    const stalled = dataStall();
+    if (stalled) console.error(`Data: ${stalled}.`);
+    process.exitCode = Math.max(Number(process.exitCode ?? 0) || 0, code, failed || stalled ? 1 : 0);
   },
   (error: unknown) => {
     console.error(`Error: ${(error as Error).message}`);

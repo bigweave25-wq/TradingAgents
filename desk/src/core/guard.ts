@@ -28,10 +28,43 @@ export const REQUEST_TIMEOUT_MS = 60_000;
 export const ALERT_TIMEOUT_MS = 90_000;
 const limit = (ms = REQUEST_TIMEOUT_MS) => AbortSignal.timeout(ms);
 
+/**
+ * The run's whole data deadline. Each request has its own limit, but the data code retries, and over a
+ * long watch list a stalled server could still hold the job until GitHub kills it at 15 minutes. After
+ * this many timeouts in a row, every further data request this run fails at once, and the run ends red
+ * (dataStall, read by the CLI at the end).
+ */
+export const MAX_TIMEOUTS_IN_A_ROW = 3;
+let timeoutsInARow = 0;
+
+/** Thrown by dataFetch once the data server has timed out MAX_TIMEOUTS_IN_A_ROW times in a row. */
+export class DataStalledError extends Error {}
+
+/** Why this run stopped asking for data, or null. */
+export function dataStall(): string | null {
+  return timeoutsInARow >= MAX_TIMEOUTS_IN_A_ROW
+    ? `the data server timed out ${MAX_TIMEOUTS_IN_A_ROW} times in a row, so this run stopped asking it for data`
+    : null;
+}
+
+/** For tests: a fresh run. */
+export function resetDataStall(): void {
+  timeoutsInARow = 0;
+}
+
 /** `fetch` for the desk: GET only, data hosts only. */
-export function dataFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
+export async function dataFetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
   checkRequest(url, "GET");
-  return fetch(url, { method: "GET", headers, signal: limit() });
+  const stalled = dataStall();
+  if (stalled) throw new DataStalledError(stalled);
+  try {
+    const response = await fetch(url, { method: "GET", headers, signal: limit() });
+    timeoutsInARow = 0;
+    return response;
+  } catch (error) {
+    if ((error as Error).name === "TimeoutError") timeoutsInARow++;
+    throw error;
+  }
 }
 
 /**
