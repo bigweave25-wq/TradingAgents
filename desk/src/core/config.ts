@@ -81,6 +81,14 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
   }
   if (config.moodGate !== undefined && typeof config.moodGate.enabled !== "boolean")
     fail('"moodGate.enabled" must be true or false');
+  if (config.scoreboard !== undefined) {
+    const b = config.scoreboard;
+    if (typeof b.enabled !== "boolean") fail('"scoreboard.enabled" must be true or false');
+    if (b.shadow !== true)
+      fail(
+        '"scoreboard.shadow" must be true: the scoreboard only ranks and reports, and the mode that changes sizes is not built',
+      );
+  }
   if (config.regime !== undefined) {
     if (!/^[A-Za-z.]+$/.test(config.regime.symbol ?? "")) fail('"regime.symbol" must be a ticker');
     if (!(Number.isInteger(config.regime.days) && config.regime.days >= 20))

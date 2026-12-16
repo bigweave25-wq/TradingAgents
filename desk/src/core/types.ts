@@ -291,6 +291,12 @@ export interface DeskConfig {
    * loses there. On when absent; `enabled: false` turns it off.
    */
   moodGate?: { enabled: boolean };
+  /**
+   * The scoreboard (lab/scoreboardRound.ts): ranks every strategy by how much evidence it has and records
+   * what size it would get. Shadow only: `shadow` must be true, since nothing built lets it change a size,
+   * veto, alert or ticket, and a config with `shadow: false` is refused. Off when absent.
+   */
+  scoreboard?: { enabled: boolean; shadow: boolean };
 }
 
 export interface QuantSettings {

@@ -40,6 +40,7 @@
   "shorts": { "enabled": false, "minAccount": 5000 },
   "quant": { "enabled": true, "picksPath": "quant-state/picks.json", "alerts": false, "maxPerDay": 3 },
   "moodGate": { "enabled": true },
+  "scoreboard": { "enabled": true, "shadow": true },
   "watchlist": ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "AMZN", "META", "GOOGL", "SPY", "QQQ"],
   "universe": { "allStocks": true, "maxSymbols": 1500 },
   "crypto": {
