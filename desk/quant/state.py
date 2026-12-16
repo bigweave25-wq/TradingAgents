@@ -4,6 +4,7 @@ champion.json   the formula in use: recipe, weights, standardization, its honest
 previous.json   the champion before the last change (for rollback)
 shadow.json     a challenger that passed every gate, watched beside the champion before it can take over
 benched.json    the last champion the drift check benched
+cadence.json    when the champion last changed (promotion, refit or rollback): upgrades wait 28 days (cadence.py)
 blacklist.json  every benched recipe, kept out of the challengers for a year of new bars
 tries.jsonl     every challenger ever tried (written as each is judged) and each new shadow, one JSON line
                 each, append-only and hash-chained

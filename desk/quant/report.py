@@ -53,10 +53,26 @@ def write_report(path, s):
     L.append("## What changed\n")
     for e in s["events"]:
         L.append(f"- {e}")
+    cad = s.get("cadence")
     passed = [t for t in s["tries"] if t["passed"]]
     if not passed:
         L.append("- No challenger passed every gate, so the formula in use did not change.")
     L.append("")
+    if cad:
+        L.append("## Cadence: weekly review, monthly upgrades\n")
+        L.append(f"Every week the challengers are tried and logged, the shadow is watched and the champion is checked "
+                 f"for drift. The formula in use changes (a shadow promoted, the yearly refit adopted) at most once every "
+                 f"{cad['days']} days; a drift rollback to a safer version is always allowed.\n")
+        if cad["last_change"]:
+            L.append(f"- Last change: {cad['last_change']} ({cad['kind']}). Next upgrade day: {cad['next_change']}"
+                     + ("" if not cad["due"] else " (an upgrade may happen now)") + ".")
+        else:
+            L.append("- No change yet: an upgrade may happen now.")
+        wp = cad.get("would_promote")
+        if wp:
+            L.append(f"- **Would promote on {wp['date']}**: shadow v{wp['version']} qualified on {wp['qualified']} "
+                     f"(one-sided p {wp['p_better']:.4f}) and waits for the upgrade day.")
+        L.append("")
     L.append(f"## The champion: version {ch['version']}, {ch['status']}\n")
     L.append(f"Status {ch['status']}: {STATUS_WORDS.get(ch['status'], '')}. ")
     L.append(f"Recipe: {len(rec['features'])} features, exit '{rec['exit']}' ({s['exit_words'][rec['exit']]}), "

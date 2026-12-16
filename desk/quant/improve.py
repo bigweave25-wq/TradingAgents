@@ -22,7 +22,11 @@
    the same years.
 6. The best challenger that passes EVERY gate becomes the shadow (never straight to champion). Versions
    are never reused: a new shadow's number is above every version ever recorded.
-7. report.md says what happened in plain English.
+7. Weekly review, monthly upgrades (cadence.py): everything above is judged and logged every week, but the
+   formula in use changes (a shadow promoted, the yearly refit adopted) at most once per 28 days. A shadow
+   that qualifies early waits, and report.md says "would promote on <date>". A drift rollback is always
+   allowed (it reduces risk) and is noted as such.
+8. report.md says what happened in plain English.
 """
 from __future__ import annotations
 
@@ -33,7 +37,7 @@ import time
 import numpy as np
 from scipy import stats as sst
 
-from . import library
+from . import cadence, library
 from .data import bars_dir_from, load_panel
 from .evaluate import (DRIFT_PICKS, GATE, complete_until, deflated_sharpe, drift_alpha, evaluate, gate, paired,
                        replay, subset, summarize)
@@ -218,7 +222,7 @@ def run(bars: str | None, state_dir: str, max_tries: int = 12, only: list | None
         bootstrapped = True
 
     # ---- 2. shadow check --------------------------------------------------------------------------------
-    shadow_note, promoted_now = None, False
+    shadow_note, promoted_now, would_promote = None, False, None
     if shadow:
         s_idx = day_index(lab, shadow["since"])
         days = lab.T - 1 - s_idx
@@ -235,7 +239,8 @@ def run(bars: str | None, state_dir: str, max_tries: int = 12, only: list | None
                            p_worse=p_worse, shadow_avg=float(a["net"].mean()) if n_set else None,
                            champion_avg=float(b["net"].mean()) if len(b["net"]) else None)
         ready = full >= SHADOW_MIN_DAYS and n_set >= SHADOW_MIN_PICKS and pr["months"] >= SHADOW_MIN_MONTHS
-        if ready and p_better <= SHADOW_P:
+        qualifies = ready and p_better <= SHADOW_P
+        if qualifies and cadence.change_due(st, today):
             old = champ
             champ = dict(shadow, status="proven", promoted=today, drift_blocks_judged=0)
             champ["history"] = (old.get("history") or []) + [dict(
@@ -245,6 +250,7 @@ def run(bars: str | None, state_dir: str, max_tries: int = 12, only: list | None
             st.put("champion", champ)
             st.remove("shadow")
             promoted_now = True
+            cadence.mark(st, today, "promotion", champ["version"], f"shadow v{champ['version']} replaced v{old['version']}")
             for f in old["recipe"]["features"]:
                 if f not in champ["recipe"]["features"]:
                     lib.setdefault(f, {})["status"] = "retired"
@@ -254,6 +260,15 @@ def run(bars: str | None, state_dir: str, max_tries: int = 12, only: list | None
                           f"on the same days (t {pr['t']:.1f} over {pr['months']} months, one-sided p {p_better:.4f}, "
                           f"needed <= {SHADOW_P}). The old champion v{old['version']} is kept as previous.json for rollback.")
             shadow = None
+        elif qualifies:
+            # It has earned its place, but the formula in use changes at most once every CADENCE_DAYS.
+            when = cadence.next_change(st, today)
+            would_promote = dict(version=shadow["version"], date=when, qualified=today, p_better=p_better)
+            events.append(f"Shadow v{shadow['version']} qualifies to become the champion (on {full} trading days of "
+                          f"complete picks it earns {pr['mean']:+.2f}R a month more, one-sided p {p_better:.4f}, needed "
+                          f"<= {SHADOW_P}), but the formula changed {cadence.days_since(st, today)} days ago "
+                          f"({cadence.last_change(st)}) and upgrades come at most once every {cadence.CADENCE_DAYS} days: "
+                          f"would promote on {when}, if it still qualifies at that week's look.")
         elif ready and p_worse <= SHADOW_P:
             st.remove("shadow")
             events.append(f"Shadow v{shadow['version']} was dropped: on {full} trading days whose picks' trades have all "
@@ -296,6 +311,11 @@ def run(bars: str | None, state_dir: str, max_tries: int = 12, only: list | None
                 events.append(f"ROLLBACK: champion v{benched['version']} is benched: {why}. v{champ['version']} "
                               f"(previous.json) is the champion again, and the benched recipe is not tried again "
                               f"for {BLOCK_BENCHED_DAYS} sessions.")
+                if not cadence.change_due(st, today):
+                    events.append(f"Rollback allowed inside the monthly upgrade limit (the formula last changed "
+                                  f"{cadence.days_since(st, today)} days ago, on {cadence.last_change(st)}): going back "
+                                  f"to a safer version is not an upgrade. The {cadence.CADENCE_DAYS} days start again today.")
+                cadence.mark(st, today, "rollback", champ["version"], f"v{benched['version']} benched by the drift check")
             else:
                 champ = benched
                 st.put("champion", champ)
@@ -326,11 +346,17 @@ def run(bars: str | None, state_dir: str, max_tries: int = 12, only: list | None
 
     # Scheduled refit: the walk-forward tested "refit once a year on everything so far"; do the same live.
     tt_idx = day_index(lab, champ["trained_through"])
-    if (lab.T - 1 - tt_idx) >= REFIT_EVERY_DAYS and champ["status"] != "benched" and shadow is None:
+    refit_wanted = (lab.T - 1 - tt_idx) >= REFIT_EVERY_DAYS and champ["status"] != "benched" and shadow is None
+    if refit_wanted and not cadence.change_due(st, today):
+        events.append(f"Yearly refit is due but waits for the monthly upgrade day: the formula changed "
+                      f"{cadence.days_since(st, today)} days ago ({cadence.last_change(st)}). It will be adopted on "
+                      f"{cadence.next_change(st, today)} or the first weekly run after.")
+    if refit_wanted and cadence.change_due(st, today):
         new = make_formula(lab, champ["recipe"], champ_ev, champ["version"], champ["status"], champ.get("note", ""), today)
         new["history"] = (champ.get("history") or []) + [dict(date=today, event="yearly refit, same recipe")]
         new["refits"] = champ.get("refits", 0) + 1
         champ = new
+        cadence.mark(st, today, "refit", champ["version"], "yearly refit, same recipe")
         events.append(f"Yearly refit: the champion's weights were refitted on every settled trade through {session} "
                       f"(same recipe; this is the schedule the walk-forward tested). Its live record restarts today.")
     st.put("champion", champ)
@@ -408,7 +434,7 @@ def run(bars: str | None, state_dir: str, max_tries: int = 12, only: list | None
     st.put("library", lib)
     summary = dict(today=today, session=session, champion=champ, shadow=new_shadow or shadow, events=events,
                    tries=[r["entry"] for r in results], total_tries=n_total, champion_eval=champ_ev,
-                   drift=drift, shadow_check=shadow_note, lab=lab, seconds=time.time() - t0, gate=GATE,
+                   drift=drift, shadow_check=shadow_note, cadence=cadence.summary(st, today, would_promote), lab=lab, seconds=time.time() - t0, gate=GATE,
                    exit_words=EXIT_WORDS, library=lib, research_trials=RESEARCH_TRIALS)
     write_report(st.p("report.md"), summary)
     log(f"improve done in {time.time() - t0:.0f}s: {len(results)} tries, {len(passers)} passed every gate, "

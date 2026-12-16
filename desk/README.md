@@ -611,7 +611,10 @@ when it would hold up the market-hours scans.
 A formula that improves itself only when the change proves itself on data it never saw: plain Python in
 [desk/quant](quant/README.md), no AI. Each Saturday (`.github/workflows/quant.yml`, 06:41 UTC) it fetches
 ten years of daily bars again, tries up to 12 changes, each judged on unseen years through six gates with
-every try counted for good, and writes `report.md`. Each weekday evening (01:19 UTC, Tuesday to Saturday,
+every try counted for good, and writes `report.md`. Weekly review, monthly upgrades: it tries and logs
+challengers every week, but the formula in use changes (a shadow promoted, the yearly refit adopted) at most once
+per 28 days (a drift rollback to a safer version is always allowed); `report.md` says "would promote on <date>"
+when a shadow qualifies early. Each weekday evening (01:19 UTC, Tuesday to Saturday,
 after the close and some eleven hours before the morning scan) it scores the next session's picks.
 
 The desk reads them in the morning scan, from `quant` in `config/desk.json`:

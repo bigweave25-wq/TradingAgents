@@ -307,6 +307,38 @@ test(
 );
 
 test(
+  "Quinn's picks get a market mood like every idea the ledger records, in shadow and alerted",
+  withDesk(async (d) => {
+    // The mood needs a year of SPY's history; the shared fixture's 80 bars are too few for it. Same last
+    // day as the fixture, 320 weekdays further back.
+    const back = new Date("2024-01-01T12:00:00Z");
+    for (let n = 0; n < 320; ) {
+      back.setUTCDate(back.getUTCDate() - 1);
+      if (back.getUTCDay() !== 0 && back.getUTCDay() !== 6) n++;
+    }
+    d.data.set(
+      "SPY",
+      series(400, (i) => 300 + i * 0.5, back.toISOString().slice(0, 10)),
+    );
+    d.write(picksFile(d.data, { status: "proven" }));
+    const regime = { regime: { symbol: "SPY", days: 50 } };
+    await scan(d, d.config({}, regime));
+    const shadow = quantRows(d.ledger);
+    assert.equal(shadow.length, 2);
+    for (const p of shadow) {
+      const mood = d.ledger.moodOf(p.id);
+      assert.ok(mood, `${p.symbol} has a mood row`);
+      assert.notEqual(mood.label, "unknown", `${p.symbol}: tagged with the mood of its signal day`);
+    }
+    const ledger = new Ledger(":memory:");
+    const result = await scan({ ...d, ledger }, d.config({ alerts: true }, regime));
+    assert.equal(result.quant?.alerts, 2);
+    for (const p of quantRows(ledger)) assert.notEqual(ledger.moodOf(p.id)?.label, "unknown", p.symbol);
+    ledger.close();
+  }),
+);
+
+test(
   "the shorts switch: a short pick is graded in shadow, and turned down when alerts are on",
   withDesk(async (d) => {
     const short = picksFile(d.data, { status: "proven", picks: [pick(d.data, "DOWN", "short")] });

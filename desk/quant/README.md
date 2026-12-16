@@ -159,6 +159,14 @@ goes into `blacklist.json` and is not a challenger again for 252 sessions of new
 walk-forward evidence would pass it straight back). Both are said in `report.md`. Detection waits for
 trades to end: with donch (up to 120 sessions) a block is judged some six months after its picks.
 
+**Weekly review, monthly upgrades.** Every week `improve` still tries and logs challengers, watches the
+shadow and checks the champion for drift. But the formula in use changes (a shadow promoted to champion, the
+yearly refit adopted) at most once per 28 days (`cadence.py`, kept in `cadence.json` in the state folder: the
+date, kind and version of the last change). A shadow that qualifies early stays a shadow and `report.md` says
+"would promote on <date>"; it is promoted at the first weekly run on or after that day, if it still
+qualifies at that look. A drift rollback to the previous champion is always allowed (it reduces risk): the
+report notes when it overrides the limit, and it starts the next 28 days.
+
 **Versions.** A new shadow's version is one above every version ever recorded (the formula files,
 `blacklist.json`, and every version named in `tries.jsonl`, where each new shadow is also logged), so
 `quant@vN` in the desk's ledger always means one formula.
@@ -200,7 +208,7 @@ look-ahead test checks the new feature) and the next `improve` run tries it in t
 `data.py` (bars -> panel), `features.py` (indicators and the 24 signals), `library.py` (the features),
 `outcomes.py` (the exit simulator), `lab.py` (candidate rows, prepared features, outcomes, calendar, purged
 Gram sums), `model.py` (ridge), `evaluate.py` (walk-forward, Monte Carlo, gates, deflated Sharpe ratio,
-live replay), `improve.py`, `score.py`, `report.py`, `state.py`, `cli.py`. Without numba the exit simulator
+live replay), `improve.py`, `cadence.py` (the 28-day upgrade limit), `score.py`, `report.py`, `state.py`, `cli.py`. Without numba the exit simulator
 runs as plain Python: correct but far too slow for the full market (a warning says so).
 
 ## Limits
