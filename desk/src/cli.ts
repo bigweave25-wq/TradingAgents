@@ -179,6 +179,7 @@ import {
 } from "./lab/league.ts";
 import { gateOn, updateGate } from "./lab/moodGate.ts";
 import { testRule } from "./lab/ruleTest.ts";
+import { lastScoreboard, safeScoreboard, scoreboardOn } from "./lab/scoreboardRound.ts";
 import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
 import {
@@ -215,6 +216,7 @@ import {
   monthCardText,
 } from "./report/monthCard.ts";
 import { moodReport, moodReportLines } from "./report/moods.ts";
+import { appScoreboard, scoreboardFailedLines, scoreboardLines } from "./report/scoreboard.ts";
 import type { Review } from "./report/tradeScore.ts";
 import { backfillMoods, moodHistoryStart, moodLine, moodToday, moodWords } from "./risk/mood.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
@@ -244,6 +246,8 @@ Lab:
   lab         the strategy lab: every library rule, long and short, through harsh costs and the luck
               filter; the survivors become the council (quarterly, or now with --force)
   replay <id> rerun an idea from the exact bars and recipe saved with it, and check the plan matches
+  scoreboard  rank every strategy by how much evidence it has, in shadow: prints the weekly block and
+              saves the table (it never changes a size, alert or ticket)
 Phone alerts (Telegram):
   telegram chat-id   find your chat ID: message your bot first, then run this
                      (--send: the bot sends it to you in Telegram instead of printing it)
@@ -405,6 +409,18 @@ async function main(): Promise<number> {
       case "league":
         await league(ledger, config, loadRecipes());
         return 0;
+      case "scoreboard": {
+        if (!scoreboardOn(config)) {
+          console.log(
+            'The scoreboard is off: set "scoreboard": { "enabled": true, "shadow": true } in desk.json.',
+          );
+          return 0;
+        }
+        console.log(
+          scoreboardBlock(ledger, config, recipes, new Date().toISOString().slice(0, 10)).join("\n"),
+        );
+        return 0;
+      }
       case "dial-test": {
         const years = Number(values.years ?? 3);
         if (!(years > 0)) throw new ConfigError("--years must be a positive number");
@@ -558,6 +574,10 @@ async function main(): Promise<number> {
                   .filter((l) => l.startsWith("- ") && !l.startsWith("- Today"))
                   .map((l) => l.slice(2)),
               };
+            })(),
+            scoreboard: (() => {
+              const latest = scoreboardOn(config) ? lastScoreboard(ledger) : null;
+              return latest ? appScoreboard(latest) : null;
             })(),
             swingIds,
             monthCard: (() => {
@@ -1261,9 +1281,15 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
     gateLines.push('MOOD GATE: switched off in desk.json ("moodGate"), so nothing is held back.');
   const moods = moodReportLines(moodReport(ledger, current));
   const cards = [...scorecardLines(ledger, current, today), `- ${adoptWeightsIfDue(ledger, today)}`];
-  const upkeep = [upgrades.join("\n"), gateLines.join("\n"), moods.join("\n"), cards.join("\n")].filter(
-    Boolean,
-  );
+  // The scoreboard, in shadow: it ranks and records, and a failure here never reaches the rest of the report.
+  const boardLines = scoreboardBlock(ledger, config, current, today);
+  const upkeep = [
+    upgrades.join("\n"),
+    gateLines.join("\n"),
+    moods.join("\n"),
+    cards.join("\n"),
+    boardLines.join("\n"),
+  ].filter(Boolean);
   console.log(`\n${upkeep.join("\n\n")}`);
   for (const part of upkeep) weekly.add(part);
   const holds = [
@@ -1297,6 +1323,21 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
       weekly.flush("WEEKLY LEAGUE REPORT", (t) => desk.bot.send(desk.chatId, t)),
     );
   return changes;
+}
+
+/**
+ * The scoreboard's weekly block (lab/scoreboardRound.ts), or no lines when it is switched off. Shadow only:
+ * it saves its own table and state and changes nothing else. An error becomes a line saying so.
+ */
+function scoreboardBlock(
+  ledger: Ledger,
+  config: DeskConfig,
+  recipes: readonly Recipe[],
+  today: string,
+): string[] {
+  const { summary, error } = safeScoreboard({ ledger, recipes, config, today });
+  if (error !== null) return scoreboardFailedLines(error);
+  return summary ? scoreboardLines(summary) : [];
 }
 
 /** Most SEC sector lookups one weekly run makes; the rest are filled on later runs. */

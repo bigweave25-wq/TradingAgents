@@ -18,6 +18,7 @@ import { gateScore } from "../exec/engine.ts";
 import { WATCH } from "../flow/watchList.ts";
 import { scoreRank } from "../notify/plain.ts";
 import type { JournalFeed } from "./journal.ts";
+import type { AppScoreboard } from "./scoreboard.ts";
 
 /** Minutes before the out-by time that new ideas stop (the intraday scan's last run). */
 export const CUTOFF_BEFORE_OUT_MIN = 30;
@@ -110,6 +111,8 @@ export interface AppFeed {
   watch: AppWatch;
   /** The market mood today and where each champion and seat does best and worst (report/moods.ts). */
   moods: { today: string | null; lines: string[] } | null;
+  /** The strategy scoreboard, in shadow (report/scoreboard.ts): tier counts and a ranking, aggregates only. */
+  scoreboard: AppScoreboard | null;
   /**
    * Quinn, the quant desk: its formula's status and honest numbers (walk-forward, holdout, Monte Carlo,
    * random picks, as desk/quant measured them) and the desk's own grades of its picks. Aggregates only,
@@ -213,6 +216,8 @@ export interface AppInput {
   quant?: QuantSummary | null;
   /** Results by market mood, in words (report/moods.ts). Aggregates only. */
   moods?: { today: string | null; lines: readonly string[] } | null;
+  /** The scoreboard card (report/scoreboard.ts), or null when it is off or has not run. */
+  scoreboard?: AppScoreboard | null;
   /** Ids of the swing alerts sent (flow/swing.ts): saved as shadow ideas, but sent to you all the same. */
   swingIds?: readonly string[];
   now?: Date;
@@ -346,6 +351,7 @@ export function appFeed(input: AppInput): AppFeed {
     lesson: lessonOf(graded),
     monthCard: input.monthCard ?? null,
     moods: input.moods ? { today: input.moods.today, lines: [...input.moods.lines] } : null,
+    scoreboard: input.scoreboard ?? null,
     journal: input.journal ?? null,
     watch: {
       moveBy: WATCH.moveBy,

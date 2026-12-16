@@ -502,7 +502,33 @@ function doing() {
     : "";
   return `${lesson}${deeper}<h2>The desk</h2>${agents}<h2>Strategies</h2>${top.map(strat).join("") || `<p class="muted">None graded yet.</p>`}${
     rest.length ? `<details><summary>${rest.length} more</summary>${rest.map(strat).join("")}</details>` : ""
-  }${moods}`;
+  }${moods}${scoreboardCard()}`;
+}
+
+// The strategy scoreboard (report/scoreboard.ts): how much evidence each strategy has, ranked in shadow.
+// Aggregates only; no money is moved by this score.
+function scoreboardCard() {
+  const b = feed.scoreboard;
+  if (!b) return "";
+  const t = b.tiers;
+  const rows = b.top.length
+    ? b.top
+        .map(
+          (r) =>
+            `<div class="row"><div style="flex:1"><b>${esc(r.name)}</b><div class="muted">${esc(r.assetClass)} · ${esc(r.confidence)}</div></div><div style="text-align:right"><div>${esc(r.tier)}</div><div class="muted">score ${esc(String(Math.round(r.score)))} · ${esc(String(r.n))} trades</div></div></div>`,
+        )
+        .join("")
+    : `<div class="muted">No strategy has enough graded trades to score yet.</div>`;
+  const losers = b.losers.length
+    ? `<div class="muted">Clear losers on file: ${b.losers.map(esc).join(", ")}.</div>`
+    : "";
+  const next = b.nextStepDate
+    ? `<div class="muted">A tier can change next on ${esc(b.nextStepDate)}.</div>`
+    : "";
+  return `<h2>Strategy scoreboard</h2><div class="card"><h3>${esc(b.headline)}</h3>
+<div class="muted">${t.championCandidate} champion-candidate · ${t.promising} promising · ${t.unproven} unproven · ${t.reject} reject${b.strategiesTooFew ? ` · ${b.strategiesTooFew} too few trades` : ""}</div>
+${rows}${losers}${next}
+<div class="muted">Ranked in shadow; no money is moved by this score.</div></div>`;
 }
 
 // The paper account against holding SPY over the same days, as two lines in percent.

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { OutcomeStatus } from "../src/core/types.ts";
+import type { ScoreboardSummary, StrategyState } from "../src/lab/scoreboardRound.ts";
 import {
   appBuildHash,
   appFeed,
@@ -13,6 +14,7 @@ import {
   MIN_GRADED_FOR_STATS,
   writeAppSite,
 } from "../src/report/app.ts";
+import { appScoreboard } from "../src/report/scoreboard.ts";
 import { CONFIG, series } from "./helpers.ts";
 
 const SPY = series(40, (i) => 500 + i, "2024-07-01");
@@ -254,4 +256,67 @@ test("the app gets the Chief's next-run time and problems, so it can tell when t
   const js = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
   assert.match(js, /function healthBanner/);
   assert.match(js, /The desk has stopped running/);
+});
+
+test("the scoreboard card in the app feed is aggregates only and null until the scoreboard has run", () => {
+  const ledger = new Ledger(":memory:");
+  idea(ledger, 1, "UP1", 5, ["stop", -1]);
+  const state = (name: string, over: Partial<StrategyState> = {}): StrategyState => ({
+    strategy: `${name}@1`,
+    name,
+    classes: ["stocks"],
+    tooFew: false,
+    tier: "unproven",
+    tierInForce: "unproven",
+    tierSince: "2024-08-01",
+    pending: null,
+    score: 30,
+    scoreRaw: 41,
+    confidence: "Very low (failed the lock box)",
+    capReason: null,
+    n: 22,
+    avgR: 0.1,
+    floor: -0.1,
+    cumR: 2.2,
+    replay: null,
+    size: { multiplier: 1, trimmed: false, reason: "base" },
+    ...over,
+  });
+  const summary: ScoreboardSummary = {
+    asOf: "2024-08-10",
+    mode: "shadow",
+    states: [
+      state("rico-breakout-long"),
+      state("dip-buy", { tierInForce: "reject", tier: "reject", scoreRaw: 3, score: 3 }),
+    ],
+    changes: [],
+    cells: { scored: 4, tooFew: 1 },
+    nextStepDate: "2024-09-07",
+  };
+  const input = {
+    ideas: ledger.proposals(),
+    graded: ledger.graded(),
+    tickets: ledger.tickets(),
+    config: CONFIG,
+    spy: SPY,
+    ivan: [],
+    market: null,
+    bars: new Map(),
+    now: new Date("2024-08-10T12:00:00Z"),
+  };
+  assert.equal(appFeed(input).scoreboard, null, "off or not run yet");
+  const feed = appFeed({ ...input, scoreboard: appScoreboard(summary) });
+  assert.equal(feed.scoreboard?.mode, "shadow");
+  assert.equal(feed.scoreboard?.barMet, false);
+  assert.equal(feed.scoreboard?.headline, "No strategy has proven an edge yet.");
+  assert.deepEqual(feed.scoreboard?.losers, ["dip-buy"]);
+  const json = JSON.stringify(feed.scoreboard);
+  for (const key of ["symbol", "ticker", "fill", "chat", "entry", "stop", "target", "level"])
+    assert.doesNotMatch(json, new RegExp(`"[^"]*${key}[^"]*":`, "i"), key);
+  for (const symbol of [...CONFIG.watchlist, "UP1"]) assert.ok(!json.includes(symbol), symbol);
+  // The phone app draws it under Market mood, and says in words that it moves no money.
+  const js = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(js, /function scoreboardCard/);
+  assert.match(js, /Ranked in shadow; no money is moved by this score\./);
+  assert.match(js, /Strategy scoreboard/);
 });
