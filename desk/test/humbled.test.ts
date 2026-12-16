@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { zonedInstant } from "../src/core/calendar.ts";
 import { Ledger } from "../src/core/db.ts";
 import type { Alert, Bar, Proposal } from "../src/core/types.ts";
 import { dayScorecard } from "../src/flow/dayScore.ts";
-import { cueText, dueCues, sendCues, type Taken } from "../src/flow/exitCues.ts";
+import { cueText, dueCues, sendCues, type Taken, tradesOn } from "../src/flow/exitCues.ts";
 import { openCheckText, openVerdict } from "../src/flow/openCheck.ts";
 import { saveWait, waitLine, waitR, waitRecord } from "../src/flow/waitOpen.ts";
 import {
@@ -63,6 +64,17 @@ test("exit cues: breakeven at +1R, half off at target 1, then out at breakeven",
   const short = { ...P, side: "short" as const, stop: 104, target1: 90 };
   assert.deepEqual(dueCues({ p: short, last: 94, sent: none, nearOutBy: false }), ["breakeven"]);
   assert.match(cueText("target1", short, 89, none), /Buy back half at \$90\.00/);
+});
+
+test("the out-by cue follows the session a plan trades in, also one sent the evening before", () => {
+  // Planned from Monday 2027-01-11's close: sent that evening or the next morning, it trades Tuesday.
+  assert.equal(tradesOn({ basedOn: "2027-01-11" }, "2027-01-12"), true);
+  assert.equal(tradesOn({ basedOn: "2027-01-11" }, "2027-01-11"), false);
+  // Friday's plan trades Monday; and an intraday idea spotted Tuesday was planned from Monday's bar.
+  assert.equal(tradesOn({ basedOn: "2027-01-08" }, "2027-01-11"), true);
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.match(cli, /outBy: dayTrade && tradesOn\(p, ny\.date\) \? outByToday : null/);
+  assert.doesNotMatch(cli, /newYorkNow\(new Date\(alert\.createdAt\)\)\.date === ny\.date/);
 });
 
 test("exit cues go once each and are remembered in the ledger", async () => {

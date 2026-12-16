@@ -95,7 +95,7 @@ import {
   sectorBoard,
   sectorLine,
 } from "./flow/edges.ts";
-import { sendCues, type Taken } from "./flow/exitCues.ts";
+import { sendCues, type Taken, tradesOn } from "./flow/exitCues.ts";
 import { freezeLine, freezeStatus } from "./flow/freeze.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
@@ -1014,8 +1014,8 @@ async function runExitCues(
       const p = ledger.proposal(alert.proposalId);
       if (!p) continue;
       const dayTrade = spottedIntraday(p.id) || holdOf(p.recipeId) === 1;
-      const today = newYorkNow(new Date(alert.createdAt)).date === ny.date;
-      taken.push({ alert, p, dayTrade, outBy: dayTrade && today ? outByToday : null });
+      // The session it trades in, not the day it was sent: a plan sent the evening before counts too.
+      taken.push({ alert, p, dayTrade, outBy: dayTrade && tradesOn(p, ny.date) ? outByToday : null });
     }
     if (taken.length === 0) return;
     const quotes = await alpacaSnapshots(keys, [...new Set(taken.map((t) => t.p.symbol))]);
