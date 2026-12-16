@@ -311,8 +311,15 @@ MT is one or the other, by season) it runs `scan`. At 3 and 33 minutes past each
 UTC (the thin early pre-market), at 12:30, 12:45, 13:30 and 13:45, then at 3, 18, 33 and 48 minutes past
 each hour from 14:03 to 20:48 UTC it runs `intraday`, which logs your taps and,
 from 2:30 AM MT and while the market is open, scans again (below); at 21:17 and 22:17 UTC, after the
-close, it runs `review`, which grades the day's ideas, settles their paper tickets and logs your taps. GitHub can start a timed run hours late; a `scan` that starts after the day's last entry time (1:15 PM MT) still grades and settles, but makes no ideas for a session that is nearly over. A merge to main that changes the desk runs `status` once, which rebuilds the
-dashboard at once. GitHub starts a fork with scheduled runs switched off; every run on main (a merge,
+close, it runs `review`, which grades the day's ideas, settles their paper tickets and logs your taps. GitHub can start a timed run hours late; a `scan` that starts after the day's last entry time (1:15 PM MT) still grades and settles, but makes no ideas for a session that is nearly over.
+Each timed run logs what started it (GitHub's schedule, the desk's clock, or you) and how late it is
+against its slot. A `scan` more than 90 minutes late, or an `intraday` run more than 30 minutes late,
+sends no ideas: their prices would be stale. The log says why, and a late morning scan also tells you
+on the phone. A second start for a slot that already ran does nothing, so GitHub's schedule and the
+desk's clock (below) can both fire without a double run. A merge to main that changes the desk runs
+`status` once, which rebuilds the
+dashboard at once. A merge run only reads: it waits in its own queue, so it can never push a timed run
+out of line, gets no phone access, and saves nothing to the ledger. GitHub starts a fork with scheduled runs switched off; every run on main (a merge,
 a run by hand, the morning scan) switches this workflow's schedule back on through the API, and if
 the Actions tab still shows scheduled runs as disabled, its Enable button does the same. It also checks taps at 02:47 UTC every night and 14:47 UTC at weekends, so no tap
 waits longer than Telegram's one-day limit. The Actions tab's "Run workflow" button runs `telegram test`, `telegram check`,
@@ -685,10 +692,25 @@ Actions to create and approve pull requests".
 
 ## Run-health monitor
 
-Each scheduled run pings the `HEALTHCHECKS_PING_URL` secret (a free Healthchecks.io check) when it ends:
-the plain URL after a good run, `/fail` after a failed one. Healthchecks then alerts you on its own when a
-run fails or when runs stop coming, even if GitHub never starts them. Set the check's period to 1 day and
-its grace to 2 hours.
+Each timed run (GitHub's schedule, or the desk's clock) pings the `HEALTHCHECKS_PING_URL` secret (a free
+Healthchecks.io check) when it ends: the plain URL after a good run, `/fail` after a failed one.
+Healthchecks then alerts you on its own when a run fails or when runs stop coming, even if GitHub never
+starts them. Set the check's period to 1 day and its grace to 2 hours.
+
+One daily check can stay green on the crypto run alone while every morning scan is lost. Two more
+checks, both optional, close that gap:
+
+- `HEALTHCHECK_URL_SCAN`: pinged only by the morning scan. In Healthchecks, use the cron schedule
+  `0 5 * * 1-5`, time zone America/Denver, grace 2 hours: if no scan has reported by 7:00 AM MT on a
+  weekday, you hear about it.
+- `HEALTHCHECK_URL_REVIEW`: pinged only by the after-close review. Schedule `0 14 * * 1-5`, time zone
+  America/Denver, grace 3 hours: an alarm by 5:00 PM MT.
+
+The schedule time is set before the first run of the day on purpose: Healthchecks waits for a ping after
+that time, and the desk runs each of these twice a day (once per season's slot).
+
+Each gets `/fail` when its run fails, or when it started too late to send ideas. Add them as repository
+secrets (Settings > Secrets and variables > Actions). Leave them out and nothing changes.
 
 ## Top-pick edges, event days and the opening check
 

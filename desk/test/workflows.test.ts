@@ -96,3 +96,80 @@ test("Claude sessions in this repo are denied every broker order, cancel and wri
   ])
     assert.ok(deny.has(`mcp__Webull__${tool}`), `Webull ${tool}`);
 });
+
+interface Step {
+  id?: string;
+  name?: string;
+  if?: string;
+  env?: Record<string, string>;
+  run?: string;
+}
+const deskJob = () =>
+  workflow("desk.yml") as unknown as {
+    on: { workflow_dispatch: { inputs: Record<string, { required?: boolean; type?: string }> } };
+    concurrency: { group: string; "cancel-in-progress": string | boolean };
+    jobs: { desk: { steps: Step[] } };
+  };
+/** A GitHub expression as written in the YAML, from what goes between the double braces. */
+const gh = (inner: string) => `$\{{ ${inner} }}`;
+const stepNamed = (steps: Step[], name: string) => {
+  const step = steps.find((s) => s.name === name || s.id === name);
+  assert.ok(step, `desk.yml has the step "${name}"`);
+  return step;
+};
+
+test("push runs have their own queue: they can't cancel or replace a scheduled or dispatched run", () => {
+  const desk = deskJob();
+  assert.equal(desk.concurrency.group, gh("github.event_name == 'push' && 'desk-push' || 'desk'"));
+  assert.equal(desk.concurrency["cancel-in-progress"], gh("github.event_name == 'push'"));
+  const text = readFileSync(new URL(".github/workflows/desk.yml", root), "utf8");
+  assert.doesNotMatch(
+    text,
+    /no run starts at :00 or :15 in hours 12 and 13, just after the morning scan \(see/,
+  );
+});
+
+test("push runs are read-only: no phone, no ledger save, no backup", () => {
+  const { steps } = deskJob().jobs.desk;
+  const run = stepNamed(steps, "run");
+  for (const secret of ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"])
+    assert.equal(
+      run.env?.[secret],
+      gh(`github.event_name != 'push' && secrets.${secret} || ''`),
+      `a push run never gets ${secret}`,
+    );
+  for (const name of ["lock", "pack"])
+    assert.match(stepNamed(steps, name).if ?? "", /github\.event_name != 'push'/, `${name} skips push runs`);
+});
+
+test("the run step tells the desk what started it, and a dispatched run can name its slot", () => {
+  const desk = deskJob();
+  const slot = desk.on.workflow_dispatch.inputs.slot;
+  assert.ok(slot, "a slot input");
+  assert.notEqual(slot.required, true, "optional: a run by hand has no slot");
+  const env = stepNamed(desk.jobs.desk.steps, "run").env ?? {};
+  assert.equal(env.DESK_EVENT, gh("github.event_name"));
+  assert.equal(env.DESK_SCHEDULE, gh("github.event.schedule"));
+  assert.equal(env.DESK_SLOT, gh("inputs.slot"));
+});
+
+test("health pings: the shared one stays, and scan and review each have their own, at /fail when they fail", () => {
+  const { steps } = deskJob().jobs.desk;
+  const shared = stepNamed(steps, "Ping the run-health monitor");
+  assert.equal(shared.env?.PING_URL, gh("secrets.HEALTHCHECKS_PING_URL"));
+  for (const [command, secret] of [
+    ["scan", "HEALTHCHECK_URL_SCAN"],
+    ["review", "HEALTHCHECK_URL_REVIEW"],
+  ] as const) {
+    const step = steps.find((s) => Object.values(s.env ?? {}).some((v) => v.includes(`secrets.${secret}`)));
+    assert.ok(step, `a step pings ${secret}`);
+    assert.match(
+      step.if ?? "",
+      new RegExp(`steps\\.run\\.outputs\\.command == '${command}'`),
+      `only ${command} runs`,
+    );
+    assert.match(step.run ?? "", /\/fail/);
+    assert.match(step.run ?? "", /LATE/, "a run too late to send ideas counts as failed");
+  }
+  assert.match(stepNamed(steps, "run").run ?? "", /echo "command=\$COMMAND" >> "\$GITHUB_OUTPUT"/);
+});
