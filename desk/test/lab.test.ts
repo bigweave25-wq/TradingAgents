@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { writeRule } from "../src/agents/ruleWriter.ts";
 import { Ledger } from "../src/core/db.ts";
 import type { Bar, Proposal } from "../src/core/types.ts";
+import { customRecipe, evalExpr, parseRule } from "../src/engine/customRule.ts";
 import { type GradePlan, gradeDay, gradeHold } from "../src/engine/grade.ts";
 import {
   LIBRARY_SETUPS,
@@ -15,6 +17,14 @@ import {
 } from "../src/engine/library.ts";
 import { runSetup } from "../src/engine/setups.ts";
 import { holdsOf } from "../src/flow/review.ts";
+import {
+  nextRuleNum,
+  passedRuleRecipes,
+  queueRule,
+  rulesText,
+  saveRule,
+  takeQueuedRule,
+} from "../src/flow/rules.ts";
 import { replay } from "../src/lab/backtest.ts";
 import { councilVote, councilWeekly, formCouncil, loadCouncil, type Member } from "../src/lab/council.ts";
 import { diagnose } from "../src/lab/doctor.ts";
@@ -32,6 +42,7 @@ import {
   runLab,
   walkForwardGate,
 } from "../src/lab/lab.ts";
+import { testRule } from "../src/lab/ruleTest.ts";
 import { bar, CONFIG, series } from "./helpers.ts";
 
 /** A random walk with the odd gap day on heavy volume, so every rule in the library gets a chance. */
@@ -480,4 +491,143 @@ test("the data behind an idea is saved once and comes back exactly", () => {
   assert.deepEqual(back?.recipe, r);
   assert.deepEqual(back?.bars, bars);
   assert.equal(ledger.snapshot("nope"), null);
+});
+
+test("a custom rule written like donchian-20 fires on exactly the days the library's donchian-20 does", () => {
+  const g = group();
+  const lib = libraryRecipe(strategy("donchian-20") as (typeof STRATEGIES)[number], "long");
+  const draft = parseRule({
+    side: "long",
+    conditions: [
+      { left: { kind: "value", of: "close" }, op: "above", right: { kind: "highest", of: "high", n: 20 } },
+      { left: { kind: "value", of: "close" }, op: "above", right: { kind: "sma", of: "close", n: 50 } },
+    ],
+    summary: "close at a new 20-day high, above its 50-day average",
+  });
+  assert.ok(typeof draft !== "string", String(draft));
+  const mine = customRecipe(draft, 1);
+  let fired = 0;
+  for (const bars of g.series.values())
+    for (let i = 200; i < bars.length; i += 3) {
+      const upTo = bars.slice(0, i + 1);
+      const a = runSetup("AAA", upTo, lib);
+      const b = runSetup("AAA", upTo, mine);
+      assert.equal(b !== null, a !== null, `same day, same answer (${(bars[i] as Bar).date})`);
+      if (a) fired++;
+    }
+  assert.ok(fired > 5, "the fixture has breakouts");
+  const result = testRule(mine, [g], new Ledger(":memory:"), 20);
+  assert.equal(result.lines.length, 1);
+  assert.match(result.lines[0] as string, /^Large caps and ETFs: (failed|PASSED)/);
+});
+
+test("a custom rule's fields are checked before anything uses them", () => {
+  const ok = {
+    side: "short",
+    conditions: [{ left: { kind: "rsi", n: 14 }, op: "above", right: { kind: "number", value: 80 } }],
+    holdDays: 2,
+  };
+  const d = parseRule(ok);
+  assert.ok(typeof d !== "string");
+  assert.equal(d.holdDays, 2);
+  assert.equal(d.stopAtr, 1);
+  assert.match(String(parseRule({ ...ok, side: "up" })), /side/);
+  assert.match(String(parseRule({ ...ok, conditions: [] })), /no conditions/);
+  assert.match(
+    String(
+      parseRule({ ...ok, conditions: [{ ...ok.conditions[0], left: { kind: "sma", of: "close", n: 999 } }] }),
+    ),
+    /length/,
+  );
+  assert.match(
+    String(parseRule({ ...ok, conditions: [{ ...ok.conditions[0], left: { kind: "eval", code: "x" } }] })),
+    /unknown kind/,
+  );
+  assert.match(String(parseRule({ ...ok, holdDays: 30 })), /hold/);
+  assert.match(String(parseRule({ ...ok, stopAtr: 9 })), /stop/);
+  const bars = series(60, (i) => 100 + i);
+  assert.equal(evalExpr({ kind: "highest", of: "high", n: 3 }, bars), 158 + 1, "the 3 bars before the last");
+  assert.equal(evalExpr({ kind: "value", of: "close", ago: 1 }, bars), 158);
+  assert.ok(Math.abs((evalExpr({ kind: "change", n: 10 }, bars) ?? 0) - (159 / 149 - 1) * 100) < 1e-9);
+  assert.equal(evalExpr({ kind: "rsi", n: 14 }, bars), 100, "only gains");
+});
+
+test("the rule writer: a readable rule comes back checked; an untestable one says why", async () => {
+  const spent: number[] = [];
+  const budget = {
+    allowed: () => true,
+    record: (u: { output_tokens: number }) => spent.push(u.output_tokens),
+  };
+  const reply = (body: unknown) => async () =>
+    ({
+      content: [{ type: "text", text: JSON.stringify(body) }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 10, output_tokens: 20 },
+    }) as never;
+  const good = await writeRule("buy new 20 day highs", {
+    create: reply({
+      ok: true,
+      problem: null,
+      side: "long",
+      conditions: [
+        {
+          left: { kind: "value", of: "close", n: null, ago: null, value: null },
+          op: "above",
+          right: { kind: "highest", of: "high", n: 20, ago: null, value: null },
+          times: null,
+        },
+      ],
+      holdDays: null,
+      stopAtr: null,
+      target1R: null,
+      summary: "Buy when the close makes a new 20-day high.",
+    }),
+    model: "m",
+    budget,
+  });
+  assert.equal(good.problem, null);
+  assert.equal(good.draft?.conditions.length, 1);
+  assert.deepEqual(spent, [20], "the call is priced into the month's AI spend");
+  const bad = await writeRule("buy after good earnings", {
+    create: reply({
+      ok: false,
+      problem: "Earnings results aren't in the daily prices.",
+      side: "long",
+      conditions: [],
+      holdDays: null,
+      stopAtr: null,
+      target1R: null,
+      summary: "",
+    }),
+    model: "m",
+    budget,
+  });
+  assert.equal(bad.draft, null);
+  assert.match(bad.problem ?? "", /Earnings/);
+  const off = await writeRule("x", { create: null, model: "m", budget });
+  assert.match(off.problem ?? "", /AI key/);
+});
+
+test("rules queue three at a time and only passed ones join the Saturday lab", () => {
+  const ledger = new Ledger(":memory:");
+  assert.ok(queueRule(ledger, "a"));
+  assert.ok(queueRule(ledger, "b"));
+  assert.ok(queueRule(ledger, "c"));
+  assert.equal(queueRule(ledger, "d"), false);
+  assert.equal(takeQueuedRule(ledger), "a");
+  const draft = parseRule({
+    side: "long",
+    conditions: [{ left: { kind: "rsi", n: 2 }, op: "below", right: { kind: "number", value: 10 } }],
+    summary: "RSI(2) under 10",
+  });
+  assert.ok(typeof draft !== "string");
+  const base = { text: "t", draft, recipeId: "x", testedAt: "2026-12-16", lines: [] };
+  saveRule(ledger, { ...base, num: nextRuleNum(ledger), verdict: "failed" });
+  saveRule(ledger, { ...base, num: nextRuleNum(ledger), verdict: "passed" });
+  assert.deepEqual(
+    passedRuleRecipes(ledger).map((r) => r.name),
+    ["my-rule-2-long"],
+  );
+  assert.match(rulesText(ledger), /#2 PASSED: RSI\(2\) under 10/);
+  assert.match(rulesText(ledger), /2 waiting/);
 });

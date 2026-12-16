@@ -1,5 +1,6 @@
 import { recipeId } from "../core/config.ts";
 import type { Bar, Genes, Recipe, Side } from "../core/types.ts";
+import { ruleNeed } from "./customRule.ts";
 import { atr } from "./indicators.ts";
 import { type Idea, levels, type Setup } from "./levels.ts";
 
@@ -578,6 +579,7 @@ export const strategy = (setup: string): Strategy | undefined => BY_NAME.get(set
 /** Bars a recipe's setup reads (a team needs the most any member needs). */
 export function needOf(recipe: Recipe): number {
   const g = recipe.genes;
+  if (g.rule) return Math.max(ruleNeed(g.rule), g.atrPeriod + 1, 20) + 1;
   const names = g.team ?? [g.setup];
   const lib = Math.max(0, ...names.map((n) => BY_NAME.get(n)?.need ?? 0));
   return Math.max(lib, g.trendSlow, g.atrPeriod + 1, g.breakoutLookback, 20) + 1;

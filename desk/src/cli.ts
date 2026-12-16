@@ -1,9 +1,11 @@
 #!/usr/bin/env node
+
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chiefHealth, healthLine, newWarnings, noteDataOutage } from "./agents/chief.ts";
 import { lastMoonshots, moonshotRecipe, scoutMoonshots } from "./agents/moonshot.ts";
+import { writeRule } from "./agents/ruleWriter.ts";
 import { lastScout, type ScoutLead, scout, scoutText } from "./agents/scout.ts";
 import {
   AiDesk,
@@ -16,6 +18,7 @@ import {
   SPECIALISTS,
   type Specialist,
 } from "./agents/seats.ts";
+import { draftRules } from "./agents/swarm.ts";
 import {
   type Briefs,
   bookNote,
@@ -47,6 +50,8 @@ import { type DailyBarsProvider, DataError } from "./data/provider.ts";
 import { recentFilings, savedSector, secGetter, sectorOf } from "./data/sec.ts";
 import { tauric } from "./data/tauric.ts";
 import { scanSymbols } from "./data/universe.ts";
+import { customRecipe } from "./engine/customRule.ts";
+import { libraryRecipes } from "./engine/library.ts";
 import { likelyRange } from "./engine/range.ts";
 import { runSetup } from "./engine/setups.ts";
 import type { TicketResult } from "./exec/adapter.ts";
@@ -79,6 +84,17 @@ import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { holdsOf, review } from "./flow/review.ts";
 import {
+  nextRuleNum,
+  noteSwarmTried,
+  passedRuleRecipes,
+  queuedRules,
+  queueRule,
+  saveRule,
+  swarmTried,
+  type TriedRule,
+  takeQueuedRule,
+} from "./flow/rules.ts";
+import {
   currentWeights,
   preFor,
   refitIfDue,
@@ -110,6 +126,7 @@ import {
   leagueRecipes,
   runLeague,
 } from "./lab/league.ts";
+import { testRule } from "./lab/ruleTest.ts";
 import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
 import {
@@ -1097,7 +1114,13 @@ async function lab(ledger: Ledger, config: DeskConfig, force: boolean): Promise<
     return;
   }
   const started = Date.now();
-  const report = runLab({ groups, ledger, log: console.log });
+  // Your rules that passed their first test are retested every Saturday with the library.
+  const report = runLab({
+    groups,
+    ledger,
+    log: console.log,
+    recipes: [...libraryRecipes(), ...passedRuleRecipes(ledger)],
+  });
   saveLab(ledger, report);
   const seats = formCouncil(ledger, report);
   console.log(`Lab finished in ${Math.round((Date.now() - started) / 1000)} seconds.\n`);
@@ -1177,6 +1200,143 @@ async function topPickEdges(
     );
   }
   return { byId, board };
+}
+
+/**
+ * Your queued /rule texts: the rule writer reads each, the lab tests it, and the answer goes to your
+ * phone. Runs from the nightly check, never in market hours (the lab's data load is heavy). At most two a
+ * night; the rest wait.
+ */
+async function testRules(
+  ledger: Ledger,
+  config: DeskConfig,
+  desk: ButtonDesk,
+  now = new Date(),
+): Promise<void> {
+  const ai = aiDesk(ledger, config);
+  const swarmOn = ai.allowed("swarm") && !swarmRanToday(ledger, now);
+  if (queuedRules(ledger).length === 0 && !swarmOn) return;
+  const day = now.getUTCDay();
+  const hour = now.getUTCHours();
+  if (day >= 1 && day <= 5 && hour >= 11 && hour < 22) {
+    console.log("Rule tests wait for the evening.");
+    return;
+  }
+  let groups: Awaited<ReturnType<typeof labGroups>> | null = null;
+  const loadGroups = async () => {
+    if (!groups) {
+      const source = data();
+      groups = await labGroups({ provider: source.provider, batch: source.batch, ledger, config });
+    }
+    return groups;
+  };
+  for (let k = 0; k < 2; k++) {
+    const text = takeQueuedRule(ledger);
+    if (!text) break;
+    const written = await writeRule(text, {
+      create: ai.caller("rules"),
+      model: ai.settings.model,
+      budget: ai.budget("rules"),
+    });
+    if (!written.draft) {
+      await desk.bot.send(
+        desk.chatId,
+        `I couldn't test your rule "${text.slice(0, 120)}": ${written.problem}.`,
+      );
+      continue;
+    }
+    if ((await loadGroups()).length === 0) {
+      queueRule(ledger, text);
+      console.log("No market data for the rule test; it stays queued.");
+      return;
+    }
+    const num = nextRuleNum(ledger);
+    const recipe = customRecipe(written.draft, num);
+    const result = testRule(recipe, await loadGroups(), ledger);
+    saveRule(ledger, {
+      num,
+      text,
+      draft: written.draft,
+      recipeId: recipe.id,
+      testedAt: now.toISOString(),
+      verdict: result.passed ? "passed" : "failed",
+      lines: result.lines,
+    });
+    const settings = `${written.draft.side === "long" ? "Buy" : "Short"}, hold ${written.draft.holdDays} session${written.draft.holdDays === 1 ? "" : "s"}, stop ${written.draft.stopAtr} ATR, first target ${written.draft.target1R}R.`;
+    await desk.bot.send(
+      desk.chatId,
+      [
+        `Rule #${num}: ${written.draft.summary}`,
+        settings,
+        ...result.lines,
+        result.passed
+          ? "It passed, so it joins the Saturday lab and the council like any strategy. Paper only: it can't alert unless it keeps passing and the council promotes it."
+          : "It failed, so nothing changes. Try a variation with /rule.",
+      ].join("\n"),
+    );
+    console.log(`Tested rule #${num}: ${result.passed ? "passed" : "failed"}.`);
+  }
+  if (swarmOn) await runSwarm(ledger, ai, await loadGroups(), desk, now);
+}
+
+const SWARM_DAY = "swarm:lastDay";
+const swarmRanToday = (ledger: Ledger, now: Date) =>
+  ledger.getState(SWARM_DAY) === now.toISOString().slice(0, 10);
+
+/**
+ * The nightly strategy swarm (off unless ai.swarm.enabled): the AI drafts new rules, the lab tests each,
+ * and only a rule that passes is kept and sent to your phone. Everything tried is remembered so the swarm
+ * learns from what failed. Once a night, inside its own monthly limit.
+ */
+async function runSwarm(
+  ledger: Ledger,
+  ai: AiDesk,
+  groups: Awaited<ReturnType<typeof labGroups>>,
+  desk: ButtonDesk,
+  now: Date,
+): Promise<void> {
+  if (groups.length === 0) return;
+  ledger.setState(SWARM_DAY, now.toISOString().slice(0, 10));
+  const drafts = await draftRules(swarmTried(ledger), ai.settings.swarm?.rulesPerNight ?? 8, {
+    create: ai.caller("swarm"),
+    model: ai.settings.model,
+    budget: ai.budget("swarm"),
+  });
+  const tried: TriedRule[] = [];
+  const found: string[] = [];
+  for (const draft of drafts) {
+    const num = nextRuleNum(ledger);
+    const recipe = customRecipe(draft, num, "swarm-rule");
+    const result = testRule(recipe, groups, ledger);
+    tried.push({
+      summary: draft.summary,
+      verdict: result.passed ? "passed" : "failed",
+      why: result.lines.join(" ").slice(0, 200),
+    });
+    if (!result.passed) continue;
+    saveRule(ledger, {
+      num,
+      text: draft.summary,
+      draft,
+      recipeId: recipe.id,
+      testedAt: now.toISOString(),
+      verdict: "passed",
+      lines: result.lines,
+      source: "swarm",
+    });
+    found.push(`#${num}: ${draft.summary}\n${result.lines.join("\n")}`);
+  }
+  noteSwarmTried(ledger, tried);
+  console.log(`Strategy swarm: ${drafts.length} drafted, ${found.length} passed.`);
+  if (found.length)
+    await desk.bot.send(
+      desk.chatId,
+      [
+        `The strategy swarm tested ${drafts.length} new rules tonight; ${found.length} passed the lab:`,
+        ...found,
+        "They join the Saturday lab and the council. Paper only: none can alert unless it keeps passing and the council promotes it.",
+      ].join("\n\n"),
+    );
 }
 
 /** Reruns an idea's setup on the bars saved with it and compares the plan with the one logged. */
@@ -1642,6 +1802,7 @@ async function telegram(sub: string | undefined, ledger: Ledger, config: DeskCon
     if (!process.env.GITHUB_ACTIONS) for (const line of lines) console.log(line);
     console.log(lines.length ? `Handled ${lines.length} taps and replies.` : "No taps waiting.");
     await stockChecks(ledger, config, { ledger, bot, chatId });
+    await testRules(ledger, config, desk);
     const keys = alpacaKeys();
     if (keys) await runOpeningCheck(ledger, { ledger, bot, chatId }, keys);
     return 0;

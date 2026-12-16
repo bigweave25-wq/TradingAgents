@@ -67,6 +67,35 @@ export interface Genes {
    * a swing recipe is never promoted to send alerts (lab/league.ts).
    */
   holdDays?: number;
+  /** setup "custom" only: a rule you wrote in plain English, checked and turned into this form (engine/customRule.ts). */
+  rule?: CustomRule;
+}
+
+/** A price series a custom rule can read. */
+export type RuleSeries = "open" | "high" | "low" | "close" | "volume";
+
+/**
+ * One number a custom rule compares, on the bar `ago` sessions before the last (0: the last bar).
+ * highest / lowest read the n bars before that bar, not the bar itself: "a new 20-day high" compares
+ * the close with the highest high of the 20 days before.
+ */
+export type RuleExpr =
+  | { kind: "value"; of: RuleSeries; ago?: number }
+  | { kind: "sma" | "ema" | "highest" | "lowest"; of: RuleSeries; n: number; ago?: number }
+  | { kind: "rsi" | "atr" | "change"; n: number; ago?: number }
+  | { kind: "number"; value: number };
+
+/** left is above (or below) right, times `times` (default 1): "volume above 2 x its 20-day average". */
+export interface RuleCondition {
+  left: RuleExpr;
+  op: "above" | "below";
+  right: RuleExpr;
+  times?: number;
+}
+
+/** A rule written in plain English and checked: every condition must hold on the last bar. */
+export interface CustomRule {
+  conditions: RuleCondition[];
 }
 
 export type RecipeStatus = "champion" | "challenger" | "retired";
@@ -309,8 +338,26 @@ export interface AiSettings {
   prices: { inputPerMTok: number; outputPerMTok: number };
   /** Switch single seats off (true or absent means on, once the key is set). */
   seats?: Partial<
-    Record<"chief" | "ivan" | "dayLong" | "dayShort" | "twoDay" | "threeDay" | "week" | "moonshot", boolean>
+    Record<
+      | "chief"
+      | "ivan"
+      | "dayLong"
+      | "dayShort"
+      | "twoDay"
+      | "threeDay"
+      | "week"
+      | "moonshot"
+      | "rules"
+      | "swarm",
+      boolean
+    >
   >;
   /** Desk debates a day, at most one per window (flow/debate.ts debateWindow). Default 4. */
   debatesPerDay?: number;
+  /**
+   * The nightly strategy swarm (agents/swarm.ts): the AI drafts new rules each night and the lab tests
+   * them. Off unless `enabled` is true. It stops for the month once it alone has spent `monthlyBudgetUsd`,
+   * and always once the whole desk's monthly budget is spent.
+   */
+  swarm?: { enabled: boolean; monthlyBudgetUsd: number; rulesPerNight: number };
 }

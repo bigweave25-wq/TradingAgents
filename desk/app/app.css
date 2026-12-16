@@ -560,3 +560,59 @@ a.linkcard {
   font-weight: 700;
   font-size: 13px;
 }
+.chart.eq {
+  margin-top: 8px;
+}
+.chart .zero {
+  stroke: var(--line);
+}
+.chart .deskline,
+.chart .spyline {
+  fill: none;
+  stroke-width: 2;
+}
+.chart .deskline {
+  stroke: var(--accent);
+}
+.chart .spyline {
+  stroke: var(--muted);
+  stroke-dasharray: 5 4;
+}
+.legend {
+  font-size: 13px;
+  color: var(--muted);
+}
+.legend .k {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  vertical-align: middle;
+  margin: 0 4px 0 8px;
+  background: var(--accent);
+}
+.legend .k:first-child {
+  margin-left: 0;
+}
+.legend .k.spy {
+  background: var(--muted);
+}
+.stats3 {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+.stats3 > div {
+  flex: 1;
+  text-align: center;
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 6px 2px;
+}
+.stats3 b {
+  display: block;
+  font-size: 18px;
+}
+.stats3 span {
+  font-size: 12px;
+  color: var(--muted);
+}
