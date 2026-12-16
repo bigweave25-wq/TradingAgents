@@ -665,6 +665,37 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
   `26 14 * * 1-5` in winter, `26 13 * * 1-5` in summer. A schedule the workflow doesn't recognize runs
   `telegram check`, which includes the opening check.
 
+## Exit cues, the scorecard and two tests
+
+- **Exit cues.** For each idea you tapped **Paper trade it** on, every intraday run (market hours only)
+  checks the live price and sends one Telegram line when:
+  - the trade is +1R: move your stop to breakeven (or the rule's own `breakEvenR`);
+  - it reaches target 1: sell half and move the stop on the rest to the entry;
+  - it reaches the stop: get out (after target 1, the stop is the entry);
+  - a day trade is 15 minutes from its out-by time: get out of what's left.
+
+  Each cue goes once. The cues say "if you're in", because the desk doesn't know your fills. Prices are
+  the free IEX feed, so a cue can lag a fast move. Nothing is placed for you.
+
+- **Pre-market trigger.** The opening check on the top pick names a trigger: buy only above the pre-market
+  high (a short: only below the pre-market low).
+- **End-of-day scorecard.** The evening results message opens with one block: the day's alerts filled,
+  won, win rate and total R; the same for the ideas you took; and the best and worst trade.
+- **Wait-for-8:05 test.** Each graded day trade is graded again from the minute bars with no entry
+  before 8:05 AM MT (10:05 New York). The evening results show both running totals once there are 5
+  trades, and call a leader after 30. It's shadow only and changes nothing. The current start is graded
+  as the desk grades it: from minutes for intraday ideas, from the daily bar for the morning list.
+- **Gap-and-go lab test.** After the Saturday lab, a gap-up setup from a trading video is graded minute
+  by minute on the last two years of the lab's stocks (up to 150 gap days). The setup:
+  - the stock gaps up 3% or more above the 200-day average;
+  - it breaks the pre-market high while the day's volume runs at twice its normal pace;
+  - the stop is 1% under the day's low so far;
+  - half comes off at +1R, the stop on the rest moves to the entry, and the rest is out by 1:45 PM MT.
+
+  Slippage is 30 bps a side. It survives only with 30 trades or more and a luck-filter floor above zero.
+  The video claimed a 64% backtest win rate. The test is lab only: live use needs real-time pre-market
+  data the desk doesn't have, so it never sends an idea. It needs the Alpaca keys.
+
 ## The intraday scan and moonshots
 
 - **Intraday** (`npm run desk -- intraday`, every 15 minutes in Actions). From 15 minutes after the open

@@ -33,6 +33,8 @@ export interface OpenInput {
 export interface OpenVerdict {
   verdict: "still good" | "skip" | "no read";
   reasons: string[];
+  /** Buy only above the pre-market high (a short: sell only below the pre-market low). */
+  trigger?: number;
 }
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -75,9 +77,10 @@ export function openVerdict({ p, pre, avgVolume, spyPct }: OpenInput): OpenVerdi
       `pre-market volume ${(share * 100).toFixed(1)}% of a normal day${share < OPEN_CHECK.thinVolume ? " (thin)" : ""}`,
     );
   }
+  const trigger = long ? pre.today.high : pre.today.low;
   return skip.length
     ? { verdict: "skip", reasons: [...skip, ...notes] }
-    : { verdict: "still good", reasons: notes };
+    : { verdict: "still good", reasons: notes, ...(trigger > 0 ? { trigger } : {}) };
 }
 
 /** The Telegram message for a verdict. */
@@ -96,6 +99,13 @@ export function openCheckText(
   const lines = [
     head,
     `Top pick · ${side === "long" ? "BUY" : "SHORT"} · paper only`,
+    ...(v.trigger
+      ? [
+          side === "long"
+            ? `👉 Buy only above <b>${usd(v.trigger)}</b>, the pre-market high.`
+            : `👉 Short only below <b>${usd(v.trigger)}</b>, the pre-market low.`,
+        ]
+      : []),
     ...v.reasons.map((r) => `• ${r}`),
   ];
   if (asOf) lines.push(`<i>Pre-market prices as of ${asOf} (free data runs about 15 minutes behind).</i>`);

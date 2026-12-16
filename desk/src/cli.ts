@@ -25,7 +25,8 @@ import {
   recapNote,
   voteLine,
 } from "./agents/team.ts";
-import { outByFor } from "./core/calendar.ts";
+import { spottedIntraday } from "./core/buckets.ts";
+import { outByFor, zonedInstant } from "./core/calendar.ts";
 import { clockLabel, dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
@@ -34,6 +35,7 @@ import { fmtMoney, fmtR, printSummary, table } from "./core/report.ts";
 import type { Alert, Bar, DeskConfig, Outcome, Proposal, Recipe } from "./core/types.ts";
 import {
   type AlpacaKeys,
+  alpacaDayMinutes,
   alpacaKeys,
   alpacaMinutes,
   alpacaPreMarket,
@@ -53,6 +55,7 @@ import type { TicketResult } from "./exec/adapter.ts";
 import { type GateScore, gateScore, type SettleResult, settleTickets } from "./exec/engine.ts";
 import { PaperAdapter } from "./exec/paper.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
+import { dayScorecard } from "./flow/dayScore.ts";
 import {
   saveVotes,
   takeDebateSlot,
@@ -72,6 +75,7 @@ import {
   sectorBoard,
   sectorLine,
 } from "./flow/edges.ts";
+import { sendCues, type Taken } from "./flow/exitCues.ts";
 import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
 import { openingCheck } from "./flow/openCheck.ts";
@@ -92,6 +96,7 @@ import { deskState } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
 import { isEligible, pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
+import { saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
@@ -99,7 +104,17 @@ import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
 import { councilBoard, councilBoardText, councilWeekly, formCouncil, loadCouncil } from "./lab/council.ts";
 import { dialTest } from "./lab/dialTest.ts";
 import { diagnose, diagnoses, saveDiagnosis } from "./lab/doctor.ts";
-import { candidateLine, LAB, labDue, labSummary, lastLab, runLab, saveLab } from "./lab/lab.ts";
+import { gapGoText, runGapGo } from "./lab/gapGo.ts";
+import {
+  candidateLine,
+  LAB,
+  type LabGroup,
+  labDue,
+  labSummary,
+  lastLab,
+  runLab,
+  saveLab,
+} from "./lab/lab.ts";
 import { labGroups } from "./lab/labData.ts";
 import {
   type Course,
@@ -847,6 +862,48 @@ async function moonshotList(
 }
 
 /** The scan during the session: today's prices so far, new ideas only. Taps are logged first. */
+/** Exit cues for the ideas you marked as taken (flow/exitCues.ts), in market hours. Never fails the run. */
+async function runExitCues(
+  ledger: Ledger,
+  config: DeskConfig,
+  recipes: Recipe[],
+  desk: ButtonDesk | null,
+  keys: AlpacaKeys,
+  now = new Date(),
+): Promise<void> {
+  if (!desk) return;
+  const ny = newYorkNow(now);
+  if (ny.minutes < 9 * 60 + 30 || ny.minutes >= 16 * 60) return;
+  try {
+    const holdOf = holdsOf(recipes);
+    const open = new Set(ledger.ungraded().map((p) => p.id));
+    const since = new Date(now.getTime() - 10 * 86_400_000).toISOString();
+    const outByToday = zonedInstant(
+      ny.date,
+      outByFor(ny.date, config.outBy, config.timezone),
+      config.timezone,
+    );
+    const taken: Taken[] = [];
+    for (const alert of ledger.alertsSince(since)) {
+      if (!open.has(alert.proposalId) || ledger.userAction(alert.id)?.action !== "paper_trade") continue;
+      const p = ledger.proposal(alert.proposalId);
+      if (!p) continue;
+      const dayTrade = spottedIntraday(p.id) || holdOf(p.recipeId) === 1;
+      const today = newYorkNow(new Date(alert.createdAt)).date === ny.date;
+      taken.push({ alert, p, dayTrade, outBy: dayTrade && today ? outByToday : null });
+    }
+    if (taken.length === 0) return;
+    const quotes = await alpacaSnapshots(keys, [...new Set(taken.map((t) => t.p.symbol))]);
+    const prices = new Map([...quotes].map(([symbol, q]) => [symbol, q.last]));
+    const n = await sendCues(ledger, taken, prices, async (text) => {
+      await desk.bot.send(desk.chatId, text, { html: true });
+    });
+    if (n) console.log(`Exit cues: ${n} sent.`);
+  } catch (error) {
+    console.error(`  exit cues skipped (${(error as Error).message})`);
+  }
+}
+
 /** The opening check on the top pick, once a day just before the open. Never fails the run. */
 async function runOpeningCheck(ledger: Ledger, desk: ButtonDesk | null, keys: AlpacaKeys): Promise<void> {
   if (!desk) return;
@@ -884,6 +941,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
     return;
   }
   await runOpeningCheck(ledger, desk, keys);
+  await runExitCues(ledger, config, recipes, desk, keys);
   const moonList = lastMoonshots(ledger);
   const wide = await widen(ledger, config);
   const ai = aiDesk(ledger, config);
@@ -1123,6 +1181,32 @@ async function lab(ledger: Ledger, config: DeskConfig, force: boolean): Promise<
   for (const c of report.survivors) console.log(`  ${candidateLine(c)}`);
   const desk = buttonDesk(ledger);
   if (desk) await desk.bot.send(desk.chatId, lines.join("\n"));
+  await gapGoTest(ledger, groups, desk);
+}
+
+/** The gap-and-go lab test (lab/gapGo.ts) on the lab's stock data. Lab only; never fails the run. */
+async function gapGoTest(
+  ledger: Ledger,
+  groups: readonly LabGroup[],
+  desk: ButtonDesk | null,
+): Promise<void> {
+  const keys = alpacaKeys();
+  if (!keys) {
+    console.log("Gap-and-go test skipped: it needs Alpaca keys for minute bars.");
+    return;
+  }
+  try {
+    const series = new Map<string, Bar[]>();
+    for (const g of groups) if (g.market !== "crypto") for (const [s, b] of g.series) series.set(s, b);
+    const from = shiftDays(newYorkNow().date, -730);
+    const result = await runGapGo(series, from, (symbol, date) => alpacaDayMinutes(keys, symbol, date));
+    ledger.setState("lab:gapgo", JSON.stringify(result));
+    const text = gapGoText(result);
+    console.log(`\n${text}`);
+    if (desk) await desk.bot.send(desk.chatId, text);
+  } catch (error) {
+    console.error(`  gap-and-go test: ${(error as Error).message}`);
+  }
 }
 
 /**
@@ -1712,6 +1796,14 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
     .filter((f): f is { g: (typeof result.graded)[number]; text: string } => f.text !== null);
   // One buzz in the evening: a card for each trade you took, everything else in one results message.
   const evening = new Outbox();
+  const card = dayScorecard(
+    result.graded
+      .filter((g) => g.proposal.status === "alerted")
+      .map((g) => ({ p: g.proposal, worst: g.worst, taken: tookIt(ledger, g.proposal) })),
+  );
+  if (card) evening.add(card);
+  const wait = await waitOpenTest(ledger, config, recipes, result.graded, keys);
+  if (wait) evening.add(html(wait));
   for (const { g, text } of followUps) {
     console.log(text.split("\n")[0]);
     if (!desk) continue;
@@ -1744,6 +1836,40 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
   }
   await secCatalysts(ledger, config);
   await afterCloseSwings(ledger, config, recipes, desk);
+}
+
+/**
+ * The wait-for-8:05 test (flow/waitOpen.ts): each day trade graded today, graded again with no entry
+ * before 10:05 New York. Shadow only. Returns the running comparison line, or null.
+ */
+async function waitOpenTest(
+  ledger: Ledger,
+  config: DeskConfig,
+  recipes: Recipe[],
+  graded: readonly { proposal: ProposalRow; worst: Outcome }[],
+  keys: AlpacaKeys | null,
+): Promise<string | null> {
+  if (!keys) return null;
+  const holdOf = holdsOf(recipes);
+  const minutes = alpacaMinutes(keys);
+  for (const { proposal: p, worst } of graded) {
+    if (!(spottedIntraday(p.id) || holdOf(p.recipeId) === 1)) continue;
+    try {
+      const session = worst.tradeDate;
+      const from = spottedIntraday(p.id) ? new Date(p.createdAt).getTime() : 0;
+      const bars = (await minutes.minuteBars(p.symbol, session)).filter(
+        (m) => new Date(m.t).getTime() >= from,
+      );
+      if (bars.length === 0) continue;
+      const outBy = zonedInstant(session, outByFor(session, config.outBy, config.timezone), config.timezone);
+      saveWait(ledger, p.id, worst.r, waitR(p.id, p, bars, session, outBy, config.costs));
+    } catch (error) {
+      console.error(`  wait test: ${(error as Error).message}`);
+    }
+  }
+  const line = waitLine(waitRecord(ledger));
+  if (line) console.log(line);
+  return line;
 }
 
 /** Insider trades and estimated earnings dates for the watch list and recent ideas (data/catalysts.ts). */

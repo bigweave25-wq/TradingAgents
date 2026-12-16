@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "changed",
+  "what": "The opening check on the top pick now names a trigger: buy only above the pre-market high (a short: only below the pre-market low).",
+  "why": "Big Weave asked for a 'buy only above $X' line on the top pick."
+}

@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Exit cues: for each idea you marked Paper trade it, the intraday runs send one Telegram line when it's time to move the stop to breakeven (+1R), sell half at target 1, get out at the stop (or at breakeven after target 1), or get out near the out-by time. Each cue goes once.",
+  "why": "Big Weave asked for Telegram to tell him when to move the stop, take partial profit, or exit on a trade he took."
+}
