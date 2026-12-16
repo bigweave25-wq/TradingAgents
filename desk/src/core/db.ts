@@ -87,6 +87,8 @@ export interface MyFill {
   entry: number;
   exit: number | null;
   createdAt: string;
+  /** When the fill was last changed: for a logged exit, about when you sold. */
+  updatedAt?: string;
 }
 
 export type TicketState = "working" | "settled" | "cancelled";
@@ -332,6 +334,14 @@ export class Ledger {
       .map(toAlert);
   }
 
+  /** Every alert made at or after this instant, oldest first. */
+  alertsSince(from: string): Alert[] {
+    return this.db
+      .prepare("SELECT * FROM alerts WHERE created_at >= ? ORDER BY created_at")
+      .all(from)
+      .map(toAlert);
+  }
+
   alertsFor(basedOn: string): Alert[] {
     return this.db
       .prepare(
@@ -495,6 +505,7 @@ export class Ledger {
         entry: Number(r.entry),
         exit: r.exit == null ? null : Number(r.exit),
         createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
       }));
   }
 

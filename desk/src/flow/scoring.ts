@@ -92,6 +92,17 @@ export function preFor(
 export const scoreIsRough = (ledger: Ledger) =>
   ledger.graded({ alertedOnly: true }).length < SCORE.roughUntil;
 
+/** Moves each weight `share` of the way from the old toward the new, then renormalises to sum to 1. */
+export function blendWeights(old: Weights, next: Weights, share: number): Weights {
+  const mixed = FACTORS.map((k) => (1 - share) * old[k] + share * next[k]);
+  const sum = mixed.reduce((a, b) => a + b, 0) || 1;
+  const out = {} as Weights;
+  FACTORS.forEach((k, i) => {
+    out[k] = Math.round(((mixed[i] as number) / sum) * 100) / 100;
+  });
+  return out;
+}
+
 /** Refits the weights when the last fit is a week old (or there was none). Returns the new weights, or null. */
 export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null {
   const last = currentWeights(ledger);
@@ -101,7 +112,14 @@ export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null 
     .scores()
     .filter((s) => graded.get(s.proposalId)?.worst.fill != null)
     .map((s) => ({ f: s.factors as Factors, win: (graded.get(s.proposalId)?.worst.r ?? 0) > 0 }));
-  const fitted: StoredWeights = { weights: fitWeights(samples), fittedOn: today, trades: samples.length };
+  // Fit on the latest SCORE.fitWindow trades, then move only part of the way toward the new fit, so one
+  // week's trades can't swing the score: a slow blend, not a weekly reset.
+  const recent = samples.slice(-SCORE.fitWindow);
+  const fitted: StoredWeights = {
+    weights: blendWeights(last.weights, fitWeights(recent), SCORE.blend),
+    fittedOn: today,
+    trades: recent.length,
+  };
   ledger.setState(WEIGHTS_KEY, JSON.stringify(fitted));
   return fitted;
 }

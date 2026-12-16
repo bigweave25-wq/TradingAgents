@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Wait-for-8:05 test: each graded day trade is graded again with no entry before 8:05 AM MT (10:05 New York), and the evening results show both running totals. Shadow only; it changes nothing.",
+  "why": "Big Weave asked whether waiting until 8:05 AM MT beats the current start."
+}

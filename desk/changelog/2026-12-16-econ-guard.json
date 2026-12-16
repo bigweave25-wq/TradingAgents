@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Economic calendar guard: on Fed decision, CPI and jobs-report days the Risk Desk halves new paper trades (or, set to skip, turns down new day trades), and the morning list says so. The 2027 dates are taken from the Fed and the Bureau of Labor Statistics, so no FRED key is needed; the desk warns 45 days before the dates run out.",
+  "why": "Big Weave asked to skip or halve size on Fed, CPI and jobs mornings."
+}

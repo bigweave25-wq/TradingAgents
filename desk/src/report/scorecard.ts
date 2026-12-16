@@ -60,7 +60,7 @@ export function realVsPaper(fills: readonly MyFill[], tickets: readonly TicketRo
 const r2 = (x: number | null) => (x === null ? "-" : `${x >= 0 ? "+" : ""}${x.toFixed(2)}R`);
 
 /** The scorecard as a short phone message. */
-export function scorecardText(s: RealVsPaper): string {
+export function scorecardText(s: RealVsPaper, gateTrades = 50): string {
   const lines = ["REAL vs PAPER (private: only you see this)"];
   if (s.rows.length === 0) {
     lines.push(
@@ -81,6 +81,15 @@ export function scorecardText(s: RealVsPaper): string {
     }
   }
   lines.push(`All paper tickets: ${s.paperAll.trades} settled, ${r2(s.paperAll.avgR)} a trade.`);
+  const yours = s.rows.map((r) => r.yourR).filter((r): r is number => r !== null);
+  if (yours.length) {
+    const all = s.paperAll.trades + yours.length;
+    const yourTotal = yours.reduce((a, b) => a + b, 0);
+    const paperTotal = (s.paperAll.avgR ?? 0) * s.paperAll.trades;
+    lines.push(
+      `Toward the ${gateTrades}-trade money gate: ${s.paperAll.trades} paper + ${yours.length} of yours = ${all}, ${r2((paperTotal + yourTotal) / all)} a trade together; yours alone ${r2(yourTotal / yours.length)}.`,
+    );
+  }
   if (s.compared > 0 && s.compared < 20) {
     lines.push(
       `${s.compared} compared trades is too few to say whether you trade it better or worse than paper.`,

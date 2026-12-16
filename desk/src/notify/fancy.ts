@@ -24,6 +24,10 @@ export interface CaptionInput {
   hold?: string;
   /** The day's top pick: a gold line leads the caption. */
   top?: boolean;
+  /** The top pick's ready-made bracket, sized by the Risk Desk, to enter by hand before the open. */
+  bracket?: { shares: number } | undefined;
+  /** A private warning shown above the hold line, e.g. a wash-sale note. */
+  warn?: string | undefined;
 }
 
 /** Score as text: whole numbers plain, anything else to two places. */
@@ -37,7 +41,7 @@ export const scoreText = (score: number) => (Number.isInteger(score) ? String(sc
  *   🛑 Out at $187.00
  * then the range, why, and hold. The why is shortened so the whole caption fits Telegram's limit.
  */
-export function alertCaption({ p, score, range, hold, rough, top }: CaptionInput): string {
+export function alertCaption({ p, score, range, hold, rough, top, warn, bracket }: CaptionInput): string {
   const long = p.side === "long";
   const head = `${long ? "🟢" : "🟣"} <b>${html(p.symbol)} · ${long ? "BUY" : "SHORT"}</b> · score <b>${scoreText(score)}/10</b>${rough ? " (rough)" : ""}`;
   const lines = [
@@ -48,7 +52,8 @@ export function alertCaption({ p, score, range, hold, rough, top }: CaptionInput
     `🛑 Out at <b>${usd(p.stop)}</b>`,
   ];
   if (range) lines.push(`📏 Likely ${range.days}-day range ${usd(range.low)}–${usd(range.high)}`);
-  const tail = [`⏰ ${html(hold ?? "Day trade")} · paper only`];
+  if (bracket && bracket.shares > 0) lines.push(...bracketLines(p, bracket.shares));
+  const tail = [...(warn ? [html(warn)] : []), `⏰ ${html(hold ?? "Day trade")} · paper only`];
   const why = p.why.replace(/\s+/g, " ").trim();
   const fixed = [...lines, "💡 <i></i>", ...tail].join("\n").length;
   const room = Math.max(0, CAPTION_MAX - fixed - 20);
@@ -78,4 +83,22 @@ export function linkRow(link: string | null, details = true): Button[] {
 /** The alert's buttons: the three taps, then Open card and Details. */
 export function alertButtons(taps: Button[], link: string | null): Buttons {
   return [taps, linkRow(link)];
+}
+
+/**
+ * A bracket order written out for the top pick, to type into your own broker before 7:30 AM MT so the
+ * exits run while you're at work. Text only: the desk sends nothing to any broker. The whole position
+ * comes off at target 1 (the paper plan sells half there; one target is simpler to leave running).
+ */
+export function bracketLines(
+  p: Pick<Proposal, "side" | "entryLow" | "entryHigh" | "target1" | "stop">,
+  shares: number,
+): string[] {
+  const long = p.side === "long";
+  return [
+    "🕖 <b>Set before 7:30 AM MT</b> (bracket, Day):",
+    long
+      ? `BUY ${shares} LIMIT ${usd(p.entryHigh)} · take profit SELL LIMIT ${usd(p.target1)} · stop loss SELL STOP ${usd(p.stop)}`
+      : `SELL SHORT ${shares} LIMIT ${usd(p.entryLow)} · take profit BUY LIMIT ${usd(p.target1)} · stop loss BUY STOP ${usd(p.stop)}`,
+  ];
 }

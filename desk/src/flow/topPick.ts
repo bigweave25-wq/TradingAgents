@@ -29,20 +29,22 @@ const beats = (a: readonly number[], b: readonly number[]): boolean => {
 };
 
 /**
- * The alert with the highest trade score among the eligible ones; ties go to the stronger setup, then
+ * The alert with the highest trade score (plus any edges) among the eligible ones; ties go to the stronger setup, then
  * the better reward to risk. Null when no alert is eligible.
  */
 export function pickTop<P extends Proposal>(
   alerts: readonly Alert[],
   proposalOf: (id: string) => P | null,
   scoreOf: (p: P) => number,
+  /** Extra points from the idea's edges (flow/edges.ts): small float, fresh news, volume, sector. */
+  boostOf: (p: P) => number = () => 0,
 ): Alert | null {
   let best: { alert: Alert; key: [number, number, number] } | null = null;
   for (const alert of alerts) {
     if (!isEligible(alert.proposalId)) continue;
     const p = proposalOf(alert.proposalId);
     if (!p) continue;
-    const key: [number, number, number] = [scoreOf(p), p.score, rewardToRisk(p)];
+    const key: [number, number, number] = [scoreOf(p) + boostOf(p), p.score, rewardToRisk(p)];
     if (!best || beats(key, best.key)) best = { alert, key };
   }
   return best?.alert ?? null;

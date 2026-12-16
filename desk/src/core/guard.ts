@@ -184,7 +184,10 @@ export function universeFetch(url: string): Promise<Response> {
 /** Alpha Vantage's earnings calendar: one read-only query, nothing else on that host. */
 export const EARNINGS_HOST = "www.alphavantage.co";
 
-/** Throws unless the request is a GET of Alpha Vantage's earnings calendar. */
+/** The Alpha Vantage lookups the desk may make: the earnings calendar and a company's overview (float, sector). */
+export const ALPHA_VANTAGE_FUNCTIONS: ReadonlySet<string> = new Set(["EARNINGS_CALENDAR", "OVERVIEW"]);
+
+/** Throws unless the request is a GET of Alpha Vantage's earnings calendar or a company overview. */
 export function checkEarningsRequest(url: string, method = "GET"): URL {
   const parsed = new URL(url);
   if (method.toUpperCase() !== "GET")
@@ -193,14 +196,16 @@ export function checkEarningsRequest(url: string, method = "GET"): URL {
     parsed.protocol !== "https:" ||
     parsed.host !== EARNINGS_HOST ||
     parsed.pathname !== "/query" ||
-    parsed.searchParams.get("function") !== "EARNINGS_CALENDAR"
+    !ALPHA_VANTAGE_FUNCTIONS.has(parsed.searchParams.get("function") ?? "")
   ) {
-    throw new GuardError(`paper-only guard: ${parsed.host}${parsed.pathname} is not the earnings calendar`);
+    throw new GuardError(
+      `paper-only guard: ${parsed.host}${parsed.pathname} is not the earnings calendar or a company overview`,
+    );
   }
   return parsed;
 }
 
-/** `fetch` for the earnings calendar: GET, that one query only. */
+/** `fetch` for Alpha Vantage: GET, the earnings calendar and company overviews only. */
 export function earningsFetch(url: string): Promise<Response> {
   checkEarningsRequest(url, "GET");
   return fetch(url, { method: "GET", signal: limit() });

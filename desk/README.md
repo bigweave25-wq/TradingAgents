@@ -635,6 +635,31 @@ last five days (at most 60) and keeps `data/catalysts.json`:
 - **Estimated earnings:** the next report date from the company's past 8-K item 2.02 filings. When the
   Alpha Vantage calendar has nothing for a stock, the desk keeps it out within two days of that date.
 
+## Feature freeze and the gap-review fixes
+
+**Feature freeze.** From 2026-12-17, only fixes merge until the morning scan
+has run on time (finished before 9:30 New York) on 20 trading days. The
+evening review shows the count; `freeze` in `config/desk.json` sets the start
+and the number of days. While it is on, the nightly swarm pauses and the
+weekly overseer sends fixes only.
+
+- **Top-pick bracket.** The top pick's alert carries an entry limit, a
+  take-profit limit and a stop to type into your broker before 7:30 AM MT.
+  Text only.
+- **Harsher paper costs.** Paper trades pay the lab's harsh costs, plus more
+  for gaps of 3% or more and floats of 50M shares or less.
+- **Your fills in the money gate.** `/scorecard` on Telegram counts your
+  logged real trades beside the paper ones. Private.
+- **Fewer tests.** At most 8 of your rules and 40 swarm rules are tested per
+  30 days; every try counts in the luck filter.
+- **Slower score.** The trade score refits after 60 trades, on the last 250,
+  moving a quarter of the way each time.
+- **Alpha Vantage budget.** Calls are counted against 25 a day; float lookups
+  stop with 5 left for the earnings calendar. Out of calls, the desk keeps
+  the last calendar and SEC estimated dates and skips float edges.
+- **Monthly report card.** Code-only vs AI-debated vs top pick vs SPY, on
+  Telegram once a month and on the app's score page.
+
 ## The weekly overseer
 
 `.github/workflows/overseer.yml` runs Claude ([claude-code-action](https://github.com/anthropics/claude-code-action))
@@ -655,6 +680,70 @@ Each scheduled run pings the `HEALTHCHECKS_PING_URL` secret (a free Healthchecks
 the plain URL after a good run, `/fail` after a failed one. Healthchecks then alerts you on its own when a
 run fails or when runs stop coming, even if GitHub never starts them. Set the check's period to 1 day and
 its grace to 2 hours.
+
+## Top-pick edges, event days and the opening check
+
+All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage). None of them places an order.
+
+- **Edges for the top pick.** The morning list's top pick leans toward stocks with a **small float**
+  (50M shares or fewer, from Alpha Vantage's company overview, cached for 30 days), **fresh news** in the
+  last day (Alpaca's free news feed) and **heavy volume** (twice the 20-day average). On a **strong day**,
+  a long in one of the three leading sectors also gets an edge. Each edge adds half a point to the ranking,
+  and the morning list names the edges under the top pick. Without an Alpha Vantage key, the float and
+  sector edges are left out.
+- **Sectors.** The morning list ranks the 11 sector ETFs (XLK, XLV, XLF and the rest) by their 5-day
+  move and counts how many sit above their 20-day average. It's a strong day when SPY is above its own
+  average and at least 60% of the sectors are above theirs.
+- **Event days.** On Fed decision, CPI and jobs-report days the Risk Desk halves new paper trades, and
+  the morning list says so. To change that, set `econGuard` in `config/desk.json`, for example
+  `{"fomc": "skip", "cpi": "halve", "jobs": "off"}`. `skip` turns down new day trades that day, and swing
+  trades still go through. The 2027 dates come from the Fed and the Bureau of Labor Statistics and are
+  stored in `src/data/econ.ts`, so no FRED key is needed. The run log warns 45 days before the dates run
+  out.
+- **Wash-sale warning.** A new BUY alert on a stock you logged a losing exit on in the last 30 days
+  carries a warning line. It reads only the fills you reply with on Telegram, and the warning goes to
+  Telegram only.
+- **Opening check.** Between 7:15 and 7:29 AM MT (9:15 to 9:29 New York), the first intraday or
+  `telegram check` run sends one message on the day's top pick: **still good**, **skip** or **no read**.
+  It looks at the pre-market price against the entry, stop and target (more than halfway to the target
+  counts as chasing), SPY's pre-market move (1% against the trade means skip), the pre-market VWAP and
+  pre-market volume. True opening-imbalance data isn't in Alpaca's free feed, so the check doesn't use
+  it. The free pre-market prices run about 15 minutes behind, and the message says as of when. In winter,
+  the 7:18 AM MT intraday run sends it. From mid-March, while daylight saving time is on, no scheduled run
+  falls in that window. To get it at 7:26, add a schedule line of your own to `.github/workflows/desk.yml`:
+  `26 14 * * 1-5` in winter, `26 13 * * 1-5` in summer. A schedule the workflow doesn't recognize runs
+  `telegram check`, which includes the opening check.
+
+## Exit cues, the scorecard and two tests
+
+- **Exit cues.** For each idea you tapped **Paper trade it** on, every intraday run (market hours only)
+  checks the live price and sends one Telegram line when:
+  - the trade is +1R: move your stop to breakeven (or the rule's own `breakEvenR`);
+  - it reaches target 1: sell half and move the stop on the rest to the entry;
+  - it reaches the stop: get out (after target 1, the stop is the entry);
+  - a day trade is 15 minutes from its out-by time: get out of what's left.
+
+  Each cue goes once. The cues say "if you're in", because the desk doesn't know your fills. Prices are
+  the free IEX feed, so a cue can lag a fast move. Nothing is placed for you.
+
+- **Pre-market trigger.** The opening check on the top pick names a trigger: buy only above the pre-market
+  high (a short: only below the pre-market low).
+- **End-of-day scorecard.** The evening results message opens with one block: the day's alerts filled,
+  won, win rate and total R; the same for the ideas you took; and the best and worst trade.
+- **Wait-for-8:05 test.** Each graded day trade is graded again from the minute bars with no entry
+  before 8:05 AM MT (10:05 New York). The evening results show both running totals once there are 5
+  trades, and call a leader after 30. It's shadow only and changes nothing. The current start is graded
+  as the desk grades it: from minutes for intraday ideas, from the daily bar for the morning list.
+- **Gap-and-go lab test.** After the Saturday lab, a gap-up setup from a trading video is graded minute
+  by minute on the last two years of the lab's stocks (up to 150 gap days). The setup:
+  - the stock gaps up 3% or more above the 200-day average;
+  - it breaks the pre-market high while the day's volume runs at twice its normal pace;
+  - the stop is 1% under the day's low so far;
+  - half comes off at +1R, the stop on the rest moves to the entry, and the rest is out by 1:45 PM MT.
+
+  Slippage is 30 bps a side. It survives only with 30 trades or more and a luck-filter floor above zero.
+  The video claimed a 64% backtest win rate. The test is lab only: live use needs real-time pre-market
+  data the desk doesn't have, so it never sends an idea. It needs the Alpaca keys.
 
 ## The intraday scan and moonshots
 

@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "End-of-day scorecard: the evening results message opens with the day's alerts filled, won, win rate and total R, the same for the ideas you took, and the best and worst trade.",
+  "why": "Big Weave asked for one end-of-day Telegram message with his taken ideas, win rate, total R, best and worst trades."
+}
