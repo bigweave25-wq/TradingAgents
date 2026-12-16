@@ -288,8 +288,8 @@ function weightsCard() {
     .map((w) => `<tr><td>${esc(w.name)}</td><td>${Math.round(w.weight * 100)}%</td></tr>`)
     .join("")}</table><div class="muted">${
     j.weightsFittedOn
-      ? `Refitted ${esc(j.weightsFittedOn)} from graded trades, once a week.`
-      : "Starting weights; they refit weekly once 30 trades are graded."
+      ? `Refitted ${esc(j.weightsFittedOn)} from graded trades, once a month.`
+      : "Starting weights; they refit monthly once 60 trades are graded."
   }</div></div>`;
 }
 
@@ -491,9 +491,18 @@ function doing() {
   const deeper = j
     ? `<a class="card linkcard" href="#journal"><h3>Journal →</h3><div class="muted">Every idea with its score before and after, searchable.</div></a>${calibrationCard()}${lessonsCard()}${statsTable("By strategy", j.stats.strategies)}${statsTable("By desk member", j.stats.agents)}`
     : "";
+  // The market mood: today's, and where each champion and desk member does best and worst (15+ trades a mood).
+  const m = feed.moods;
+  const moods = m
+    ? `<h2>Market mood</h2><div class="card"><h3>Today: ${esc(m.today ?? "unknown")}</h3>${
+        m.lines.length
+          ? m.lines.map((l) => `<div class="muted">${esc(l)}</div>`).join("")
+          : `<div class="muted">No graded trades by mood yet.</div>`
+      }</div>`
+    : "";
   return `${lesson}${deeper}<h2>The desk</h2>${agents}<h2>Strategies</h2>${top.map(strat).join("") || `<p class="muted">None graded yet.</p>`}${
     rest.length ? `<details><summary>${rest.length} more</summary>${rest.map(strat).join("")}</details>` : ""
-  }`;
+  }${moods}`;
 }
 
 // The paper account against holding SPY over the same days, as two lines in percent.

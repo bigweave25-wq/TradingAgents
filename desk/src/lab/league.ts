@@ -1,9 +1,13 @@
 import { recipeId } from "../core/config.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Genes, Recipe, RecipeStatus } from "../core/types.ts";
+import { markUpgrade, nextUpgrade, UPGRADE_DAYS, upgradeDue } from "../flow/cadence.ts";
 import { PROBATION, startProbation } from "../flow/probation.ts";
+import { moodAt, moodSeries } from "../risk/mood.ts";
 import { replay } from "./backtest.ts";
 import { type MonteCarloResult, monteCarlo } from "./montecarlo.ts";
+import { type GateBook, gateCells, gateReason } from "./moodGate.ts";
+import { compareOnSameDays, PAIRED, type PairedVerdict } from "./paired.ts";
 import { bootstrapLowerMean, deflatedSharpe, seeded } from "./stats.ts";
 import { tooGood } from "./tooGood.ts";
 import { addMonths } from "./walkforward.ts";
@@ -197,12 +201,20 @@ export function runLeague(opts: {
   courses?: readonly Course[];
   /** Past the money gate: the bigger caps in LEAGUE.afterGate. */
   gatePassed?: boolean;
-}): { table: LeagueTable; changes: LeagueChange[] } {
+}): {
+  table: LeagueTable;
+  changes: LeagueChange[];
+  /** The weekly champion-vs-challenger comparisons on the same days, and any promotion waiting its date. */
+  upgrades: string[];
+  /** Each champion's moods the lab proves it loses in (lab/moodGate.ts), for this week's verdict. */
+  gate: GateBook;
+} {
   const { ledger, series, regimeBars, config, from, to } = opts;
   const at = (opts.now ?? new Date()).toISOString();
   const variants = readJson<Recipe[]>(ledger, VARIANTS, []);
   const status = readJson<Record<string, RecipeStatus>>(ledger, STATUS, {});
   const changes: LeagueChange[] = [];
+  const upgrades: string[] = [];
   const log = (r: Recipe, action: LeagueChange["action"], reason: string) =>
     changes.push({ at, recipeId: r.id, name: r.name, action, reason });
 
@@ -318,8 +330,46 @@ export function runLeague(opts: {
       })
       .filter((c) => beats(c, champRow, byId.get(c.recipeId)))
       .sort((a, b) => (b.holdout.avgR ?? 0) - (a.holdout.avgR ?? 0));
-    const winner = ranked[0];
-    if (winner) promote({ ledger, status, winner, champ: champRow, byId, log, now: opts.now });
+    // Weekly review, monthly upgrades: the comparison is made and reported every week, but a strategy
+    // family changes champion at most once per UPGRADE_DAYS, and only for a challenger that also beat the
+    // champion on the same days (lab/paired.ts).
+    upgrades.push(
+      ...upgradeSide({
+        ledger,
+        status,
+        champ: champRow,
+        challengers,
+        ranked,
+        byId,
+        log,
+        today: at.slice(0, 10),
+        now: opts.now,
+      }),
+    );
+  }
+
+  // The mood gate's evidence: each champion replayed over the whole window, every trade tagged with the
+  // mood of its signal day (bars up to that day only).
+  const gate: GateBook = {};
+  if (regimeBars && config.regime) {
+    const series = moodSeries(regimeBars, config.regime.days);
+    const dates = [...series.keys()];
+    for (const r of recipes.filter((x) => x.status === "champion" || status[x.id] === "champion")) {
+      if (status[r.id] && status[r.id] !== "champion") continue;
+      const trades = replay(r, opts.series, config, from, to, regimeBars)
+        .filter((t) => t.worst.fill !== null)
+        .map((t) => ({
+          date: t.worst.tradeDate,
+          r: t.worst.r,
+          mood: moodAt(series, dates, t.proposal.basedOn)?.label ?? "unknown",
+        }));
+      const held = Object.fromEntries(
+        gateCells(trades)
+          .filter((c) => c.holds)
+          .map((c) => [c.mood, gateReason(r.name, c)]),
+      );
+      if (Object.keys(held).length) gate[r.id] = held;
+    }
   }
 
   const table: LeagueTable = { at, from, to, holdoutFrom, rows, variantsEver: variants.length };
@@ -327,7 +377,66 @@ export function runLeague(opts: {
   ledger.setState(STATUS, JSON.stringify(status));
   ledger.setState(CHANGES, JSON.stringify([...leagueChanges(ledger), ...changes]));
   ledger.setState(TABLE, JSON.stringify(table));
-  return { table, changes };
+  return { table, changes, upgrades, gate };
+}
+
+/**
+ * One side's monthly upgrade. Every week: each challenger's same-days comparison against the champion is
+ * reported. Then the best challenger that passed the league's tests (`ranked`, best first) replaces the
+ * champion only if it also beat it on the same days (lab/paired.ts) and the family hasn't changed champion
+ * in the last UPGRADE_DAYS; otherwise the report says when it would. Returns the report's lines.
+ */
+export function upgradeSide(opts: {
+  ledger: Ledger;
+  status: Record<string, RecipeStatus>;
+  champ: LeagueRow;
+  challengers: readonly LeagueRow[];
+  ranked: readonly LeagueRow[];
+  byId: ReadonlyMap<string, Recipe>;
+  log: (r: Recipe, action: LeagueChange["action"], reason: string) => void;
+  today: string;
+  now?: Date | undefined;
+}): string[] {
+  const { ledger, status, champ, byId, log, today } = opts;
+  const lines: string[] = [];
+  const family = familyOf(byId.get(champ.recipeId) as Recipe);
+  for (const c of opts.challengers.filter((x) => x.status === "challenger")) {
+    const v = compareOnSameDays(ledger, c.recipeId, champ.recipeId);
+    if (v.pairs === 0) continue;
+    lines.push(`SAME DAYS: ${c.name} vs ${champ.name}: ${pairedLine(v)}.`);
+  }
+  for (const winner of opts.ranked) {
+    const v = compareOnSameDays(ledger, winner.recipeId, champ.recipeId);
+    if (!v.ok) {
+      lines.push(
+        `UPGRADE: ${winner.name} passes the league's tests but not the same-days comparison yet (${v.why}).`,
+      );
+      continue;
+    }
+    if (!upgradeDue(ledger, family, today)) {
+      lines.push(
+        `UPGRADE: ${winner.name} qualifies to replace ${champ.name}; would promote on ${nextUpgrade(ledger, family, today)} (one change per ${UPGRADE_DAYS} days a strategy family).`,
+      );
+      break;
+    }
+    promote({ ledger, status, winner, champ, byId, log, now: opts.now, paired: v });
+    markUpgrade(ledger, family, today);
+    break;
+  }
+  return lines;
+}
+
+/** A strategy family: one agent's champion slot on one side. Upgrades are paced per family. */
+export function familyOf(recipe: Pick<Recipe, "agent" | "genes">): string {
+  return `${recipe.agent}-${recipe.genes.side}`;
+}
+
+function pairedLine(v: PairedVerdict): string {
+  const diff = v.meanDiff === null ? "n/a" : fmt(v.meanDiff);
+  const head = `${v.pairs} trades paired over ${v.months} months, ${diff} a trade, t ${v.t === null ? "n/a" : v.t.toFixed(1)}`;
+  return v.ok
+    ? `${head}; clears the same-days bar`
+    : `${head}; not yet: ${v.why} (needs ${PAIRED.minPairs}+ pairs and t ${PAIRED.minT}+)`;
 }
 
 /**
@@ -343,8 +452,13 @@ export function promote(opts: {
   byId: ReadonlyMap<string, Recipe>;
   log: (r: Recipe, action: LeagueChange["action"], reason: string) => void;
   now?: Date | undefined;
+  /** The same-days comparison it won (lab/paired.ts), for the reason. */
+  paired?: PairedVerdict;
 }): void {
   const { ledger, status, winner, champ, byId, log } = opts;
+  const sameDays = opts.paired
+    ? `, beat it on the same days by ${fmt(opts.paired.meanDiff)} a trade over ${opts.paired.pairs} paired trades (t ${opts.paired.t?.toFixed(1)})`
+    : "";
   status[winner.recipeId] = "champion";
   status[champ.recipeId] = "challenger";
   winner.status = "champion";
@@ -352,7 +466,7 @@ export function promote(opts: {
   log(
     byId.get(winner.recipeId) as Recipe,
     "promoted",
-    `beat ${champ.name} on the newest ${LEAGUE.holdoutMonths} months (${fmt(winner.holdout.avgR)} vs ${fmt(champ.holdout.avgR)} a trade over ${winner.holdout.trades} trades), was positive in ${pct(winner.mc.positiveShare)} of synthetic histories, and made ${fmt(winner.forward.avgR)} a trade over ${winner.forward.graded} forward ideas. On probation: half size for its next ${PROBATION.ideas} graded ideas`,
+    `beat ${champ.name} on the newest ${LEAGUE.holdoutMonths} months (${fmt(winner.holdout.avgR)} vs ${fmt(champ.holdout.avgR)} a trade over ${winner.holdout.trades} trades), was positive in ${pct(winner.mc.positiveShare)} of synthetic histories, and made ${fmt(winner.forward.avgR)} a trade over ${winner.forward.graded} forward ideas${sameDays}. On probation: half size for its next ${PROBATION.ideas} graded ideas`,
   );
   log(
     byId.get(champ.recipeId) as Recipe,

@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TicketResult } from "../exec/adapter.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
+import { type Mood, type MoodLabel, moodAt, moodSeries } from "../risk/mood.ts";
 import type { Alert, Bar, GradeOrder, Outcome, Proposal, Recipe, Verdict } from "./types.ts";
 
 /**
@@ -84,6 +85,26 @@ CREATE TABLE IF NOT EXISTS my_fills (
 );
 `;
 
+/**
+ * The market mood each idea was made in (risk/mood.ts): the trend dial crossed with how wild SPY is.
+ * Added after the first ledgers, so it is created in migrate(); label "unknown" when the bars didn't
+ * cover the idea's signal day.
+ */
+const MOODS = `
+CREATE TABLE IF NOT EXISTS moods (
+  proposal_id TEXT PRIMARY KEY, trend TEXT, vol TEXT, label TEXT NOT NULL, spy_atr_pct REAL,
+  created_at TEXT NOT NULL
+);
+`;
+
+/** An idea's stored mood. trend and vol are null when it is unknown. */
+export interface StoredMood {
+  trend: Mood["trend"] | null;
+  vol: Mood["vol"] | null;
+  label: MoodLabel | "unknown";
+  atrPct: number | null;
+}
+
 /** A Telegram message the desk sent: the alert itself, or a question you can reply to. */
 export type MessageKind = "alert" | "why" | "fill";
 
@@ -161,6 +182,11 @@ const now = () => new Date().toISOString();
 
 export class Ledger {
   readonly db: DatabaseSync;
+  /**
+   * SPY's bars for the run, set by each scan (setMarketBars), so every idea recorded through addProposal is
+   * tagged with its mood whatever path made it. Without them an idea is tagged unknown until a back-fill.
+   */
+  private market: { series: Map<string, Mood>; dates: string[] } | null = null;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -183,6 +209,86 @@ export class Ledger {
     if (!has("proposals", "gap_half")) this.db.exec("ALTER TABLE proposals ADD COLUMN gap_half INTEGER");
     if (!has("my_fills", "source"))
       this.db.exec("ALTER TABLE my_fills ADD COLUMN source TEXT NOT NULL DEFAULT 'telegram'");
+    // New table, nothing to rewrite: ideas from before it are tagged by backfillMoods (risk/mood.ts).
+    this.db.exec(MOODS);
+  }
+
+  /** The market's bars for this run (SPY's), and the trend dial's length. Null switches tagging off. */
+  setMarketBars(bars: readonly Bar[] | null, trendDays: number): void {
+    if (!bars || bars.length === 0) {
+      this.market = null;
+      return;
+    }
+    const series = moodSeries(bars, trendDays);
+    this.market = { series, dates: [...series.keys()] };
+  }
+
+  /** The mood on a signal day from the run's market bars, or null (no bars, or too little history). */
+  marketMood(date: string): Mood | null {
+    return this.market ? moodAt(this.market.series, this.market.dates, date) : null;
+  }
+
+  /** Stores an idea's mood (null: unknown). A known mood replaces an unknown one; a known one stands. */
+  saveMood(proposalId: string, mood: Mood | null): void {
+    const known = this.moodOf(proposalId);
+    if (known && (known.label !== "unknown" || mood === null)) return;
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO moods (proposal_id, trend, vol, label, spy_atr_pct, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        proposalId,
+        mood?.trend ?? null,
+        mood?.vol ?? null,
+        mood?.label ?? "unknown",
+        mood?.atrPct ?? null,
+        now(),
+      );
+  }
+
+  moodOf(proposalId: string): StoredMood | null {
+    const row = this.db.prepare("SELECT * FROM moods WHERE proposal_id = ?").get(proposalId) as
+      | Row
+      | undefined;
+    return row ? moodRow(row) : null;
+  }
+
+  /** Every stored mood, by idea. */
+  moods(): Map<string, StoredMood> {
+    return new Map(
+      this.db
+        .prepare("SELECT * FROM moods")
+        .all()
+        .map((row) => [String(row.proposal_id), moodRow(row as Row)]),
+    );
+  }
+
+  /** Ideas with no mood yet, or an unknown one, for the back-fill. */
+  untaggedProposals(): { id: string; basedOn: string }[] {
+    return this.db
+      .prepare(
+        `SELECT p.id, p.based_on FROM proposals p LEFT JOIN moods m ON m.proposal_id = p.id
+         WHERE m.proposal_id IS NULL OR m.label = 'unknown'`,
+      )
+      .all()
+      .map((row) => ({ id: String(row.id), basedOn: String(row.based_on) }));
+  }
+
+  /** Every bar of `symbol` kept in replay snapshots, one per date (for the mood back-fill). */
+  snapshotBars(symbol: string): Bar[] {
+    const byDate = new Map<string, Bar>();
+    for (const row of this.db
+      .prepare(
+        "SELECT s.bars FROM snapshots s JOIN proposals p ON p.id = s.proposal_id WHERE p.symbol = ? ORDER BY s.created_at",
+      )
+      .all(symbol)) {
+      try {
+        for (const b of JSON.parse(String(row.bars)) as Bar[]) byDate.set(b.date, b);
+      } catch {
+        // A damaged snapshot adds nothing.
+      }
+    }
+    return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   }
 
   close(): void {
@@ -283,6 +389,8 @@ export class Ledger {
         p.breakEvenR ?? null,
         p.gapHalf ? 1 : null,
       );
+    // Every path records ideas here, so every idea gets its mood as it is made.
+    this.saveMood(p.id, this.marketMood(p.basedOn));
   }
 
   /** Keeps the exact bars and recipe an idea was drawn from. The first copy stands. */
@@ -727,6 +835,15 @@ export class Ledger {
 }
 
 type Row = Record<string, unknown>;
+
+function moodRow(row: Row): StoredMood {
+  return {
+    trend: row.trend == null ? null : (String(row.trend) as StoredMood["trend"]),
+    vol: row.vol == null ? null : (String(row.vol) as StoredMood["vol"]),
+    label: String(row.label) as StoredMood["label"],
+    atrPct: row.spy_atr_pct == null ? null : Number(row.spy_atr_pct),
+  };
+}
 
 /** An idea's stored trade score. */
 export interface ScoreRow {

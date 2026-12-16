@@ -432,7 +432,7 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
 ## The strategy league, Monte Carlo and the research scout
 
 - **Monte Carlo.** `lab/montecarlo.ts` reshuffles each symbol's real days, in blocks of five, into synthetic price histories and replays a recipe on each. A recipe that only worked because of the exact order of the past shows a weak middle and a wide spread.
-- **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, has a forward record of its own (20+ graded shadow ideas, an average no worse than the champion's, and a cautious floor above zero), has a hold-out deflated Sharpe of 90%+ counting every variant ever bred (they are all tested on the same months, so the best of many looks good by luck), and does not look too good to trust on the hold-out (same check as the lab; marked on the league page). A backtest alone never makes a champion. Every new champion starts on probation at half size for its next 10 graded ideas, and the weekly league report on Telegram says so. Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
+- **The league** (`npm run desk -- league`, and on Saturdays in Actions). Every recipe file, plus variants the league breeds from the champions (one setting nudged at a time), is tested the same way: the newest six months as a hold-out, 50 Monte Carlo runs, and its forward paper record. A challenger is promoted only when it beats the champion on the hold-out by at least 0.1R a trade over 30+ trades, is positive in at least 70% of synthetic histories with a better median, has a forward record of its own (20+ graded shadow ideas, an average no worse than the champion's, and a cautious floor above zero), has a hold-out deflated Sharpe of 90%+ counting every variant ever bred (they are all tested on the same months, so the best of many looks good by luck), does not look too good to trust on the hold-out (same check as the lab; marked on the league page), and beat the champion on the same days in forward paper trading (see Weekly review, monthly upgrades below). A backtest alone never makes a champion, and a strategy family changes champion at most once every 28 days. Every new champion starts on probation at half size for its next 10 graded ideas, and the weekly league report on Telegram says so. Weak challengers are retired. There is one champion a side, and only champions send alerts. Open-anchored recipes are graded only, never promoted. To avoid fooling itself, the league caps variants (2 bred per champion a round, 8 active challengers, 40 ever) and logs every test as a trial. Its calls live in the ledger, so a recipe file marked retired stays retired.
 - **The research scout** (`npm run desk -- scout`, and on Saturdays). It searches GitHub and arXiv for active trading repositories and new papers, then lists the new ones on the league page and in Telegram for you to look at. It never adds code or recipes by itself. The guard lets it read only those two search endpoints.
 - **Is the edge real?** Each backtest prints the deflated Sharpe ratio (Bailey and López de Prado): the
   chance a recipe's edge is real once you allow for every variant in the trial ledger and for skewed
@@ -473,12 +473,12 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   capped between 0.5 and 2 so no seat can dominate. The tally on each alert shows the weighted take share
   once any seat has earned a different say, and the trade score's agreement check uses the same weights.
   The best seat with at least 20 graded votes and a better-than-even record is the deputy, named in the
-  weekly report. Helm, the Captain (formerly "the Chief", the overseer), keeps the final say: the weights only shape the score and the
+  weekly report. A seat's weight also knows the market mood: see Scorecards below. Helm, the Captain (formerly "the Chief", the overseer), keeps the final say: the weights only shape the score and the
   tally, never the rules, and no agent can trade.
 - **Trade score, journal and outlier reviews.** Every alert gets a score from 0 to 10 to two places
   (9.56/10), labelled rough until 50 trades are graded. It weighs seven checks: setup strength, the
   strategy's record, the market trend, volume, reward vs risk, the desk's agreement and the agent's
-  record. The weights refit once a week from graded trades, and the score an alert went out with is
+  record. The weights refit once a month from graded trades, and the score an alert went out with is
   never changed. After grading, a post score rates how it went (result, how much of the best move was
   kept, how calm the path was). The app's Journal lists every idea with its score before and after, with
   search and filters. Results shows how often each score band won, mean and median R per strategy and
@@ -658,6 +658,61 @@ by quarter of the year. How it all fits, and why the AI never promotes its own i
 GitHub) is a set of Claude skills for reading market trends in your own Claude sessions. It isn't
 copied into this repository: install it in Claude following its own README.
 
+## Weekly review, monthly upgrades
+
+The owner's cadence: the desk **reviews every week and upgrades at most once a month**. The Saturday
+`weekly` job works out and reports every comparison below each week, but anything that changes how the
+desk behaves because of its results takes effect at most once every 28 days for each thing that changes
+(`src/flow/cadence.ts`): a strategy family's champion (one agent's slot on one side, e.g. `rico-long`),
+the trade score's weights, the vote weights and the mood gate. When something qualifies early, the
+weekly report says when it would take effect ("would promote on 2027-01-12"). Safety calls keep their
+own timing and are not upgrades: the kill switch, a bench, probation and the drawdown halt act at once,
+as before.
+
+The rule against fooling itself: every change needs a minimum number of trades, small samples are shrunk
+toward the overall record, wins must hold out of sample, and every comparison is made on the same days.
+
+- **Market mood on every idea** (`src/risk/mood.ts`). Every idea is tagged, as it is recorded, with the
+  market mood of its signal day: the trend dial (up, caution or down: the three-step dial from
+  `risk/regime.ts`) crossed with how wild the market is (calm, normal or wild: SPY's 20-day ATR as a share
+  of its price, ranked against its own trailing year; the bottom third is calm, the top third wild). It
+  reads only bars up to that day, so a mood never knows what came after it. The tag is kept in the
+  ledger's `moods` table, on every path (morning, intraday, swing, moonshot, crypto and futures scans,
+  council and shadow ideas). Older ideas are back-filled from SPY's bars (and SPY bars kept in replay
+  snapshots); one the bars don't cover is marked unknown. The morning list opens with today's mood in one
+  line, e.g. `Market mood: uptrend, calm`. The lab uses the same function.
+- **Results by mood** (`src/report/moods.ts`). The weekly report and the phone app's How it's doing
+  screen show, for each champion and each desk seat, where it does best and worst: graded trades, win
+  rate, average R and, where the yardsticks have one, the result against a random same-sector stock. A
+  mood counts only with 15 graded trades; under that it says "too few".
+- **Scorecards** (`src/flow/scorecards.ts`). One weekly SCORECARDS block with a line for every desk
+  member: each specialist's votes and weight (and its weight in each mood where that differs), Ivan's
+  case against (did the alerts he objected to do worse than the ones he cleared? "too few to say" under
+  15 of each), each of Rico's strategies, Mo's moonshots, Hank's trend-dial vetoes (did the ideas it
+  turned down lose?) and Helm, the Captain's benches and mood holds (their ideas are still graded in
+  shadow). The Captain's run-health warnings are about the desk, not trades, so they are not scored.
+  A seat's vote weight in today's mood is its overall weight moved toward what its votes in that mood
+  alone were worth, by n / (n + 30) of the way, and not at all under 10 graded votes in that mood; the
+  0.5 to 2 floor and cap still hold. The debate's tally and the trade score use the weights in force for
+  each idea's mood; the weights in force change at most once a month.
+- **The mood gate, proven only** (`src/lab/moodGate.ts`, `"moodGate": { "enabled": true }` in
+  `config/desk.json`). Each week the league replays every champion over its three-year window and tags
+  each trade with its mood. A champion is held back in a mood (its ideas graded in shadow, never
+  alerted, with the reason on the idea and in the morning's alert file) only when the lab proves it
+  loses there: 30+ trades in that mood, an average below zero with a one-sided t of -2 or lower, and the
+  same on the later half of its trades (split at the middle date, 15+ trades there). Anything short of
+  that is noise, and the champion trades as usual. A new verdict, or lifting one, waits for the monthly
+  upgrade. Set `enabled` to false to switch it off.
+- **Champion against challenger** (`src/lab/paired.ts`, in the league). Any improved version (a bred
+  variant or a School graduate) runs on paper beside the champion and only takes over if it wins over
+  time. Besides the league's backtest, Monte Carlo and forward tests above, its forward ideas are paired
+  with the champion's on the same days (the same stock where both took it, otherwise the day's average
+  against the day's average; days only one of them traded are left out). It needs 30+ pairs over 3+
+  months, an average difference above zero with a t of 2 or more worked out by month (trades in the
+  same month move together, so they count as less than independent), and no mood with 15+ pairs in
+  which it did worse. Every week the report shows each challenger's same-days numbers; the promotion
+  itself happens at most once per 28 days a family. The new champion still starts on probation.
+
 ## After-close swing alerts
 
 The swing recipes (holds of 2, 3 and 5 sessions, and the 3-session short) run in the evening review,
@@ -714,7 +769,7 @@ Nothing else is exempt, and the exemption never loosens a limit.
   logged real trades beside the paper ones. Private.
 - **Fewer tests.** At most 8 of your rules and 40 swarm rules are tested per
   30 days; every try counts in the luck filter.
-- **Slower score.** The trade score refits after 60 trades, on the last 250,
+- **Slower score.** The trade score refits after 60 trades (at most once a month), on the last 250,
   moving a quarter of the way each time.
 - **Alpha Vantage budget.** Calls are counted against 25 a day; float lookups
   stop with 5 left for the earnings calendar. Out of calls, the desk keeps

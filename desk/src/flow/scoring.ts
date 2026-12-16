@@ -1,5 +1,5 @@
 // The desk's side of the trade score: works out and keeps each idea's pre score when it is alerted,
-// adds the post score once it is graded, refits the weights once a week, and writes the review of
+// adds the post score once it is graded, refits the weights once a month, and writes the review of
 // every outlier. The maths is in report/tradeScore.ts. Paper only: nothing here can trade.
 import { addDays } from "../core/calendar.ts";
 import type { Ledger, ProposalRow } from "../core/db.ts";
@@ -21,7 +21,8 @@ import {
   type ScoreContext,
   type Weights,
 } from "../report/tradeScore.ts";
-import { allVotes, voteRecord, voteWeights, weightedVotes } from "./debate.ts";
+import { allVotes, weightedVotes } from "./debate.ts";
+import { adoptedBook, liveWeightBook, type WeightBook, weightsIn } from "./scorecards.ts";
 
 const WEIGHTS_KEY = "score_weights";
 
@@ -31,7 +32,7 @@ interface StoredWeights {
   trades: number;
 }
 
-/** The weights in use: the last weekly fit, or the starting ones. */
+/** The weights in use: the last monthly fit, or the starting ones. */
 export function currentWeights(ledger: Ledger): StoredWeights {
   try {
     const raw = ledger.getState(WEIGHTS_KEY);
@@ -57,8 +58,13 @@ function context(
     verdicts: (id) => ledger.verdicts(id),
     votes: (() => {
       const all = allVotes(ledger);
-      const weights = voteWeights(voteRecord(ledger));
-      return (id: string) => (all[id] ? weightedVotes(all[id], weights) : null);
+      // The weights in force, in the mood each idea was made in (flow/scorecards.ts).
+      let book: WeightBook | null = null;
+      return (id: string) => {
+        if (!all[id]) return null;
+        book ??= adoptedBook(ledger) ?? liveWeightBook(ledger, "");
+        return weightedVotes(all[id], weightsIn(book, ledger.moodOf(id)?.label));
+      };
     })(),
     bars: bars ?? null,
     spy,
@@ -103,7 +109,7 @@ export function blendWeights(old: Weights, next: Weights, share: number): Weight
   return out;
 }
 
-/** Refits the weights when the last fit is a week old (or there was none). Returns the new weights, or null. */
+/** Refits the weights when the last fit is SCORE.refitDays old (or there was none). Returns the new weights, or null. */
 export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null {
   const last = currentWeights(ledger);
   if (last.fittedOn && last.fittedOn > addDays(today, -SCORE.refitDays)) return null;

@@ -105,6 +105,8 @@ export interface AppFeed {
   journal: JournalFeed | null;
   /** The watch list's ping rules. Which stocks are asked about or watched stays in Telegram: this file is public. */
   watch: AppWatch;
+  /** The market mood today and where each champion and seat does best and worst (report/moods.ts). */
+  moods: { today: string | null; lines: string[] } | null;
 }
 
 export interface AppWatch {
@@ -187,6 +189,8 @@ export interface AppInput {
   topPicks?: Readonly<Record<string, string>>;
   /** Last month's report card (report/monthCard.ts). */
   monthCard?: MonthCard | null;
+  /** Results by market mood, in words (report/moods.ts). Aggregates only. */
+  moods?: { today: string | null; lines: readonly string[] } | null;
   now?: Date;
 }
 
@@ -305,6 +309,7 @@ export function appFeed(input: AppInput): AppFeed {
     },
     lesson: lessonOf(graded),
     monthCard: input.monthCard ?? null,
+    moods: input.moods ? { today: input.moods.today, lines: [...input.moods.lines] } : null,
     journal: input.journal ?? null,
     watch: {
       moveBy: WATCH.moveBy,

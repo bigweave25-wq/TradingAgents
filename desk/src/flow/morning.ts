@@ -23,8 +23,10 @@ import { fileTicket, type SettleResult, settleTickets } from "../exec/engine.ts"
 import { PaperAdapter } from "../exec/paper.ts";
 import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
+import { heldBack } from "../lab/moodGate.ts";
 import { flips } from "../risk/flip.ts";
 import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
+import { type Mood, readMood } from "../risk/mood.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot } from "../risk/riskDesk.ts";
 import { settledCashLine } from "../risk/settled.ts";
@@ -56,6 +58,10 @@ export interface ScanResult {
   closed: string | null;
   /** Hank's market mood this run, when it could be checked. */
   regime: Regime | null;
+  /** The market mood (trend dial and how wild SPY is) of the session the ideas are drawn from. */
+  mood?: Mood | null;
+  /** Champion ideas the mood gate held back (graded in shadow), with why. */
+  heldBack?: { proposal: Proposal; reason: string }[];
   /** Ivan's case against each alert, in the same order as `alerts` (null where he didn't run). */
   cases: (CaseAgainst | null)[];
   /** What the self-review changed or flagged this run (benched, reinstated, drifting, promotion). */
@@ -200,12 +206,15 @@ export async function morningScan(opts: {
       const spy = bars.get(symbol) ?? completedBars(await provider.dailyBars(symbol), now);
       result.regime = regimeOn(symbol, spy, days, session);
       if (!result.regime) dataErrors.push(`${symbol}: under ${days} days of prices, market mood not checked`);
+      // Every idea this run records is tagged with the mood of its signal day (risk/mood.ts).
+      result.mood = readMood(ledger, spy, days, session, symbol);
     } catch (error) {
       if (!(error instanceof DataError)) throw error;
       dataErrors.push(`${symbol}: ${error.message}; market mood not checked`);
     }
   }
   const regime = result.regime;
+  const todayMood = result.mood?.label ?? null;
 
   const runId = ledger.startRun("scan", `session after ${session}`);
   const holdOf = holdsOf([...recipes, ...councilRecipes(ledger)]);
@@ -238,7 +247,12 @@ export async function morningScan(opts: {
     result.watchOnly ??= ruling.watchOnly;
 
     const benched = idea.recipeStatus === "champion" && isBenched(ledger, idea.recipeId);
-    if (idea.recipeStatus !== "champion" || benched) {
+    // The mood gate: held back only where the lab proved this champion loses (lab/moodGate.ts).
+    const held =
+      idea.recipeStatus === "champion" && !benched
+        ? heldBack(ledger, config, idea.recipeId, todayMood)
+        : null;
+    if (idea.recipeStatus !== "champion" || benched || held) {
       ledger.addProposal(proposal, ruling.shares, "shadow");
       ledger.addVerdict({
         proposalId: proposal.id,
@@ -246,8 +260,11 @@ export async function morningScan(opts: {
         kind: "comment",
         reason: benched
           ? "champion benched by the self-review: graded in shadow, never alerted"
-          : "challenger idea: graded in shadow, never alerted",
+          : held
+            ? held
+            : "challenger idea: graded in shadow, never alerted",
       });
+      if (held) result.heldBack = [...(result.heldBack ?? []), { proposal, reason: held }];
       result.shadow++;
       continue;
     }
@@ -610,6 +627,11 @@ function writeAlertFile(dir: string, session: string, alerts: readonly Alert[], 
         `- ${v.proposal.symbol} ${v.proposal.side}: ${v.reasons.join("; ")}`,
         ...(v.flips ?? []).map((f) => `  - would flip it: ${f}`),
       );
+    lines.push("");
+  }
+  if (result.heldBack?.length) {
+    lines.push("## Held back by the mood gate (graded in shadow)", "");
+    for (const h of result.heldBack) lines.push(`- ${h.proposal.symbol} ${h.proposal.side}: ${h.reason}`);
     lines.push("");
   }
   writeFileSync(path, lines.join("\n"));

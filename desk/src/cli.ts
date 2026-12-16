@@ -75,7 +75,6 @@ import {
   takeDebateSlot,
   voteRecord,
   voteRecordLine,
-  voteWeights,
   weightLines,
 } from "./flow/debate.ts";
 import {
@@ -117,6 +116,7 @@ import {
   takeQueuedRule,
   testsLeft,
 } from "./flow/rules.ts";
+import { adoptWeightsIfDue, scorecardLines, weightsFor } from "./flow/scorecards.ts";
 import {
   currentWeights,
   preFor,
@@ -173,6 +173,7 @@ import {
   leagueRecipes,
   runLeague,
 } from "./lab/league.ts";
+import { gateOn, updateGate } from "./lab/moodGate.ts";
 import { testRule } from "./lab/ruleTest.ts";
 import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
@@ -201,7 +202,9 @@ import { leagueHtml, loadChangelog } from "./report/league.ts";
 // lab. The desk itself never places orders; the IBKR bridge (desk/broker) is a separate program.
 import { lessonsHtml } from "./report/lessons.ts";
 import { lastMonth, type MonthCard, monthCard, monthCardText } from "./report/monthCard.ts";
+import { moodReport, moodReportLines } from "./report/moods.ts";
 import type { Review } from "./report/tradeScore.ts";
+import { backfillMoods, moodLine, moodToday, moodWords } from "./risk/mood.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
 import { deskStop } from "./risk/riskDesk.ts";
 
@@ -529,6 +532,17 @@ async function main(): Promise<number> {
             })(),
             health,
             topPicks: topPicks(ledger),
+            moods: (() => {
+              const m = moodReport(ledger, recipes);
+              const today = moodToday(ledger);
+              return {
+                today: today ? moodWords(today.label) : null,
+                // The best-and-worst lines only: the heading and today's line are shown by the app itself.
+                lines: moodReportLines(m)
+                  .filter((l) => l.startsWith("- ") && !l.startsWith("- Today"))
+                  .map((l) => l.slice(2)),
+              };
+            })(),
             monthCard: (() => {
               try {
                 return JSON.parse(ledger.getState("monthcard:last") ?? "null") as MonthCard | null;
@@ -616,6 +630,9 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     return;
   }
   console.log(`\nSession after ${dayLabel(result.session)}:`);
+  if (result.mood) console.log(moodLine(result.mood));
+  for (const h of result.heldBack ?? [])
+    console.log(`MOOD GATE: ${h.proposal.symbol} ${h.proposal.side} ${h.reason}.`);
   if (config.caseAgainst && !process.env.ANTHROPIC_API_KEY)
     console.log("Ivan (case against) is off: set ANTHROPIC_API_KEY to turn him on.");
   if (result.watchOnly)
@@ -1130,7 +1147,20 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   );
   // The full money gate (trades, average R, its floor, costs doubled, drawdown, SPY), saved per bucket.
   const gate = saveGateVerdicts(ledger, config, await spyBars(config));
-  const { table: board, changes } = runLeague({
+  // Moods for ideas that have none yet, from the league's SPY bars (each read only up to its own day).
+  if (config.regime && regimeBars) {
+    const filled = backfillMoods(ledger, regimeBars, config.regime.days, config.regime.symbol);
+    if (filled.tagged + filled.unknown)
+      console.log(
+        `Moods: ${filled.tagged} ideas tagged, ${filled.unknown} left unknown (no bars for their day).`,
+      );
+  }
+  const {
+    table: board,
+    changes,
+    upgrades,
+    gate: gateBook,
+  } = runLeague({
     base,
     ledger,
     series,
@@ -1158,6 +1188,19 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   const lines = changes.map(leagueLine);
   console.log(lines.length ? lines.join("\n") : "No changes this round.");
   weekly.add(lines.join("\n"));
+  // Weekly review, monthly upgrades: the same-days comparisons, the mood gate, the mood report and the
+  // scorecards, every week; the changes they lead to wait for their monthly date (flow/cadence.ts).
+  const current = leagueRecipes(base, ledger);
+  const gateLines = updateGate(ledger, gateBook, today, new Map(current.map((r) => [r.id, r.name])));
+  if (!gateOn(config))
+    gateLines.push('MOOD GATE: switched off in desk.json ("moodGate"), so nothing is held back.');
+  const moods = moodReportLines(moodReport(ledger, current));
+  const cards = [...scorecardLines(ledger, current, today), `- ${adoptWeightsIfDue(ledger, today)}`];
+  const upkeep = [upgrades.join("\n"), gateLines.join("\n"), moods.join("\n"), cards.join("\n")].filter(
+    Boolean,
+  );
+  console.log(`\n${upkeep.join("\n\n")}`);
+  for (const part of upkeep) weekly.add(part);
   const holds = [
     holdBoardText(holdBoard(leagueRecipes(base, ledger), ledger.graded())),
     swingRecordText(swingRecord(leagueRecipes(base, ledger), ledger.graded(), swingAlerted(ledger))),
@@ -1689,7 +1732,8 @@ async function withDebate(ledger: Ledger, alerts: Alert[], ai: AiDesk | null): P
   });
   const votes = await debate(ai, ideas, specialistBriefs(ledger, recipes));
   saveVotes(ledger, votes);
-  const weights = voteWeights(voteRecord(ledger));
+  // The weights in force, in today's market mood (flow/scorecards.ts).
+  const weights = weightsFor(ledger, moodToday(ledger)?.label);
   console.log(`Desk debate: ${votes.length} votes on ${ideas.length} ideas.`);
   return alerts.map((a) => {
     const idea = ideas.find((i) => i.proposalId === a.proposalId);

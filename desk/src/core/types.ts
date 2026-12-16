@@ -271,6 +271,11 @@ export interface DeskConfig {
    * to reach before switching them back on; it is shown in the reason. Optional; shorts are on when absent.
    */
   shorts?: { enabled: boolean; minAccount?: number };
+  /**
+   * The mood gate (lab/moodGate.ts): a champion is held back in a market mood only when the lab proves it
+   * loses there. On when absent; `enabled: false` turns it off.
+   */
+  moodGate?: { enabled: boolean };
 }
 
 export interface FuturesSettings {

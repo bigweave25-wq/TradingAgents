@@ -6,6 +6,7 @@ import { estimatedEarnings, loadCatalysts } from "../data/catalysts.ts";
 import { holdBlackout } from "../data/earnings.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
+import { readMood } from "../risk/mood.ts";
 import { regimeOn, regimeVeto } from "../risk/regime.ts";
 import { rule } from "../risk/riskDesk.ts";
 import { deskState } from "./state.ts";
@@ -264,6 +265,8 @@ export async function swingScan(opts: {
     try {
       const spy = bars.get(symbol) ?? completedBars(await opts.provider.dailyBars(symbol), now);
       regime = regimeOn(symbol, spy, days, today);
+      // Every idea this run records is tagged with the mood of its signal day (risk/mood.ts).
+      readMood(ledger, spy, days, today, symbol);
     } catch (error) {
       if (!(error instanceof DataError)) throw error;
     }
