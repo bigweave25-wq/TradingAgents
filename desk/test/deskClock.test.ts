@@ -202,3 +202,35 @@ test("the clock refuses a command it doesn't start", () => {
   const syntax = spawnSync("bash", ["-n", join(cloud, "desk-clock.sh")], { encoding: "utf8" });
   assert.equal(syntax.status, 0, syntax.stderr);
 });
+
+test("the bridge heartbeat retries its Telegram warning and keeps the bot token off the command line", () => {
+  const dir = mkdtempSync(join(tmpdir(), "heartbeat-"));
+  const calls = join(dir, "calls.log");
+  const fake = (name: string, body: string) => {
+    writeFileSync(join(dir, name), `#!/usr/bin/env bash\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+  };
+  // A weekday at 10:00 New York time, with the bridge down.
+  fake("date", 'case "$*" in *%u*) echo 3 ;; *%H%M*) echo 1000 ;; *) /bin/date "$@" ;; esac');
+  fake("systemctl", "exit 3");
+  fake("docker", 'case "$*" in *unhealthy*) ;; *) echo abc123 ;; esac');
+  fake("journalctl", "exit 0");
+  fake("curl", `{ echo "ARGS: $*"; echo "CONFIG: $(cat)"; } >> "${calls}"`);
+  writeFileSync(join(dir, "env"), `BRIDGE_TELEGRAM_BOT_TOKEN=${BOT}\nTELEGRAM_CHAT_ID=42\n`);
+  try {
+    const run = spawnSync("bash", [join(cloud, "heartbeat.sh")], {
+      env: { PATH: `${dir}:${process.env.PATH}`, DESK_HEARTBEAT_ENV_FILE: join(dir, "env") },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const log = readFileSync(calls, "utf8");
+    const args = log.split("\n").filter((l) => l.startsWith("ARGS: "));
+    assert.equal(args.length, 1);
+    assert.match(args[0] ?? "", /--retry 3/);
+    assert.match(args[0] ?? "", /text=\[IBKR bridge server\] WARNING: the bridge is not running/);
+    assert.ok(!(args[0] ?? "").includes(BOT), "the bot token is not in curl's arguments");
+    assert.match(log, new RegExp(`CONFIG: url = "https://api.telegram.org/bot${BOT}/sendMessage"`));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
