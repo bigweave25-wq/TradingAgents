@@ -97,6 +97,10 @@ permissions:
 # One run at a time, so two runs never write the ledger at once. A run that starts while another is going
 # waits, but only one run can wait: when a newer one queues, GitHub cancels the waiting one. That is why
 # no run starts at :00 or :15 in hours 12 and 13, just after the morning scan (see the schedule above).
+# A merge that changes desk/** queues a status run in this same group, so it can replace a waiting
+# scheduled run too: merge outside 5:00 to 8:00 AM MT on weekdays. Push runs stay in this group on
+# purpose: a run in its own group would write the ledger at the same time as a scheduled run, and the
+# later save would wipe the other's taps, kill switch or AI spend.
 concurrency:
   group: desk
   cancel-in-progress: false
