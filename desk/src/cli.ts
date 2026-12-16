@@ -65,8 +65,8 @@ import {
   saveGateVerdicts,
   settleTickets,
 } from "./exec/engine.ts";
-import { PaperAdapter } from "./exec/paper.ts";
-import { paperCosts } from "./exec/paperCosts.ts";
+import type { PaperAdapter } from "./exec/paper.ts";
+import { harshPaperAdapter } from "./exec/paperCosts.ts";
 import { cryptoScan, futuresScan, type SideResult } from "./flow/crypto.ts";
 import { dayScorecard } from "./flow/dayScore.ts";
 import {
@@ -86,7 +86,6 @@ import {
   sendMorningList,
 } from "./flow/digest.ts";
 import {
-  cachedOverview,
   type Edges,
   edgesOf,
   freshNewsCount,
@@ -584,7 +583,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     provider: data().provider,
     alertsDir: join(DESK_ROOT, "data", "alerts"),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, budget: ai.budget("ivan") },
-    adapter: paperAdapter(config),
+    adapter: paperAdapter(config, ledger),
     ...(moonshot ? { moonshot } : {}),
   });
   printGraded(
@@ -1073,7 +1072,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
         ? alpacaPreMarket(keys, symbols, newYorkNow().date)
         : alpacaSnapshots(keys, symbols),
     ai: { apiKey: process.env.ANTHROPIC_API_KEY || undefined, budget: ai.budget("ivan") },
-    adapter: paperAdapter(config),
+    adapter: paperAdapter(config, ledger),
     minutes: alpacaMinutes(keys),
     ...(config.moonshot && moonList
       ? {
@@ -1798,17 +1797,10 @@ async function withFilings(ledger: Ledger, config: DeskConfig, alerts: readonly 
 }
 
 /** The paper engine, on Alpaca minute bars when the free data keys are set, else on daily bars. */
-function paperAdapter(config: DeskConfig, ledger: Ledger | null = null): PaperAdapter {
+/** The paper engine for any run, at the harsh costs (exec/paperCosts.ts). */
+function paperAdapter(config: DeskConfig, ledger: Ledger): PaperAdapter {
   const keys = alpacaKeys();
-  const minutes = keys ? alpacaMinutes(keys) : null;
-  if (!ledger) return PaperAdapter.fromConfig(config, minutes);
-  // Settling pays the lab's harsh costs, plus gap and small-float charges (exec/paperCosts.ts).
-  return new PaperAdapter(config.costs, minutes, config.timezone, (t, session, prev) => {
-    const p = ledger.proposal(t.proposalId);
-    if (!p) return config.costs;
-    const floatShares = cachedOverview(ledger, p.symbol, session.date)?.floatShares ?? null;
-    return paperCosts(config.costs, p, { session, prev, floatShares });
-  });
+  return harshPaperAdapter(config, ledger, keys ? alpacaMinutes(keys) : null);
 }
 
 /** The bot and your chat, or null when phone alerts aren't set up. */

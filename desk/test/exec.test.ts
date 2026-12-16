@@ -17,6 +17,7 @@ import {
   settleTickets,
 } from "../src/exec/engine.ts";
 import { PaperAdapter } from "../src/exec/paper.ts";
+import { harshPaperAdapter } from "../src/exec/paperCosts.ts";
 import { buildTicket, copyTicket, type OrderTicket, ticketLine } from "../src/exec/ticket.ts";
 import { morningScan } from "../src/flow/morning.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
@@ -298,6 +299,23 @@ test("the gate verdict is the full test, not the trade count, and is saved per b
   const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
   assert.doesNotMatch(cli, /gatePassed:\s*gate\.trades/);
   assert.match(cli, /gatePassed: gate\.core\.passed/);
+});
+
+test("every run settles paper tickets at the harsh costs, the morning scan's and intraday's too", async () => {
+  const ledger = new Ledger(":memory:");
+  ledger.addProposal(IDEA, 25, "alerted");
+  const t = buildTicket(IDEA, 25, CONFIG, T0);
+  const bars = [bar("2024-07-01", 100, 100, 100, 100), bar("2024-07-02", 100.5, 104, 100.2, 103)];
+  const base = await PaperAdapter.fromConfig(CONFIG).settle(t, bars);
+  const harsh = await harshPaperAdapter(CONFIG, ledger, null).settle(t, bars);
+  assert.ok(base && harsh);
+  assert.ok((harsh?.fill ?? 0) > (base?.fill ?? 0), "a worse fill than the base guess");
+  assert.ok((harsh?.pnl ?? 0) < (base?.pnl ?? 0));
+  // The CLI builds every run's paper engine through the one harsh path, with the ledger.
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(cli, /paperAdapter\(config\)/, "no paper engine at base costs");
+  assert.doesNotMatch(cli, /PaperAdapter\.fromConfig/);
+  assert.equal((cli.match(/paperAdapter\(config, ledger\)/g) ?? []).length, 3, "scan, intraday and review");
 });
 
 test("each alert files a paper ticket, shown on the alert, and the next scan scores it", async () => {
