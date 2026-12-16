@@ -256,3 +256,59 @@ def test_live_unlocks_only_after_clean_paper_sessions():
     ten = nine + [row("2026-12-10")]
     assert paper_record_problems(ten, 10) == []
     assert any("never finished" in p for p in paper_record_problems(ten + [row("2026-12-11", "flat")], 10))
+
+
+def test_pull_decrypts_the_desks_backup_and_refuses_a_stale_one(tmp_path, monkeypatch):
+    """Builds a backup exactly as .github/workflows/desk.yml does (tar desk/data | openssl enc), then pulls it."""
+    import io
+    import subprocess
+    import zipfile
+
+    from ibkr_bridge import pull as P
+
+    src = tmp_path / "repo"
+    (src / "desk" / "data").mkdir(parents=True)
+    db = src / "desk" / "data" / "desk.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE runs (id TEXT, kind TEXT, started_at TEXT, finished_at TEXT, note TEXT)")
+    con.execute("INSERT INTO runs VALUES ('r1', 'scan', '2026-12-16T12:09:00.000Z', '2026-12-16T12:11:00.000Z', '')")
+    con.commit()
+    con.close()
+    original = db.read_bytes()
+    enc = subprocess.run(
+        "tar -cz desk/data | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PASSPHRASE",
+        shell=True, cwd=src, capture_output=True, env={"PASSPHRASE": "long phrase", "PATH": "/usr/bin:/bin"}, check=True,
+    ).stdout
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("ledger.tar.gz.enc", enc)
+    listing = {"artifacts": [{"created_at": "2026-12-16T13:20:00Z", "expired": False, "archive_download_url": "zip-url"}]}
+    monkeypatch.setattr(P, "_get", lambda url, token, accept=None: buf.getvalue() if url == "zip-url" else json.dumps(listing).encode())
+    env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "LEDGER_BACKUP_PASSPHRASE": "long phrase"}
+    dest = tmp_path / "out" / "desk.db"
+    assert "ledger from" in P.pull(dest, env, "2026-12-16")
+    assert dest.read_bytes() == original
+    with pytest.raises(P.PullError, match="not today"):
+        P.pull(dest, env, "2026-12-17")
+    # A backup made on the right day but before the scan (a 1 AM manual run) is refused too.
+    listing["artifacts"][0]["created_at"] = "2026-12-17T06:29:00Z"
+    with pytest.raises(P.PullError, match="before today's morning scan"):
+        P.pull(dest, env, "2026-12-17")
+    listing["artifacts"][0]["created_at"] = "2026-12-16T13:20:00Z"
+    with pytest.raises(P.PullError, match="does not match"):
+        P.pull(dest, {**env, "LEDGER_BACKUP_PASSPHRASE": "wrong"}, "2026-12-16")
+
+
+def test_phone_commands_only_from_your_chat(monkeypatch):
+    from ibkr_bridge.commands import TelegramCommands
+
+    tc = TelegramCommands("tok", "42")
+    updates = {"result": [
+        {"update_id": 1, "message": {"chat": {"id": 42}, "text": "/stop"}},
+        {"update_id": 2, "message": {"chat": {"id": 99}, "text": "/flatten"}},
+        {"update_id": 3, "message": {"chat": {"id": 42}, "text": "/status@my_bridge_bot"}},
+        {"update_id": 4, "message": {"chat": {"id": 42}, "text": "hello"}},
+    ]}
+    monkeypatch.setattr(tc, "_call", lambda method, params: updates)
+    assert tc.poll() == ["/stop", "/status"]
+    assert tc.offset == 5

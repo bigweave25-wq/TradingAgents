@@ -17,3 +17,6 @@ desk/broker/STOP
 __pycache__/
 .venv/
 .pytest_cache/
+
+# IBKR bridge cloud secrets
+desk/broker/cloud/tws_password.txt

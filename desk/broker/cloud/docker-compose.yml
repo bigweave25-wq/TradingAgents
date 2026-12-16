@@ -1,0 +1,33 @@
+# IB Gateway for the IBKR bridge, on a server, logged in and restarted by IBC.
+# Image: https://github.com/gnzsnz/ib-gateway-docker (IB Gateway + IBC + Xvfb).
+# Ports are bound to 127.0.0.1 only: never open 4001, 4002 or 5900 to the internet.
+name: desk-broker
+services:
+  ib-gateway:
+    image: ghcr.io/gnzsnz/ib-gateway:stable
+    restart: always
+    environment:
+      TWS_USERID: ${TWS_USERID}
+      TWS_PASSWORD_FILE: /run/secrets/tws_password
+      # paper until the bridge's live unlock passes; then live (and the bridge's port 4001)
+      TRADING_MODE: ${TRADING_MODE:-paper}
+      READ_ONLY_API: "no"
+      # IBC restarts the gateway each night without a new 2FA; a full login (2FA on your phone
+      # for live accounts) is still needed about once a week.
+      AUTO_RESTART_TIME: ${AUTO_RESTART_TIME:-11:45 PM}
+      TWOFA_TIMEOUT_ACTION: restart
+      RELOGIN_AFTER_TWOFA_TIMEOUT: "yes"
+      EXISTING_SESSION_DETECTED_ACTION: primary
+      TIME_ZONE: America/New_York
+      TZ: America/New_York
+      # Optional: set to look at the gateway's screen through an SSH tunnel (see CLOUD.md).
+      VNC_SERVER_PASSWORD: ${VNC_SERVER_PASSWORD:-}
+    secrets:
+      - tws_password
+    ports:
+      - "127.0.0.1:4001:4003" # live
+      - "127.0.0.1:4002:4004" # paper
+      - "127.0.0.1:5900:5900" # VNC, only when VNC_SERVER_PASSWORD is set
+secrets:
+  tws_password:
+    file: ./tws_password.txt

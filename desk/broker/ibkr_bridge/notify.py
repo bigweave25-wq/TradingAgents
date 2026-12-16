@@ -1,4 +1,5 @@
-"""Telegram lines for the bridge, through the desk's own bot (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID).
+"""Telegram lines for the bridge: through its own bot (BRIDGE_TELEGRAM_BOT_TOKEN) when set, so its notices and
+your /commands share one chat, otherwise through the desk's bot (TELEGRAM_BOT_TOKEN). Chat: TELEGRAM_CHAT_ID.
 
 The variables come from the environment, or from the repository's .env, the same file `npm run desk` reads.
 A failed message never stops trading: the order matters more than the notice.
@@ -25,9 +26,14 @@ def read_env_file(path: Path) -> dict[str, str]:
     return out
 
 
-def telegram(env_file: Path):
-    env = {**read_env_file(env_file), **os.environ}
-    token, chat = env.get("TELEGRAM_BOT_TOKEN", "").strip(), env.get("TELEGRAM_CHAT_ID", "").strip()
+def load_env(env_file: Path) -> dict[str, str]:
+    """The repository's .env, with real environment variables taking precedence."""
+    return {**read_env_file(env_file), **os.environ}
+
+
+def telegram(env: dict[str, str]):
+    token = (env.get("BRIDGE_TELEGRAM_BOT_TOKEN") or env.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    chat = env.get("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat:
         return lambda _text: None
 

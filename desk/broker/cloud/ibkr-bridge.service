@@ -1,0 +1,11 @@
+[Unit]
+Description=IBKR bridge: one trading day
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=trader
+ExecStart=/home/trader/TradingAgents/desk/broker/cloud/bridge-day.sh
+# Never restart on its own mid-day: a crash is reported by the heartbeat timer instead.
+Restart=no

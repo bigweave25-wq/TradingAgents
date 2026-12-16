@@ -19,6 +19,10 @@ desk (scan, Risk Desk, Ivan) --> tickets in desk/data/desk.db --> ibkr_bridge --
 The desk itself is unchanged: it still only simulates (`requirePaper` in `src/exec/adapter.ts`). The bridge
 is a separate program you start yourself, on the computer where TWS runs.
 
+**No computer to leave on?** [CLOUD.md](CLOUD.md) runs IB Gateway and the bridge on a small cloud server
+every weekday by itself: it downloads the morning scan's encrypted ledger from GitHub, trades, and reports
+to a Telegram bot that also takes `/status`, `/stop`, `/resume` and `/flatten` from your phone.
+
 ## Set up (about 20 minutes, once)
 
 1. **Install TWS** (or IB Gateway) from interactivebrokers.com and log in to your **paper** account. In

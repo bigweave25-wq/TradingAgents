@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the IBKR bridge each weekday before the open
+
+[Timer]
+OnCalendar=Mon..Fri 08:20 America/New_York
+Persistent=false
+
+[Install]
+WantedBy=timers.target
