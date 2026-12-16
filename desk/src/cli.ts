@@ -2293,9 +2293,13 @@ async function afterCloseSwings(
         } catch (error) {
           console.error(`  swing: ${a.proposal.symbol}: plain caption (${(error as Error).message})`);
         }
-        await sendAlert(desk, `alert:${a.proposal.id}`, phoneText(ledger, a.proposal.id, text), null, fancy);
+        // Counted in the phone log: a swing alert that fails turns the review red. It is not sent again
+        // (the next morning list only takes alerts made since that day's midnight).
+        await phone.send("swing alert", () =>
+          sendAlert(desk, `alert:${a.proposal.id}`, phoneText(ledger, a.proposal.id, text), null, fancy),
+        );
       } catch (error) {
-        console.error(`  telegram: ${a.proposal.symbol}: ${(error as Error).message}`);
+        console.error(`  swing: ${a.proposal.symbol}: ${(error as Error).message}`);
       }
     }
   } catch (error) {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
@@ -164,4 +165,12 @@ test("a tap that fails is counted, with its reason, and the rest still count", a
   assert.match(failed[0] ?? "", /^tap failed: .*message to edit not found/);
   assert.equal(lines.length - failed.length, 1, "the /help reply still counted");
   ledger.close();
+});
+
+test("a swing alert that fails to send is counted, so the evening review ends red", () => {
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  const swings = cli.slice(cli.indexOf("async function afterCloseSwings"));
+  const body = swings.slice(0, swings.indexOf("\n}\n"));
+  assert.match(body, /phone\.send\("swing alert", \(\) =>\s*sendAlert\(/);
+  assert.doesNotMatch(body, /await sendAlert\(/, "no send outside the phone log");
 });

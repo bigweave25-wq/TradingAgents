@@ -278,7 +278,7 @@ failed send is reported and never stops the scan.
 | Paper trade it | Logs that you paper traded the alert. Nothing is ordered                                          |
 | Pass           | Logs that you passed, then asks why; reply with a few words ("in a meeting") and Coach reads them |
 |                | (Paper trade it also asks for your own fill by reply; see "Your own fills" above)                 |
-| Kill switch    | Turns the kill switch on: no alerts until you run `npm run desk -- resume` on the desk            |
+| Kill switch    | Turns the kill switch on: no new trade ideas until you run `npm run desk -- resume` on the desk   |
 
 Each alert arrives as a chart card: the last 60 daily candles with the entry range in blue, the stop
 in red and both targets in green, plus the ticker, direction, desk member, hold window and the day
@@ -291,8 +291,10 @@ Typing `/kill` to the bot does the same as the Kill switch button. Only taps and
 and `journal` shows each alert's tap and your taps in all. Tapping the same button twice answers
 "Already logged" and logs nothing twice.
 
-While the kill switch is on (or the desk is halted after a drawdown), nothing goes to your phone: no new
-ideas, no alerts held for the morning list, no re-sends of alerts that failed to go, no watch-list pings.
+While the kill switch is on (or the desk is halted after a drawdown), no new ideas go to your phone: no
+alerts held for the morning list, no re-sends of alerts that failed to go, no watch-list pings, no
+opening check. Exit cues for paper trades you already took, and the evening results, still come, so an
+open trade is never left without its exit. A second Kill switch tap answers "Already logged".
 Alerts that were held when it went on are dropped for good, so they never arrive after you resume.
 The morning list also drops a held alert once it is too late to enter (30 minutes before its out-by
 time), and says how many it dropped.

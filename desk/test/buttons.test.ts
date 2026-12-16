@@ -144,6 +144,39 @@ test("Kill switch turns the kill switch on", async () => {
   assert.equal(ledger.userAction(ALERT.id), null);
 });
 
+test("a second Kill switch tap says Already logged and changes nothing", async () => {
+  const { desk, ledger, queue, calls } = setup();
+  await sendAlerts(desk, [ALERT]);
+  queue.push(tap(100, "kill"), tap(100, "kill"));
+  const log = await handleUpdates(desk);
+  assert.equal(log.length, 2);
+  assert.match(log[1] ?? "", /already on/);
+  assert.equal(
+    calls.filter((c) => c.method === "editMessageReplyMarkup").length,
+    1,
+    "the buttons change once",
+  );
+  const kills = Number(
+    ledger.db.prepare("SELECT COUNT(*) AS n FROM user_actions WHERE action = 'kill'").get()?.n,
+  );
+  assert.equal(kills, 1, "one kill in the journal");
+  assert.match(
+    calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .at(-1)
+      ?.params.get("text") ?? "",
+    /^Already logged: the kill switch is on\./,
+  );
+  // The tap answer says what stops: new trade ideas, not exit cues for trades already open.
+  assert.match(
+    calls
+      .filter((c) => c.method === "answerCallbackQuery")
+      .at(0)
+      ?.params.get("text") ?? "",
+    /No new trade ideas/,
+  );
+});
+
 test("/kill typed in your chat also turns it on", async () => {
   const { desk, ledger, queue, calls } = setup();
   queue.push({
