@@ -963,3 +963,36 @@ def test_a_known_open_inside_the_range_keeps_the_entry(settings, tickets):
     cycle(b, settings, tickets[:1], at(9, 0))
     cycle(b, settings, tickets[:1], at(9, 45))
     assert b.cancelled == []
+
+
+# --- the kill switch acts once (B15) -------------------------------------------------------------------
+
+
+def test_the_kill_switch_cancels_once_and_says_so_once(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+    from ibkr_bridge.runner import Day
+
+    b = FakeBroker()
+    b.opens.update({"AAPL": 100.0, "TSLA": 100.4})
+    state = State(settings.path("state_db"))
+    killed = [False]
+    sent = []
+    clock = Steps([at(9, 0), at(9, 40), at(9, 41), at(9, 42), at(9, 43)])
+    day = Day(b, state, settings, "DU1", SESSION, list(tickets), True, sent.append, Alerts(sent.append, "[P]"),
+              kill=lambda: killed[0], load_tickets=lambda: list(tickets), clock=clock)
+    day.one_pass()
+    sent.clear()
+    killed[0] = True
+    for _ in range(3):
+        clock.step()
+        day.one_pass()
+    state.close()
+    assert len(b.cancelled) == 2  # one cancel per ticket, not one per pass
+    assert sum("kill switch ON" in m for m in sent) == 1
+    assert sum("cancelled unfilled entries for AAPL, TSLA" in m for m in sent) == 1
+    killed[0] = False
+    day.state = State(settings.path("state_db"))
+    clock.step()
+    day.one_pass()
+    day.state.close()
+    assert sum("kill switch off" in m for m in sent) == 1

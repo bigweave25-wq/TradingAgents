@@ -34,6 +34,8 @@ ADDED_COLUMNS = {
     "close_tries": "INTEGER NOT NULL DEFAULT 0",
     # How a finished trade got out: "close", "stop", "target", comma-joined (see model.exit_kinds).
     "exits": "TEXT",
+    # 1 once the kill switch cancelled this ticket's unfilled entries, so it is done once, not every pass.
+    "killed": "INTEGER NOT NULL DEFAULT 0",
 }
 
 OPEN = ("sent", "working")

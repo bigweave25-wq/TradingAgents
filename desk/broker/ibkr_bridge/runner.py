@@ -60,6 +60,8 @@ class Day:
     warned_still_open: bool = field(default=False)
     # Why no new tickets are sent today (a mismatch found at startup), or None.
     hold: str | None = None
+    # The kill switch as last seen, to say once when it changes.
+    kill_was: bool | None = None
     # `run --repull`: fetches a newer morning ledger from GitHub; called each pass until place_from_ny.
     repull: Callable[[], None] | None = None
 
@@ -77,10 +79,21 @@ class Day:
                        " targets are still held at IBKR. The bridge keeps trying.")
             return
         stamp = self.clock()
+        kill = self.kill()
+        self.kill_changed(kill)
         for line in run_cycle(self.broker, self.state, self.settings, self.tickets, self.account, stamp,
-                              send=self.send, kill=self.kill(), notify=self.notify, alert=self.alert,
+                              send=self.send, kill=kill, notify=self.notify, alert=self.alert,
                               hold=self.hold):
             self.say(line, stamp)
+
+    def kill_changed(self, kill: bool) -> None:
+        """One message when the kill switch turns on or off (including on at start), not one per pass."""
+        if kill == self.kill_was or (self.kill_was is None and not kill):
+            self.kill_was = kill
+            return
+        self.kill_was = kill
+        self.notify(f"[{self.mode} IBKR] kill switch " + ("ON: no new tickets; unfilled entries are cancelled."
+                                                          " Stops and targets stay at IBKR." if kill else "off."))
 
     def before_placing(self) -> bool:
         return self.clock().astimezone(NY).time() < hhmm(self.settings["times"]["place_from_ny"])

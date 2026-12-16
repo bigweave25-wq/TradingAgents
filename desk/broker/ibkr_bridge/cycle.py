@@ -196,13 +196,23 @@ def settle_interrupted_sends(p: Pass) -> None:
 
 
 def kill_switch(p: Pass) -> None:
+    """Cancels the unfilled entries of each open ticket, once per ticket, with one Telegram line for all."""
+    done = []
     for row in p.state.rows(p.session, open_only=True):
+        if row["killed"]:
+            continue
         try:
             if p.send:
                 p.broker.cancel(row["ticket_id"], entries_only=True)
-            p.act(f"kill switch: cancel unfilled entries for {row['symbol']}", row["ticket_id"])
+                p.state.update(row["ticket_id"], killed=1)
+                p.state.log("action", "kill switch: unfilled entries cancelled", row["ticket_id"])
+            p.say(f"kill switch: cancel unfilled entries for {row['symbol']}")
+            done.append(row["symbol"])
         except Exception as e:  # noqa: BLE001
             p.failed(f"cancelling {row['symbol']}", e, row["ticket_id"])
+    if done and p.send:
+        p.notify(f"[{p.mode} IBKR] kill switch: cancelled unfilled entries for {', '.join(done)}. Stops and"
+                 " targets stay at IBKR.")
 
 
 def send_new(p: Pass, tickets: list[Ticket], kill: bool, hold: str | None) -> None:
