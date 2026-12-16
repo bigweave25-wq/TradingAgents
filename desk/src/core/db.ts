@@ -100,6 +100,58 @@ CREATE TABLE IF NOT EXISTS moods (
 );
 `;
 
+/**
+ * The scoreboard (lab/scoreboardRound.ts), one row per strategy x asset class x market mood cell each week
+ * it ran. Shadow only: nothing reads it to size, veto or alert. asset_class and mood are "all" on the
+ * roll-ups; would_size and the tier in force are kept on the strategy roll-up only. Created in migrate().
+ */
+const SCOREBOARD = `
+CREATE TABLE IF NOT EXISTS scoreboard (
+  as_of TEXT NOT NULL,
+  strategy TEXT NOT NULL,
+  asset_class TEXT NOT NULL,
+  mood TEXT NOT NULL,
+  name TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  avg_r REAL, win_rate REAL, floor_r REAL, t REAL, cum_r REAL,
+  too_few INTEGER NOT NULL,
+  score REAL, score_raw REAL,
+  tier TEXT NOT NULL,
+  tier_in_force TEXT,
+  confidence TEXT,
+  parts TEXT,
+  would_size REAL,
+  size_reason TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (as_of, strategy, asset_class, mood)
+);
+`;
+
+/** One cell of the scoreboard as saved. avgR, score and the rest are null where the cell has too few trades. */
+export interface ScoreboardRow {
+  asOf: string;
+  strategy: string;
+  assetClass: string;
+  mood: string;
+  name: string;
+  n: number;
+  avgR: number | null;
+  winRate: number | null;
+  floor: number | null;
+  t: number | null;
+  cumR: number;
+  tooFew: boolean;
+  score: number | null;
+  scoreRaw: number | null;
+  tier: string;
+  tierInForce: string | null;
+  confidence: string | null;
+  parts: Record<string, number> | null;
+  /** What the allocation rule would size this strategy at (shadow: never applied). Roll-up rows only. */
+  wouldSize: number | null;
+  sizeReason: string | null;
+}
+
 /** An idea's stored mood. trend and vol are null when it is unknown. */
 export interface StoredMood {
   trend: Mood["trend"] | null;
@@ -226,6 +278,7 @@ export class Ledger {
       this.db.exec("ALTER TABLE my_fills ADD COLUMN source TEXT NOT NULL DEFAULT 'telegram'");
     // New table, nothing to rewrite: ideas from before it are tagged by backfillMoods (risk/mood.ts).
     this.db.exec(MOODS);
+    this.db.exec(SCOREBOARD);
   }
 
   /** The market's bars for this run (SPY's), and the trend dial's length. Null switches tagging off. */
@@ -774,6 +827,74 @@ export class Ledger {
       .run(note, now(), id);
   }
 
+  /**
+   * Saves a week's scoreboard. A rerun of the same day replaces that day's rows, so the weekly job can be
+   * run twice without doubling anything.
+   */
+  saveScoreboard(asOf: string, rows: readonly ScoreboardRow[]): void {
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("DELETE FROM scoreboard WHERE as_of = ?").run(asOf);
+      const insert = this.db.prepare(
+        `INSERT INTO scoreboard (as_of, strategy, asset_class, mood, name, n, avg_r, win_rate, floor_r, t, cum_r,
+           too_few, score, score_raw, tier, tier_in_force, confidence, parts, would_size, size_reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const r of rows)
+        insert.run(
+          asOf,
+          r.strategy,
+          r.assetClass,
+          r.mood,
+          r.name,
+          r.n,
+          r.avgR,
+          r.winRate,
+          r.floor,
+          r.t,
+          r.cumR,
+          r.tooFew ? 1 : 0,
+          r.score,
+          r.scoreRaw,
+          r.tier,
+          r.tierInForce,
+          r.confidence,
+          r.parts ? JSON.stringify(r.parts) : null,
+          r.wouldSize,
+          r.sizeReason,
+          now(),
+        );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** The newest saved scoreboard, every cell, strategy roll-ups first. */
+  scoreboardLatest(): ScoreboardRow[] {
+    const row = this.db.prepare("SELECT MAX(as_of) AS d FROM scoreboard").get();
+    if (!row || row.d == null) return [];
+    return this.db
+      .prepare(
+        `SELECT * FROM scoreboard WHERE as_of = ?
+         ORDER BY strategy, (asset_class != 'all'), asset_class, (mood != 'all'), mood`,
+      )
+      .all(String(row.d))
+      .map(scoreboardRow);
+  }
+
+  /** A strategy's roll-up row from each week it ran, the newest `limit`, oldest first. */
+  scoreboardHistory(strategy: string, limit = 12): ScoreboardRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM (SELECT * FROM scoreboard WHERE strategy = ? AND asset_class = 'all' AND mood = 'all'
+           ORDER BY as_of DESC LIMIT ?) ORDER BY as_of`,
+      )
+      .all(strategy, limit)
+      .map(scoreboardRow);
+  }
+
   /** When a state key was last set, as an ISO time. */
   stateSince(key: string): string | null {
     const row = this.db.prepare("SELECT updated_at FROM state WHERE key = ?").get(key);
@@ -865,6 +986,33 @@ export class Ledger {
 }
 
 type Row = Record<string, unknown>;
+
+function scoreboardRow(row: Row): ScoreboardRow {
+  const num = (x: unknown) => (x == null ? null : Number(x));
+  const str = (x: unknown) => (x == null ? null : String(x));
+  return {
+    asOf: String(row.as_of),
+    strategy: String(row.strategy),
+    assetClass: String(row.asset_class),
+    mood: String(row.mood),
+    name: String(row.name),
+    n: Number(row.n),
+    avgR: num(row.avg_r),
+    winRate: num(row.win_rate),
+    floor: num(row.floor_r),
+    t: num(row.t),
+    cumR: Number(row.cum_r),
+    tooFew: Number(row.too_few) === 1,
+    score: num(row.score),
+    scoreRaw: num(row.score_raw),
+    tier: String(row.tier),
+    tierInForce: str(row.tier_in_force),
+    confidence: str(row.confidence),
+    parts: row.parts == null ? null : (JSON.parse(String(row.parts)) as Record<string, number>),
+    wouldSize: num(row.would_size),
+    sizeReason: str(row.size_reason),
+  };
+}
 
 function moodRow(row: Row): StoredMood {
   return {
