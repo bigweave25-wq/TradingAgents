@@ -8,7 +8,9 @@ name: Tap answers
 # public repository. Needs only the TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID secrets the desk already has.
 #
 # Two shifts cover 6:03 AM to about 3:30 PM MT (a GitHub job stops at 6 hours); "Run workflow" on the
-# Actions tab starts one by hand. A new shift replaces one still running.
+# Actions tab starts one by hand. A new shift waits for one still running; it never cancels it. A shift
+# GitHub starts so late that it falls outside the trading day (11:30 to 22:30 UTC) stops at once, so a
+# night shift can't take the place of the day's own, and a late shift in the window stops by 22:30 UTC.
 
 on:
   schedule:
@@ -27,7 +29,7 @@ permissions:
 
 concurrency:
   group: tap-answers
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   answer:
@@ -50,4 +52,15 @@ jobs:
           MINUTES: >-
             ${{ github.event_name == 'workflow_dispatch' && inputs.minutes ||
             (github.event.schedule == '47 17 * * 1-5' && '285' || '350') }}
-        run: npm run desk -- telegram quick --minutes "$MINUTES"
+          EVENT: ${{ github.event_name }}
+        run: |
+          now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
+          if [ "$EVENT" = "schedule" ]; then
+            if [ "$now" -lt 690 ] || [ "$now" -ge 1350 ]; then
+              echo "This shift started outside the trading day (11:30 to 22:30 UTC), so it stops here."
+              exit 0
+            fi
+            left=$((1350 - now))
+            if [ "$left" -lt "$MINUTES" ]; then MINUTES=$left; fi
+          fi
+          npm run desk -- telegram quick --minutes "$MINUTES"
