@@ -1140,3 +1140,31 @@ def test_a_busy_desk_ledger_is_retried_and_other_errors_are_raised(tmp_path, mon
     monkeypatch.setattr(S, "_write_fill", broken)
     with pytest.raises(sqlite3.OperationalError):
         S.record_in_desk(db, "a1", 1.0, 2.0, pause=0)
+
+
+# --- live takes tickets only from the desk (B20) -------------------------------------------------------
+
+
+def test_live_refuses_a_tickets_file_and_tickets_without_a_desk_alert(settings, tmp_path):
+    from ibkr_bridge.__main__ import _tickets
+
+    settings.data["mode"] = "live"
+    settings.data["tickets_json"] = str(FIXTURE)
+    with pytest.raises(Refusal, match="tickets_json"):
+        _tickets(settings, SESSION)
+    settings.data["tickets_json"] = None
+    db = settings.path("desk_db")
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE tickets (id TEXT, body TEXT, status TEXT)")
+    con.execute("CREATE TABLE alerts (id TEXT PRIMARY KEY)")
+    body = json.loads(FIXTURE.read_text())
+    for t in body:
+        con.execute("INSERT INTO tickets VALUES (?, ?, 'working')", (t["id"], json.dumps(t)))
+    con.execute("INSERT INTO alerts VALUES (?)", (body[0]["alertId"],))
+    con.commit()
+    con.close()
+    tickets, problems = _tickets(settings, SESSION)
+    assert [t.symbol for t in tickets] == ["AAPL"]
+    assert any("not in the desk's ledger" in p for p in problems)
+    settings.data["mode"] = "paper"
+    assert len(_tickets(settings, SESSION)[0]) == 2  # paper still takes both

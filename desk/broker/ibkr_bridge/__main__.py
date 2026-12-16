@@ -32,13 +32,24 @@ from .state import State
 from .lock import AlreadyRunning, single_bridge
 from .reconcile import reconcile
 from .runner import EXIT_ALREADY_RUNNING, EXIT_NO_CONNECTION, EXIT_NO_LEDGER, EXIT_REFUSED, Day
-from .tickets import desk_kill_switch, load_from_desk, load_from_json
+from .tickets import alert_ids, desk_kill_switch, load_from_desk, load_from_json
 from .watchdog import ask_bridge_to_flatten, run_watchdog
 
 
 def _tickets(settings, session):
+    """Today's tickets and any problems reading them. Live mode trades only tickets the desk filed for one of
+    its own alerts: a tickets_json file is refused, and a ticket whose alert is not in the ledger is dropped."""
     src = settings.path("tickets_json")
-    return load_from_json(src, session) if src else load_from_desk(settings.path("desk_db"), session)
+    if src and settings.live:
+        raise Refusal('live mode takes tickets only from the desk\'s ledger; remove "tickets_json" from settings.json')
+    tickets, problems = load_from_json(src, session) if src else load_from_desk(settings.path("desk_db"), session)
+    if not settings.live:
+        return tickets, problems
+    known = alert_ids(settings.path("desk_db"))
+    for t in tickets:
+        if t.alert_id not in known:
+            problems.append(f"{t.id}: its alert {t.alert_id} is not in the desk's ledger, so it is not traded live")
+    return [t for t in tickets if t.alert_id in known], problems
 
 
 def _kill(settings) -> bool:
@@ -91,7 +102,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "watchdog":
         return _watchdog(settings, env, args.send)
 
-    tickets, problems = _tickets(settings, session)
+    try:
+        tickets, problems = _tickets(settings, session)
+    except Refusal as e:
+        print(f"REFUSED: {e}")
+        return EXIT_REFUSED
     for p in problems:
         print(f"note: {p}")
 

@@ -43,7 +43,8 @@ to a Telegram bot that also takes `/status`, `/stop`, `/resume` and `/flatten` f
    ```
 4. **Run the desk on this computer** so its ledger is here: `npm run desk -- scan` (see `desk/README.md`).
    The scheduled desk in GitHub Actions keeps its ledger in an encrypted cache, out of reach of your PC. Or
-   point `"tickets_json"` in settings.json at a JSON list of tickets.
+   point `"tickets_json"` in settings.json at a JSON list of tickets (paper only: live mode takes tickets
+   only from the desk's ledger, and only for alerts the desk sent).
 5. **Check the connection** (read-only, places nothing):
 
    ```bash

@@ -187,6 +187,20 @@ def _parse_all(rows, session: str) -> tuple[list[Ticket], list[str]]:
     return tickets, problems
 
 
+def alert_ids(db_path: str | Path) -> set[str]:
+    """Every alert id in the desk's ledger (empty without a ledger or an alerts table)."""
+    path = Path(db_path)
+    if not path.exists():
+        return set()
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return {r[0] for r in con.execute("SELECT id FROM alerts")}
+    except sqlite3.OperationalError:
+        return set()
+    finally:
+        con.close()
+
+
 def desk_kill_switch(db_path: str | Path) -> bool:
     """True when the desk's kill switch (`npm run desk -- kill`) is on."""
     path = Path(db_path)

@@ -22,7 +22,8 @@ DEFAULTS: dict = {
     "paper_account_prefixes": ["DU"],
     "desk_db": "../data/desk.db",
     "desk_config": "../config/desk.json",
-    # Read tickets from this JSON file instead of the desk's ledger (a list of tickets).
+    # Read tickets from this JSON file instead of the desk's ledger (a list of tickets). Paper only: live mode
+    # refuses it, and trades only tickets whose alert is in the desk's ledger.
     "tickets_json": None,
     "state_db": "../data/broker.db",
     # Which of the desk's buckets the bridge trades. "core" are the morning plans that the money gate scores.
