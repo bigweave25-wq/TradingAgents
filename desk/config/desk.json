@@ -22,7 +22,7 @@
   "caseAgainst": { "model": "claude-opus-5-5" },
   "ai": {
     "model": "claude-opus-5-5",
-    "monthlyBudgetUsd": 100,
+    "monthlyBudgetUsd": 500,
     "prices": { "inputPerMTok": 4, "outputPerMTok": 20 }
   },
   "filings": { "lookbackDays": 3 },

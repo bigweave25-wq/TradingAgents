@@ -100,7 +100,7 @@ export const SEAT_NAMES = Object.keys(SEATS) as SeatName[];
 /** Defaults when desk.json has no "ai" block. Prices are dollars per million tokens. */
 export const AI_DEFAULTS: AiSettings = {
   model: "claude-opus-5-5",
-  monthlyBudgetUsd: 100,
+  monthlyBudgetUsd: 500,
   prices: { inputPerMTok: 4, outputPerMTok: 20 },
 };
 
