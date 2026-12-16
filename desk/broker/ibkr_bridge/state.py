@@ -132,6 +132,23 @@ class State:
         self.db.commit()
         return float(self.db.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()[0])
 
+    def stored_value(self, key: str) -> float | None:
+        row = self.db.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        return None if row is None else float(row[0])
+
+    def high_value(self, key: str, value: float) -> float:
+        """The highest value seen under `key`, raised to `value` if `value` is higher (stored)."""
+        high = max(self.stored_value(key) or float(value), float(value))
+        self.db.execute("INSERT OR REPLACE INTO kv VALUES (?, ?)", (key, repr(high)))
+        self.db.commit()
+        return high
+
+    def forget_prefix(self, prefix: str) -> int:
+        """Drop every kv entry whose key starts with `prefix`; returns how many went."""
+        cur = self.db.execute("DELETE FROM kv WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+        self.db.commit()
+        return cur.rowcount
+
     def orders_sent_since(self, since: str) -> int:
         """Order legs the bridge sent to IBKR since `since` (UTC, ISO): each "sent" event lists its legs."""
         rows = self.db.execute("SELECT text FROM events WHERE kind = 'sent' AND at >= ?", (since,)).fetchall()

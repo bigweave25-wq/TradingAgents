@@ -15,6 +15,8 @@
   report    the go-live scorecard: trades, R, P&L, entry slippage, and whether every day ended flat
   pull      on a server: fetch today's desk ledger from GitHub (see pull.py); --wait-until HH:MM keeps
             retrying (New York time) while the morning scan's upload is late
+  reset-high  forget the account's highest value (its floor is a share of it); run after a withdrawal.
+            The next pass with --send starts the high again from the account's value then
 
 Nothing is sent to IBKR without --send. Without it the bridge connects read-only and prints what it would do.
 """
@@ -62,7 +64,7 @@ def _kill(settings) -> bool:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ibkr_bridge", description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("command", choices=["check", "tickets", "cycle", "run", "flatten", "status", "report", "pull",
-                                        "watchdog"])
+                                        "watchdog", "reset-high"])
     ap.add_argument("--send", action="store_true", help="actually send orders to IBKR (default: dry run)")
     ap.add_argument("--settings", default=None, help="settings file (default: desk/broker/settings.json)")
     ap.add_argument("--every", type=int, default=60, help="seconds between cycles for `run` (default 60)")
@@ -86,6 +88,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "pull":
         return _pull(settings, env, session, args.wait_until)
+
+    if args.command == "reset-high":
+        state = State(settings.path("state_db"))
+        gone = state.forget_prefix(f"netliq_high:{settings['mode']}:")
+        print(f"Forgot {gone} stored high{'' if gone == 1 else 's'} for {settings['mode']} mode.")
+        return 0
 
     if args.command == "report":
         from .report import report_text

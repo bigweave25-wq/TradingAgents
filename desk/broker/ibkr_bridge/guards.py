@@ -1,7 +1,8 @@
 """Account-level brakes on new tickets, in plain code. Each returns why no new ticket may go out now, or None.
 
 - money: the account (NetLiquidation, as IBKR reports it) is down `max_day_loss_pct` or more since the day's
-  first reading, or is under `min_net_liquidation`. Then the bridge goes close-only: nothing new is sent and
+  first reading, or is under its floor: the larger of `min_net_liquidation` dollars and
+  `min_net_liquidation_pct_of_high` percent of the highest value seen. Then the bridge goes close-only: nothing new is sent and
   unfilled entries are cancelled; trades already open keep their stops and still close at the out-by time.
 - pace: more than `max_orders_per_hour` order legs went out in the last hour (a runaway guard).
 - losses: `max_big_losses_per_day` trades today lost more than `big_loss_r` R. The bridge pauses for the day.
@@ -18,15 +19,26 @@ from datetime import datetime, timedelta, timezone
 from .report import r_of
 
 
+def high_key(mode: str, account: str) -> str:
+    """Where the account's highest NetLiquidation is kept, one per mode and account."""
+    return f"netliq_high:{mode}:{account}"
+
+
 def money_hold(p) -> str | None:
     """Close-only: the account is under its floor, or down too much today. Fails closed without a reading."""
     now = p.broker.net_liquidation(p.account)
     if now is None:
         return "IBKR has not reported the account's value (NetLiquidation)"
     start = p.state.first_value(f"netliq:{p.session}", now) if p.send else now  # a dry run writes nothing
-    floor = p.settings.limit("min_net_liquidation")
+    key = high_key(p.settings["mode"], p.account)
+    high = p.state.high_value(key, now) if p.send else max(p.state.stored_value(key) or now, now)
+    fixed = p.settings.limit("min_net_liquidation") or 0
+    half = high * (p.settings.limit("min_net_liquidation_pct_of_high") or 0) / 100
+    floor = max(fixed, half)
     if now < floor:
-        return f"the account is worth ${now:,.0f}, under the ${floor:,.0f} floor: close-only"
+        why = (f"{p.settings.limit('min_net_liquidation_pct_of_high'):g}% of its ${high:,.0f} high"
+               if half > fixed else "the fixed floor")
+        return f"the account is worth ${now:,.0f}, under the ${floor:,.0f} floor ({why}): close-only"
     down = (start - now) / start * 100 if start > 0 else 0.0
     limit = p.settings.limit("max_day_loss_pct")
     if down >= limit:

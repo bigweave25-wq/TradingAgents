@@ -1068,6 +1068,64 @@ def test_the_floor(settings, tickets):
     assert b.placed == [] and any("under the $2,000 floor" in line for line in lines)
 
 
+def _money(settings, state, netliq, send=True):
+    from types import SimpleNamespace
+
+    from ibkr_bridge.guards import money_hold
+
+    b = FakeBroker()
+    b.netliq = netliq
+    p = SimpleNamespace(broker=b, account="U1", state=state, settings=settings, send=send, session="2026-12-17")
+    return money_hold(p)
+
+
+def test_live_floor_is_half_the_accounts_high(settings):
+    settings.data["mode"] = "live"
+    state = State(settings.path("state_db"))
+    # A $1,500 live account trades: no fixed $2,000 floor live.
+    assert _money(settings, state, 1_500.0) is None
+    # Under half its $1,500 high, close-only.
+    held = _money(settings, state, 740.0)
+    assert held and "under the $750 floor (50% of its $1,500 high)" in held
+    # A deposit raises the high, and the floor with it.
+    state.forget_prefix("netliq:")  # a new day, so the day-loss brake is not what stops it
+    assert _money(settings, state, 5_000.0) is None
+    state.forget_prefix("netliq:")
+    held = _money(settings, state, 2_400.0)
+    assert held and "under the $2,500 floor" in held
+    state.close()
+
+
+def test_a_dry_run_does_not_raise_the_high_and_reset_high_forgets_it(settings):
+    from ibkr_bridge.__main__ import main
+    from ibkr_bridge.guards import high_key
+
+    settings.data["mode"] = "live"
+    state = State(settings.path("state_db"))
+    assert _money(settings, state, 9_000.0, send=False) is None
+    assert state.stored_value(high_key("live", "U1")) is None
+    _money(settings, state, 1_500.0)
+    assert state.stored_value(high_key("live", "U1")) == 1_500.0
+    state.close()
+    live = settings.root / "settings.json"
+    data = json.loads(live.read_text())
+    data["mode"] = "live"
+    live.write_text(json.dumps(data))
+    assert main(["reset-high", "--settings", str(live)]) == 0
+    state = State(settings.path("state_db"))
+    assert state.stored_value(high_key("live", "U1")) is None
+    state.close()
+
+
+def test_paper_keeps_its_fixed_floor_and_the_half_high_rule(settings):
+    state = State(settings.path("state_db"))
+    assert _money(settings, state, 100_000.0) is None
+    state.forget_prefix("netliq:")
+    held = _money(settings, state, 49_000.0)
+    assert held and "50% of its $100,000 high" in held
+    state.close()
+
+
 def test_orders_per_hour_cap(settings, tickets):
     settings.data["limits"]["max_orders_per_hour"] = 6
     b = FakeBroker()

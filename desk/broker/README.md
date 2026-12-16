@@ -113,7 +113,7 @@ is the one step that needs the bridge running: keep the PC awake until then, or 
 | Tickets a day            | 3, best idea first (the desk's score for the idea); tickets from a JSON file go in file order                                             |
 | Per ticket               | 500 shares and $10,000                                                                                                                    |
 | Per day                  | $25,000 of new entries                                                                                                                    |
-| Day loss                 | close-only when the account is down 2% since the morning, or worth under $2,000: nothing new, unfilled entries cancelled                  |
+| Day loss                 | close-only when the account is down 2% since the morning, or under its floor: half its highest value (and, on paper only, $2,000). Nothing new, unfilled entries cancelled; after a withdrawal run `python -m ibkr_bridge reset-high` |
 | Bad day                  | two trades that each lost more than 1.5R: no new tickets for the rest of the day                                                          |
 | Pace                     | at most 30 orders an hour (a ticket is 6)                                                                                                 |
 | Halts and big moves      | a stock halted now, or 15% or more from yesterday's close, is skipped (when IBKR's market data shows it)                                  |
