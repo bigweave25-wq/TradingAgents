@@ -124,6 +124,21 @@ export function standInSetup(symbol: string, bars: Bar[], recipe: Recipe) {
   return runSetup(symbol, bars, { ...recipe, genes: { ...g, minAvgVolume: 0 } });
 }
 
+/** A pair must trade at least this many times the desk's largest position, in dollars a day. */
+export const CRYPTO_POSITION_MULTIPLE = 4;
+
+/**
+ * A crypto pair's setup. Pairs skip the share floors (coins trade in fractions, and a day's volume is
+ * counted in coins), but a thin pair still gets no idea: over the last 20 days it must trade, in dollars,
+ * at least 4 times the largest position the desk could size ($50,000 a day on a $50,000 account at 25%).
+ */
+export function cryptoSetup(symbol: string, bars: Bar[], recipe: Recipe, config: DeskConfig) {
+  const dollars = dollarVolume(bars);
+  const floor = (CRYPTO_POSITION_MULTIPLE * config.account.size * config.risk.maxPositionPct) / 100;
+  if (dollars === null || dollars < floor) return null;
+  return runSetup(symbol, bars, recipe);
+}
+
 interface ScanOpts {
   ledger: Ledger;
   config: DeskConfig;
@@ -178,7 +193,9 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
       [...bars]
         .filter(([, series]) => series.at(-1)?.date === day)
         .map(([symbol, series]) =>
-          cls.dollarFloor ? standInSetup(symbol, series, recipe) : runSetup(symbol, series, recipe),
+          cls.dollarFloor
+            ? standInSetup(symbol, series, recipe)
+            : cryptoSetup(symbol, series, recipe, config),
         ),
     )
     .filter((i) => i !== null)

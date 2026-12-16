@@ -908,6 +908,8 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
   bar like a day trade and keep their own record: no paper ticket, outside the money gate, and their
   P&L never touches the stock account or its stops. The $5 price and 1,000,000-share volume floors
   don't apply to pairs: coins trade in fractions, and a day's volume is counted in coins (about 6 BTC).
+  A floor in dollars applies instead: over the last 20 days a pair must trade at least 4 times the
+  largest position the desk could size ($50,000 a day on the $50,000 account). Thinner pairs get no idea.
   Paper only; the desk can't order crypto anywhere.
 - **Futures and commodities** (`futures` in `config/desk.json`, `npm run desk -- futures`). The free
   data plans have no futures prices, so liquid ETFs stand in for them: GLD for gold futures, USO for

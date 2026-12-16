@@ -8,7 +8,13 @@ import type { Bar } from "../src/core/types.ts";
 import { alpacaDaily, type BatchDailyBars, withFallback } from "../src/data/alpacaDaily.ts";
 import { DataError } from "../src/data/provider.ts";
 import { parseDirectory, scanSymbols } from "../src/data/universe.ts";
-import { cryptoScan, dollarVolume, futuresScan, standInSetup } from "../src/flow/crypto.ts";
+import {
+  CRYPTO_POSITION_MULTIPLE,
+  cryptoScan,
+  dollarVolume,
+  futuresScan,
+  standInSetup,
+} from "../src/flow/crypto.ts";
 import { deskState } from "../src/flow/state.ts";
 import { CONFIG, fakeProvider, recipe, series } from "./helpers.ts";
 
@@ -322,4 +328,61 @@ test("futures stand-ins are judged by dollars traded a day, the stock floor's $5
   // The price floor still holds, and the dollar floor is never lower than the stock floor in dollars.
   assert.equal(standInSetup("CHEAP", etf(3, 5_000_000), CHAMPION), null);
   assert.equal(standInSetup("SHORT", rich.slice(-15), CHAMPION), null);
+});
+
+test("the futures scan itself uses the dollar floor: a $300 fund at 50,000 shares a day gets an idea", async () => {
+  assert.ok(CHAMPION);
+  const ledger = new Ledger(":memory:");
+  try {
+    const rich = series(80, (i) => 300 + i * 0.05).map((b) => ({ ...b, volume: 50_000 }));
+    const last = rich.at(-1)?.date ?? "";
+    const result = await futuresScan({
+      ledger,
+      config: {
+        ...CONFIG,
+        futures: { standIns: { RICH: "test futures" }, riskPerTradePct: 0.25, maxPerDay: 2 },
+      },
+      recipes: [CHAMPION],
+      provider: fakeProvider(new Map([["RICH", rich]])),
+      now: new Date(`${last}T23:00:00Z`),
+    });
+    assert.deepEqual(
+      result.ideas.map((i) => i.proposal.symbol),
+      ["RICH"],
+      "the share count alone no longer blocks it",
+    );
+  } finally {
+    ledger.close();
+  }
+});
+
+test("a thin crypto pair gets no idea: a pair must trade 4 times the largest position in dollars a day", async () => {
+  assert.ok(CHAMPION);
+  const ledger = new Ledger(":memory:");
+  try {
+    // The test account is $10,000 at 25% a position: the floor is $10,000 traded a day.
+    const floor = (CRYPTO_POSITION_MULTIPLE * CONFIG.account.size * CONFIG.risk.maxPositionPct) / 100;
+    assert.equal(floor, 10_000);
+    const coin = (start: number, volume: number) =>
+      series(80, (i) => start + i * (start / 1500)).map((b) => ({ ...b, volume }));
+    const data = new Map([
+      ["THIN/USD", coin(150, 20)], // about $3,500 a day
+      ["ETH/USD", coin(3_000, 40)], // about $140,000 a day
+    ]);
+    const last = data.get("ETH/USD")?.at(-1)?.date ?? "";
+    const result = await cryptoScan({
+      ledger,
+      config: { ...CONFIG, crypto: { symbols: [...data.keys()], riskPerTradePct: 0.25, maxPerDay: 3 } },
+      recipes: [CHAMPION],
+      provider: fakeProvider(data),
+      now: new Date(`${last}T23:59:00Z`),
+    });
+    assert.deepEqual(
+      result.ideas.map((i) => i.proposal.symbol),
+      ["ETH/USD"],
+    );
+    assert.ok(!ledger.proposals().some((p) => p.symbol === "THIN/USD"), "not even logged");
+  } finally {
+    ledger.close();
+  }
 });
