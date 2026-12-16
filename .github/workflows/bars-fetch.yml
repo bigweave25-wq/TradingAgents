@@ -1,0 +1,45 @@
+# One-off, branch-only: download price history with the repository's Alpaca keys for offline backtests
+# in a Claude Code session. The bars leave encrypted to .github/scripts/bars-fetch.pub (the private key
+# never leaves that session), and the artifact expires after a day. No ledger, no Telegram, no AI.
+name: Fetch bars for offline backtests
+
+on:
+  push:
+    branches: [claude/magical-noether-fizf1l]
+    paths: [.github/workflows/bars-fetch.yml, .github/scripts/bars-request.json]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bars-fetch
+  cancel-in-progress: true
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download bars
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+        run: python3 .github/scripts/bars-fetch.py "$RUNNER_TEMP/bars" .github/scripts/bars-request.json
+      - name: Encrypt
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tar -czf bars.tgz bars
+          openssl rand -out bars.k 32
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in bars.tgz -out bars.tgz.enc -pass file:bars.k
+          openssl pkeyutl -encrypt -pubin -inkey "$GITHUB_WORKSPACE/.github/scripts/bars-fetch.pub" \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in bars.k -out bars.k.enc
+          mkdir out && mv bars.tgz.enc bars.k.enc out/ && cp bars/summary.json out/
+          rm -f bars.k bars.tgz
+          ls -la out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bars-encrypted
+          path: ${{ runner.temp }}/out
+          retention-days: 1
