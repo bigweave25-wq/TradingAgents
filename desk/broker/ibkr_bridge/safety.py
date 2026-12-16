@@ -96,7 +96,7 @@ def paper_record_problems(rows, min_sessions: int) -> list[str]:
     """Live unlocks only after the bridge itself ran cleanly on paper: at least `min_sessions` trading days with
     tickets sent in paper mode, and every one of those tickets finished (none left sent, working or flat).
     This tests the plumbing, not the strategy: the desk's money gate judges the strategy."""
-    paper = [r for r in rows if r["mode"] == "paper"]
+    paper = [r for r in rows if r["mode"] == "paper" and r["status"] != "skipped"]
     sessions = {r["session"] for r in paper}
     stuck = [r for r in paper if r["status"] in ("sent", "working", "flat")]
     out = []

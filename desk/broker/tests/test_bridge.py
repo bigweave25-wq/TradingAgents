@@ -14,6 +14,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+from fakes import FakeBroker  # noqa: E402
 from ibkr_bridge.cycle import FillRow, run_cycle, tally  # noqa: E402
 from ibkr_bridge.orders import brackets_for  # noqa: E402
 from ibkr_bridge.safety import Refusal, choose_account, ticket_problems  # noqa: E402
@@ -28,6 +29,19 @@ FIXTURE = HERE / "desk_tickets.json"  # made by the desk's own buildTicket (desk
 
 def at(hh: int, mm: int) -> datetime:
     return datetime(2026, 12, 16, hh, mm, tzinfo=NY)
+
+
+class Steps:
+    """A clock for the day loop: the same time until step(), then the next; it stays on the last one."""
+
+    def __init__(self, times):
+        self.times, self.i = list(times), 0
+
+    def step(self):
+        self.i = min(self.i + 1, len(self.times) - 1)
+
+    def __call__(self):
+        return self.times[self.i]
 
 
 @pytest.fixture
@@ -48,34 +62,6 @@ def tickets():
     ts, problems = load_from_json(FIXTURE, SESSION)
     assert problems == []
     return ts
-
-
-class FakeBroker:
-    def __init__(self):
-        self.placed, self.cancelled, self.closed = [], [], []
-        self.fill_rows: dict[str, list[FillRow]] = {}
-        self.positions: dict[str, float] = {}
-        self.opens: dict[str, float] = {}
-
-    def place(self, t, brackets, account):
-        self.placed.append((t.id, brackets, account))
-        return list(range(len(brackets) * 3))
-
-    def cancel(self, ticket_id, entries_only):
-        self.cancelled.append((ticket_id, entries_only))
-        return 1
-
-    def fills(self, ticket_id):
-        return self.fill_rows.get(ticket_id, [])
-
-    def position(self, symbol, account):
-        return self.positions.get(symbol, 0.0)
-
-    def session_open(self, symbol, session):
-        return self.opens.get(symbol)
-
-    def close(self, ticket_id, symbol, action, quantity, account):
-        self.closed.append((symbol, action, quantity))
 
 
 # --- tickets -------------------------------------------------------------------------------------------
@@ -312,3 +298,67 @@ def test_phone_commands_only_from_your_chat(monkeypatch):
     monkeypatch.setattr(tc, "_call", lambda method, params: updates)
     assert tc.poll() == ["/stop", "/status"]
     assert tc.offset == 5
+
+
+# --- errors never end the day (B2) ---------------------------------------------------------------------
+
+
+def test_an_unknown_stock_is_skipped_and_alerted_and_the_rest_still_go(settings, tickets):
+    b = FakeBroker()
+    b.unknown.add("AAPL")
+    sent = []
+    state = State(settings.path("state_db"))
+    lines = run_cycle(b, state, settings, tickets, "DU1", at(9, 0), send=True, kill=False, notify=sent.append)
+    assert [p[0] for p in b.placed] == [tickets[1].id]
+    assert any("IBKR does not know the stock AAPL" in line for line in lines)
+    assert sum("AAPL" in m for m in sent) == 1
+    # Not tried again on the next pass, and it does not use up the day's ticket count.
+    run_cycle(b, state, settings, tickets, "DU1", at(9, 5), send=True, kill=False, notify=sent.append)
+    assert sum("AAPL" in m for m in sent) == 1
+    assert state.day_totals(SESSION)[0] == 1
+    state.close()
+
+
+def test_an_error_on_one_ticket_does_not_stop_the_others(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+
+    b = FakeBroker()
+    aapl, tsla = tickets
+    cycle(b, settings, tickets, at(9, 0))
+    b.fail["fills:" + aapl.id] = ConnectionError("socket dropped")
+    b.fill_rows[tsla.id] = [FillRow(tsla.id + "|e1", "SELL", 5, 100.3)]
+    sent = []
+    alert = Alerts(sent.append, "[PAPER IBKR]")
+    state = State(settings.path("state_db"))
+    for minute in (5, 6):
+        lines = run_cycle(b, state, settings, tickets, "DU1", at(10, minute), send=True, kill=False,
+                          notify=sent.append, alert=alert)
+    assert any("ERROR watching AAPL" in line for line in lines)
+    assert state.rows(SESSION)[1]["status"] == "working"  # TSLA was still handled
+    assert sum("socket dropped" in m for m in sent) == 1  # one alert per kind of error, not every pass
+    state.close()
+
+
+def test_the_day_loop_outlives_a_failing_pass(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+    from ibkr_bridge.runner import EXIT_OK, Day
+
+    b = FakeBroker()
+    b.fail["ensure_connected"] = RuntimeError("gateway restarting")
+    state = State(settings.path("state_db"))
+    clock = Steps([at(9, 0), at(9, 0), at(15, 50)])
+    sent = []
+    day = Day(b, state, settings, "DU1", SESSION, list(tickets), True, sent.append, Alerts(sent.append, "[P]"),
+              kill=lambda: False, load_tickets=lambda: list(tickets), clock=clock)
+    naps = []
+
+    def sleep(seconds):
+        naps.append(seconds)
+        assert len(naps) < 10, "the loop did not end"
+        b.fail.clear()  # the gateway is back for the next pass
+        clock.step()
+
+    assert day.run(sleep) == EXIT_OK
+    assert len(naps) >= 2  # it went round again after the failed pass
+    assert sum("gateway restarting" in m for m in sent) == 1
+    state.close()

@@ -12,6 +12,7 @@ import json
 
 
 def report_text(rows) -> str:
+    rows = [r for r in rows if r["status"] != "skipped"]
     if not rows:
         return "Nothing sent yet."
     sessions = sorted({r["session"] for r in rows})

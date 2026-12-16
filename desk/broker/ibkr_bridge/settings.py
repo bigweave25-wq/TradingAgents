@@ -40,6 +40,8 @@ DEFAULTS: dict = {
         # The desk's time zone: entries still unfilled at this time are cancelled (blueprint: no new day
         # trades after 1:30 PM MT).
         "no_new_entries_after": "13:30",
+        # Minutes after the last out-by time before Telegram warns that something is still open.
+        "still_open_warning_minutes": 5,
     },
     # Copy each finished trade's average entry and exit into the desk's `my_fills`, so the desk's
     # real-versus-paper scorecard compares the broker's fills with its paper fills.

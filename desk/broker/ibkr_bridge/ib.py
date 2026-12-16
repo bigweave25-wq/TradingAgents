@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from ib_async import IB, ExecutionFilter, LimitOrder, MarketOrder, Order, Stock, StopLimitOrder, StopOrder
 
-from .cycle import FillRow, ref
+from .cycle import FillRow, UnknownStock, ref
 from .orders import Bracket
 from .tickets import Ticket
 
@@ -94,9 +94,12 @@ class IbBroker:
             c = Stock(symbol, "SMART", "USD")
             qualified = self.ib.qualifyContracts(c)
             if not qualified or qualified[0] is None:
-                raise RuntimeError(f"IBKR does not know the stock {symbol}")
+                raise UnknownStock(f"IBKR does not know the stock {symbol}")
             self._contracts[symbol] = qualified[0]
         return self._contracts[symbol]
+
+    def qualify(self, symbol: str) -> None:
+        self.contract(symbol)
 
     def fills(self, ticket_id: str) -> list[FillRow]:
         out = []

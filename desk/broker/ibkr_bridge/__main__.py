@@ -17,15 +17,15 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-import json
-
-from .cycle import NY, hhmm, run_cycle, tally
+from .cycle import NY, Alerts, hhmm
+from .flatten import flatten_session
 from .orders import brackets_for, describe
 from .safety import Refusal, choose_account, paper_record_problems, ticket_problems
 from .settings import load_settings
 from .state import State
+from .runner import EXIT_NO_CONNECTION, EXIT_NO_LEDGER, EXIT_REFUSED, Day
 from .tickets import desk_kill_switch, load_from_desk, load_from_json
 
 
@@ -99,13 +99,13 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:  # noqa: BLE001
         print(f"Could not connect to TWS/IB Gateway at {settings['host']}:{settings['port']}: {e}")
         print("Is TWS running and logged in, with the API enabled on that port? See desk/broker/README.md.")
-        return 2
+        return EXIT_NO_CONNECTION
     try:
         account = choose_account(settings, broker.managed_accounts())
     except Refusal as e:
         print(f"REFUSED: {e}")
         broker.close_connection()
-        return 3
+        return EXIT_REFUSED
 
     state = State(settings.path("state_db"))
     # Only the commands that open trades are locked: check and flatten always work, so a live position can
@@ -116,8 +116,9 @@ def main(argv: list[str] | None = None) -> int:
             print("REFUSED: live trading is locked: " + "; ".join(problems))
             state.close()
             broker.close_connection()
-            return 3
+            return EXIT_REFUSED
     notify = telegram(env) if settings["telegram"] and args.send else (lambda _t: None)
+    alert = Alerts(notify, f"[{settings['mode'].upper()} IBKR]")
     try:
         if args.command == "check":
             print(f"Account {account}: allowed in {settings['mode']} mode.")
@@ -129,100 +130,31 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "flatten":
-            n = _flatten(broker, state, settings, account, session, send=args.send, notify=notify, why="by hand")
+            n = flatten_session(broker, state, settings, account, session, send=args.send, notify=notify, why="by hand")
             print(f"{n} ticket(s) {'flattened' if args.send else 'would be flattened (dry run)'}.")
             return 0
 
-        def one_pass() -> None:
-            if not broker.ensure_connected():
-                print("Lost the connection to TWS/IB Gateway and could not reconnect; trying again next pass."
-                      " Stops and targets are still held at IBKR.")
-                return
-            stamp = datetime.now(timezone.utc)
-            for line in run_cycle(broker, state, settings, tickets, account, stamp,
-                                  send=args.send, kill=_kill(settings), notify=notify):
-                print(f"{stamp.astimezone(NY):%H:%M:%S} ET  {line}")
+        def load() -> list:
+            return _tickets(settings, session)[0]
 
+        day = Day(broker, state, settings, account, session, tickets, args.send, notify, alert,
+                  kill=lambda: _kill(settings), load_tickets=load, every=args.every)
         if args.command == "cycle":
-            one_pass()
+            day.one_pass()
             return 0
 
         # run: loop until every ticket's out-by time (desk zone) has passed and nothing is left open.
-        from zoneinfo import ZoneInfo
-
         from .commands import from_env
-        from .report import report_text
 
-        desk_tz = ZoneInfo(settings.desk_timezone())
-        last = max((t.out_by for t in tickets), default=settings["times"]["no_new_entries_after"])
-        phone = from_env(env) if args.send else None
-        if phone:
-            phone.skip_backlog()
-        mode = settings["mode"].upper()
-        notify(f"[{mode} IBKR] bridge started for {session}: {len(tickets)} ticket(s), account {account}."
-               + (" Commands: /status /stop /resume /flatten" if phone else ""))
-
-        def day_summary() -> str:
-            return report_text(state.rows(session)) if state.rows(session) else "Nothing sent today."
-
-        while True:
-            for cmd in phone.poll() if phone else []:
-                stop_file = settings.root / "STOP"
-                if cmd == "/stop":
-                    stop_file.touch()
-                    phone.reply("Kill switch ON: unfilled entries will be cancelled; stops stay at IBKR. /resume to undo.")
-                elif cmd == "/resume":
-                    stop_file.unlink(missing_ok=True)
-                    phone.reply("Kill switch off." + (" (The desk's own kill switch is still on.)" if _kill(settings) else ""))
-                elif cmd == "/flatten":
-                    stop_file.touch()
-                    n = _flatten(broker, state, settings, account, session, send=True, notify=notify, why="from Telegram")
-                    phone.reply(f"Flattened {n} ticket(s) and turned the kill switch ON.")
-                elif cmd == "/status":
-                    pos = ", ".join(broker.positions_text(account)) or "none"
-                    phone.reply(f"{mode} {account}, kill switch {'ON' if _kill(settings) else 'off'}\n"
-                                f"Positions: {pos}\n\n{day_summary()}")
-            tickets[:], _ = _tickets(settings, session)
-            one_pass()
-            local = datetime.now(timezone.utc).astimezone(desk_tz)
-            hard_stop = (datetime.combine(local.date(), hhmm(last)) + timedelta(minutes=30)).time()
-            if local.time() > hard_stop:
-                print("30 minutes past the out-by time: stopping. Check `status` and TWS for anything left open.")
-                notify(f"[{mode} IBKR] WARNING: stopped 30 minutes past the out-by time with something still open."
-                       " Check IBKR Mobile.\n\n" + day_summary())
-                return 1
-            if f"{local:%H:%M}" > last and not state.rows(session, open_only=True) and not any(
-                r["status"] == "flat" for r in state.rows(session)
-            ):
-                print("Past the out-by time and flat. Done for today.")
-                notify(f"[{mode} IBKR] done for {session}, flat.\n\n" + day_summary())
-                return 0
-            broker.ib.sleep(args.every)
+        day.phone = from_env(env) if args.send else None
+        if day.phone:
+            day.phone.skip_backlog()
+        notify(f"[{settings['mode'].upper()} IBKR] bridge started for {session}: {len(tickets)} ticket(s),"
+               f" account {account}." + (" Commands: /status /stop /resume /flatten" if day.phone else ""))
+        return day.run(broker.ib.sleep)
     finally:
         state.close()
         broker.close_connection()
-
-
-def _flatten(broker, state, settings, account, session, *, send, notify, why) -> int:
-    n = 0
-    for row in state.rows(session):
-        if row["status"] in ("done", "expired", "cancelled"):
-            continue
-        n += 1
-        print(f"flatten {row['symbol']} ({row['ticket_id']})")
-        if not send:
-            continue
-        broker.cancel(row["ticket_id"], entries_only=False)
-        held = broker.position(row["symbol"], account)
-        long = json.loads(row["body"]).get("action") == "buy"
-        net = tally(broker.fills(row["ticket_id"]), long).net
-        # Only this ticket's shares, and never more than the account holds on that side.
-        qty = int(min(abs(net), abs(held))) if held and (held > 0) == long else 0
-        if qty:
-            broker.close(row["ticket_id"], row["symbol"], "SELL" if long else "BUY", qty, account)
-        state.update(row["ticket_id"], status="flat", note=f"flattened {why}")
-        notify(f"[{settings['mode'].upper()} IBKR] flattened {row['symbol']} {why}")
-    return n
 
 
 def _pull(settings, env, session, wait_until) -> int:
@@ -245,7 +177,7 @@ def _pull(settings, env, session, wait_until) -> int:
             print(f"PULL FAILED: {e}")
             if settings["telegram"]:
                 telegram(env)(f"[{settings['mode'].upper()} IBKR] no trading today: could not get today's desk ledger ({e}).")
-            return 4
+            return EXIT_NO_LEDGER
 
 
 if __name__ == "__main__":

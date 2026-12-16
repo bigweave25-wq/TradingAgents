@@ -6,6 +6,7 @@ ticket twice, and the fills can always be traced back to the desk's idea.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,7 +15,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS sent (
   ticket_id TEXT PRIMARY KEY, alert_id TEXT NOT NULL, symbol TEXT NOT NULL, session TEXT NOT NULL,
   account TEXT NOT NULL, mode TEXT NOT NULL, quantity INTEGER NOT NULL, notional REAL NOT NULL,
-  -- sent | working | expired | flat | done | cancelled
+  -- sent | working | expired | flat | done | cancelled | skipped (never reached IBKR)
   status TEXT NOT NULL, entry_avg REAL, exit_avg REAL, pnl REAL, note TEXT,
   body TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
@@ -24,6 +25,8 @@ CREATE TABLE IF NOT EXISTS events (
 """
 
 OPEN = ("sent", "working")
+# Rows the bridge still has to finish: orders may be live or shares held.
+UNFINISHED = ("sent", "working", "flat")
 
 
 def now() -> str:
@@ -44,10 +47,18 @@ class State:
         return self.db.execute("SELECT 1 FROM sent WHERE ticket_id = ?", (ticket_id,)).fetchone() is not None
 
     def record_sent(self, t, account: str, mode: str, body: str) -> None:
+        self._insert(t, account, mode, body, "sent", None)
+
+    def record_skipped(self, t, account: str, mode: str, note: str) -> None:
+        """A ticket that never reached IBKR (an unknown stock): kept so it is not tried again every pass."""
+        self._insert(t, account, mode, json.dumps(t.raw), "skipped", note)
+
+    def _insert(self, t, account: str, mode: str, body: str, status: str, note: str | None) -> None:
         self.db.execute(
             "INSERT INTO sent (ticket_id, alert_id, symbol, session, account, mode, quantity, notional, status,"
-            " body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?)",
-            (t.id, t.alert_id, t.symbol, t.session, account, mode, t.quantity, t.quantity * t.far, body, now(), now()),
+            " note, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (t.id, t.alert_id, t.symbol, t.session, account, mode, t.quantity, t.quantity * t.far, status, note,
+             body, now(), now()),
         )
         self.db.commit()
 
@@ -60,15 +71,17 @@ class State:
         )
         self.db.commit()
 
-    def rows(self, session: str | None = None, open_only: bool = False) -> list[sqlite3.Row]:
+    def rows(self, session: str | None = None, open_only: bool = False, unfinished: bool = False) -> list[sqlite3.Row]:
         q = "SELECT * FROM sent WHERE (? IS NULL OR session = ?)"
-        if open_only:
-            q += " AND status IN ('sent', 'working')"
-        return self.db.execute(q + " ORDER BY created_at", (session, session)).fetchall()
+        statuses = OPEN if open_only else UNFINISHED if unfinished else None
+        if statuses:
+            q += f" AND status IN ({', '.join('?' * len(statuses))})"
+        return self.db.execute(q + " ORDER BY created_at", (session, session, *(statuses or ()))).fetchall()
 
     def day_totals(self, session: str) -> tuple[int, float]:
         row = self.db.execute(
-            "SELECT COUNT(*), COALESCE(SUM(notional), 0) FROM sent WHERE session = ?", (session,)
+            "SELECT COUNT(*), COALESCE(SUM(notional), 0) FROM sent WHERE session = ? AND status != 'skipped'",
+            (session,),
         ).fetchone()
         return int(row[0]), float(row[1])
 
