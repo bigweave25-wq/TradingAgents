@@ -4,6 +4,7 @@
 //   DESK_EVENT     the GitHub event: schedule, workflow_dispatch or push
 //   DESK_SCHEDULE  the cron string that fired, for a scheduled run
 //   DESK_SLOT      the intended start (an ISO time), for a dispatched run
+// and GitHub sets GITHUB_RUN_ATTEMPT: above 1 for "Re-run jobs".
 // A run too late to be useful sends no ideas, and a second trigger for a slot that already ran does
 // nothing, so GitHub's schedule can stay on as a backup to the server's.
 import type { Ledger } from "../core/db.ts";
@@ -16,6 +17,8 @@ export interface Trigger {
   slot: Date | null;
   /** Whole minutes between the slot and this run's start, or null without a slot. */
   lateMinutes: number | null;
+  /** GitHub's run attempt: 2 or more for a re-run, which runs even if its slot already ran. */
+  attempt?: number;
 }
 
 /** The most a run may be late and still send ideas. Other commands only log how late they are. */
@@ -23,6 +26,9 @@ export const LATE_LIMIT_MINUTES = { scan: 90, intraday: 30 } as const;
 
 /** The commands a slot belongs to: a second trigger for the same slot does nothing. */
 export const SLOTTED = new Set(["scan", "intraday", "review", "futures", "crypto"]);
+
+/** How far in the future a slot may be: a server clock a little ahead of GitHub's. */
+const FUTURE_SLOT_MINUTES = 5;
 
 /** One cron field as the set of values it allows, or null when it can't be read. */
 function field(text: string, min: number, max: number): Set<number> | null {
@@ -90,20 +96,26 @@ export function lastSlot(cron: string, now: Date, days = 8): Date | null {
 /** What started this run, from the environment desk.yml sets. Throws on a slot that isn't a time. */
 export function readTrigger(env: NodeJS.ProcessEnv, now: Date): Trigger {
   const event = (env.DESK_EVENT ?? "").trim();
+  const attempt = Math.max(1, Math.floor(Number(env.GITHUB_RUN_ATTEMPT ?? 1)) || 1);
   const late = (slot: Date) => Math.max(0, Math.floor((now.getTime() - slot.getTime()) / 60_000));
   if (event === "schedule") {
     const cron = (env.DESK_SCHEDULE ?? "").trim();
     const slot = cron ? lastSlot(cron, now) : null;
-    return { how: "schedule", cron: cron || null, slot, lateMinutes: slot ? late(slot) : null };
+    return { how: "schedule", cron: cron || null, slot, lateMinutes: slot ? late(slot) : null, attempt };
   }
-  if (event === "push") return { how: "push", cron: null, slot: null, lateMinutes: null };
+  if (event === "push") return { how: "push", cron: null, slot: null, lateMinutes: null, attempt };
   const raw = (env.DESK_SLOT ?? "").trim();
-  if (!raw) return { how: "manual", cron: null, slot: null, lateMinutes: null };
+  if (!raw) return { how: "manual", cron: null, slot: null, lateMinutes: null, attempt };
   const slot = new Date(raw);
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(raw) || Number.isNaN(slot.getTime()))
     throw new Error(`the slot "${raw}" is not a time like 2026-12-16T13:08:00Z`);
   slot.setUTCSeconds(0, 0);
-  return { how: "dispatch", cron: null, slot, lateMinutes: late(slot) };
+  // A slot typed by hand for later today would take that slot, and the real run would then do nothing.
+  if (slot.getTime() - now.getTime() > FUTURE_SLOT_MINUTES * 60_000)
+    throw new Error(
+      `the slot "${raw}" is in the future. Leave the slot empty to run now; only the desk's clock fills it in`,
+    );
+  return { how: "dispatch", cron: null, slot, lateMinutes: late(slot), attempt };
 }
 
 const hhmm = (d: Date) => d.toISOString().slice(11, 16);
@@ -115,8 +127,15 @@ export function howLong(minutes: number): string {
   return h ? `${h} h ${m} min` : `${m} min`;
 }
 
-/** One line for the log: which trigger started the run and how late. */
+/** One line for the log: which trigger started the run and how late, and whether it is a re-run. */
 export function triggerLine(t: Trigger): string {
+  const line = startLine(t);
+  return (t.attempt ?? 1) > 1 && t.slot
+    ? `${line} Re-run (attempt ${t.attempt}): it runs even if its slot already ran.`
+    : line;
+}
+
+function startLine(t: Trigger): string {
   const late =
     t.lateMinutes === null ? "" : `, ${t.lateMinutes} minute${t.lateMinutes === 1 ? "" : "s"} late`;
   if (t.how === "schedule")
@@ -156,14 +175,40 @@ export function claimSlot(
   if (!t.slot || !SLOTTED.has(command)) return null;
   const key = slotKey(command, t.slot);
   const before = ledger.getState(key);
-  if (before)
+  // "Re-run jobs" on a run that went red: the user asked for it again, so it runs.
+  if (before && (t.attempt ?? 1) <= 1)
     return `This ${command} slot (${t.slot.toISOString().slice(0, 16)} UTC) already ran, started ${before.slice(0, 16)} UTC. Nothing to do.`;
   ledger.setState(key, now.toISOString());
   ledger.pruneState("slot:", new Date(now.getTime() - KEEP_DAYS * 86_400_000).toISOString());
   return null;
 }
 
+/**
+ * Another slot of the same command that already ran on the same UTC day as this run's slot, or null.
+ * The two morning scan slots (12:08 and 13:08 UTC) are one desk day: when either ran, a late copy of
+ * the other loses nothing.
+ */
+export function sameDaySlot(ledger: Ledger, command: string, t: Trigger): Date | null {
+  if (!t.slot) return null;
+  const own = slotKey(command, t.slot);
+  const other = ledger
+    .stateKeys(`slot:${command}:${t.slot.toISOString().slice(0, 10)}`)
+    .find((k) => k !== own);
+  return other ? new Date(`${other.slice(`slot:${command}:`.length, -1)}:00Z`) : null;
+}
+
 /** A run that crashed gives its slot back, so the backup trigger for the same slot can try again. */
 export function releaseSlot(ledger: Ledger, command: string, t: Trigger): void {
   if (t.slot && SLOTTED.has(command)) ledger.deleteState(slotKey(command, t.slot));
 }
+
+const LATE_NOTE = "late:held";
+
+/** Keeps a late-scan note (found in quiet hours) for the next morning list; null clears it. */
+export function holdLateNote(ledger: Ledger, text: string | null): void {
+  if (text) ledger.setState(LATE_NOTE, text);
+  else ledger.deleteState(LATE_NOTE);
+}
+
+/** The late-scan note waiting for the morning list, or null. */
+export const heldLateNote = (ledger: Ledger): string | null => ledger.getState(LATE_NOTE) || null;

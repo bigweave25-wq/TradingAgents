@@ -710,6 +710,14 @@ export class Ledger {
     this.db.prepare("DELETE FROM state WHERE key = ?").run(key);
   }
 
+  /** The state keys that start with `prefix`, sorted. */
+  stateKeys(prefix: string): string[] {
+    return this.db
+      .prepare("SELECT key FROM state WHERE substr(key, 1, ?) = ? ORDER BY key")
+      .all(prefix.length, prefix)
+      .map((row) => String(row.key));
+  }
+
   /** Deletes state keys that start with `prefix` and were last written before `before` (ISO time). */
   pruneState(prefix: string, before: string): void {
     this.db

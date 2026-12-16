@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,11 +9,14 @@ import { Ledger } from "../src/core/db.ts";
 import {
   claimSlot,
   cronMatches,
+  heldLateNote,
+  holdLateNote,
   LATE_LIMIT_MINUTES,
   lastSlot,
   lateRefusal,
   readTrigger,
   releaseSlot,
+  sameDaySlot,
   slotKey,
   triggerLine,
 } from "../src/flow/trigger.ts";
@@ -140,5 +143,97 @@ test("a run that crashed gives its slot back, so the backup trigger can try agai
   releaseSlot(ledger, "review", t);
   assert.equal(ledger.getState(slotKey("review", slot)), null);
   assert.equal(claimSlot(ledger, "review", t, at("2026-12-16T22:17:10Z")), null, "the backup runs it");
+  ledger.close();
+});
+
+test("a re-run of a timed run (attempt 2 or later) runs again, even though its slot already ran", () => {
+  const ledger = new Ledger(":memory:");
+  const env = { DESK_EVENT: "workflow_dispatch", DESK_SLOT: "2026-12-16T13:08:00Z" };
+  const first = readTrigger({ ...env, GITHUB_RUN_ATTEMPT: "1" }, at("2026-12-16T13:09:00Z"));
+  assert.equal(claimSlot(ledger, "scan", first, at("2026-12-16T13:09:00Z")), null);
+  const rerun = readTrigger({ ...env, GITHUB_RUN_ATTEMPT: "2" }, at("2026-12-16T13:30:00Z"));
+  assert.equal(rerun.attempt, 2);
+  assert.equal(claimSlot(ledger, "scan", rerun, at("2026-12-16T13:30:00Z")), null, "the re-run goes ahead");
+  assert.match(triggerLine(rerun), /Re-run \(attempt 2\)/);
+  // A new run for the same slot (attempt 1) still does nothing.
+  assert.match(claimSlot(ledger, "scan", first, at("2026-12-16T13:31:00Z")) ?? "", /already ran/);
+  ledger.close();
+});
+
+test("a slot in the future is refused, so a typo can't take tomorrow's slot", () => {
+  const now = at("2026-12-16T09:18:00Z");
+  assert.throws(
+    () => readTrigger({ DESK_EVENT: "workflow_dispatch", DESK_SLOT: "2026-12-16T13:08:00Z" }, now),
+    /is in the future/,
+  );
+  // A clock a little ahead of GitHub's is fine.
+  const t = readTrigger({ DESK_EVENT: "workflow_dispatch", DESK_SLOT: "2026-12-16T09:20:00Z" }, now);
+  assert.equal(t.lateMinutes, 0);
+});
+
+test("a late scan finds whether today's other scan slot already ran", () => {
+  const ledger = new Ledger(":memory:");
+  const onTime = { how: "dispatch" as const, cron: null, slot: at("2026-12-16T13:08:00Z"), lateMinutes: 0 };
+  const late = {
+    how: "schedule" as const,
+    cron: "8 12 * * 1-5",
+    slot: at("2026-12-16T12:08:00Z"),
+    lateMinutes: 100,
+  };
+  assert.equal(claimSlot(ledger, "scan", late, at("2026-12-16T13:48:00Z")), null);
+  assert.equal(sameDaySlot(ledger, "scan", late), null, "its own slot does not count");
+  assert.equal(claimSlot(ledger, "scan", onTime, at("2026-12-16T13:08:30Z")), null);
+  assert.deepEqual(sameDaySlot(ledger, "scan", late), at("2026-12-16T13:08:00Z"));
+  // Another day's scan, or today's intraday, does not count.
+  const tomorrow = { ...late, slot: at("2026-12-17T12:08:00Z") };
+  assert.equal(sameDaySlot(ledger, "scan", tomorrow), null);
+  assert.equal(sameDaySlot(ledger, "intraday", late), null);
+  ledger.close();
+});
+
+test("a late scan when today's scan already ran: no phone note, not marked late", () => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-slot-"));
+  const slot = new Date(Date.now() - 5 * 3_600_000);
+  slot.setUTCSeconds(0, 0);
+  const db = join(dir, "desk.db");
+  const run = (env: NodeJS.ProcessEnv) =>
+    spawnSync(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", "desk/src/cli.ts", "scan", "--db", db],
+      {
+        cwd: fileURLToPath(new URL("../../", import.meta.url)),
+        env: { PATH: process.env.PATH, ...env },
+        encoding: "utf8",
+      },
+    );
+  try {
+    // The on-time scan of the same UTC day, recorded as the desk records it.
+    const ledger = new Ledger(db);
+    const other = new Date(slot);
+    other.setUTCMinutes(other.getUTCMinutes() === 0 ? 1 : 0);
+    ledger.setState(slotKey("scan", other), new Date().toISOString());
+    ledger.close();
+    const late = run({ DESK_EVENT: "workflow_dispatch", DESK_SLOT: slot.toISOString() });
+    assert.equal(late.status, 0, late.stderr);
+    assert.doesNotMatch(late.stdout, /^Late run: /m, "late=yes is not set");
+    assert.match(late.stdout, /already ran today/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a late-scan note found in quiet hours waits for the morning list, then is cleared", () => {
+  const ledger = new Ledger(":memory:");
+  assert.equal(heldLateNote(ledger), null);
+  holdLateNote(ledger, "⏰ The morning scan started 16 h 43 min late (the 2026-12-15 scan).");
+  assert.match(heldLateNote(ledger) ?? "", /16 h 43 min late/);
+  holdLateNote(ledger, null);
+  assert.equal(heldLateNote(ledger), null);
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  assert.match(
+    cli,
+    /if \(isQuietTime\(wallClock\(new Date\(\), config\.timezone\)\)\) \{[\s\S]{0,300}holdLateNote\(/,
+  );
+  assert.match(cli, /const lateNote = heldLateNote\(ledger\);\s*if \(lateNote\) extra\.push\(lateNote\);/);
   ledger.close();
 });

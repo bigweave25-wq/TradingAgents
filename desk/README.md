@@ -330,8 +330,12 @@ close, it runs `review`, which grades the day's ideas, settles their paper ticke
 Each timed run logs what started it (GitHub's schedule, the desk's clock, or you) and how late it is
 against its slot. A `scan` more than 90 minutes late, or an `intraday` run more than 30 minutes late,
 sends no ideas: their prices would be stale. The log says why, and a late morning scan also tells you
-on the phone. A second start for a slot that already ran does nothing, so GitHub's schedule and the
-desk's clock (below) can both fire without a double run. A merge to main that changes the desk runs
+on the phone (in quiet hours, 8:00 PM to 6:00 AM MT, the note waits for the next morning list). A late
+scan whose other slot already ran that day (12:08 or 13:08 UTC) loses nothing: it says so in the log
+and sends no note. A second start for a slot that already ran does nothing, so GitHub's schedule and the
+desk's clock (below) can both fire without a double run. To run a timed run again after it went red,
+use "Re-run jobs" on it (a re-run runs even though its slot already ran), or "Run workflow" with the
+slot left empty. A slot typed in the future is refused, so it can't take a later run's place. A merge to main that changes the desk runs
 `status` once, which rebuilds the
 dashboard at once. A merge run only reads: it waits in its own queue, so it can never push a timed run
 out of line, gets no phone access, and saves nothing to the ledger. GitHub starts a fork with scheduled runs switched off; every run on main (a merge,

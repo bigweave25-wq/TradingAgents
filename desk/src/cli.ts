@@ -29,7 +29,7 @@ import {
   voteLine,
 } from "./agents/team.ts";
 import { spottedIntraday } from "./core/buckets.ts";
-import { outByFor, zonedInstant } from "./core/calendar.ts";
+import { outByFor, wallClock, zonedInstant } from "./core/calendar.ts";
 import { clockLabel, dayLabel, newYorkNow } from "./core/clock.ts";
 import { ConfigError, DESK_ROOT, loadConfig, loadRecipes } from "./core/config.ts";
 import { isRealFill, Ledger, type ProposalRow, type TicketRow } from "./core/db.ts";
@@ -133,16 +133,19 @@ import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } fro
 import { isEligible, pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
 import {
   claimSlot,
+  heldLateNote,
+  holdLateNote,
   lateRefusal,
   readTrigger,
   releaseSlot,
   SLOTTED,
+  sameDaySlot,
   type Trigger,
   triggerLine,
 } from "./flow/trigger.ts";
 import { saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
-import { quietPings, takeQuietPings } from "./flow/watchList.ts";
+import { isQuietTime, quietPings, takeQuietPings } from "./flow/watchList.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
@@ -319,7 +322,7 @@ async function main(): Promise<number> {
       claimed = trigger;
       const late = lateRefusal(command, trigger);
       if (late) {
-        await refuseLate(ledger, command, late);
+        await refuseLate(ledger, config, command, trigger, late);
         return 0;
       }
     }
@@ -736,6 +739,8 @@ async function deliver(
       console.error(`  morning list: no market lines (${(error as Error).message})`);
     }
     if (moves.length) extra.push(`WATCH LIST (moved overnight): ${moves.join("; ")}.`);
+    const lateNote = heldLateNote(ledger);
+    if (lateNote) extra.push(lateNote);
     // Marked done only once it went. If it failed, its alerts wait too: the next run sends the list
     // and them together (unless their entry time has passed by then).
     const went = await sendMorningList(ledger, plan.key, now, () =>
@@ -747,6 +752,7 @@ async function deliver(
     }
     console.log(`Sent the morning list (${alerts.length} ideas).`);
     if (moves.length) takeQuietPings(ledger);
+    if (lateNote) holdLateNote(ledger, null);
   }
   await sendToPhone(desk, ledger, config, alerts, ai, topId);
 }
@@ -1824,20 +1830,37 @@ async function stockChecks(ledger: Ledger, config: DeskConfig, desk: ButtonDesk 
 }
 
 /**
- * A run that started too late sends no ideas. It still logs your taps (a kill switch above all), and a
- * late morning scan tells you on the phone, since no morning list will come.
+ * A run that started too late sends no ideas. It still logs your taps (a kill switch above all). A late
+ * morning scan also tells you on the phone, since no morning list will come, unless today's other scan
+ * slot already ran (then nothing is lost, and the run is not marked late). In quiet hours the note
+ * waits for the next morning list instead of waking you.
  */
-async function refuseLate(ledger: Ledger, command: string, why: string): Promise<void> {
+async function refuseLate(
+  ledger: Ledger,
+  config: DeskConfig,
+  command: string,
+  trigger: Trigger,
+  why: string,
+): Promise<void> {
   const desk = buttonDesk(ledger);
   await logTaps(desk);
-  console.log(`Late run: ${why}`);
-  if (command === "scan" && desk)
-    await phone.send("late-scan note", () =>
-      desk.bot.send(
-        desk.chatId,
-        `⏰ ${why}\nThe desk's clock is running late. The cloud timer in desk/broker/CLOUD.md starts the scans on time.`,
-      ),
+  const ran = command === "scan" ? sameDaySlot(ledger, command, trigger) : null;
+  if (ran) {
+    console.log(
+      `Late copy, nothing lost: ${why} The ${ran.toISOString().slice(11, 16)} UTC scan already ran today.`,
     );
+    return;
+  }
+  console.log(`Late run: ${why}`);
+  if (command !== "scan" || !desk) return;
+  const note = `⏰ ${why}\nThe desk's clock is running late. The cloud timer in desk/broker/CLOUD.md starts the scans on time.`;
+  if (isQuietTime(wallClock(new Date(), config.timezone))) {
+    const day = trigger.slot ? ` (the ${trigger.slot.toISOString().slice(0, 10)} scan)` : "";
+    holdLateNote(ledger, `⏰ ${why.replace(/\.$/, "")}${day}.`);
+    console.log("Late-scan note kept for the next morning list: quiet hours.");
+    return;
+  }
+  await phone.send("late-scan note", () => desk.bot.send(desk.chatId, note));
 }
 
 /**
