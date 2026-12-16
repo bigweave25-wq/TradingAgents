@@ -23,7 +23,9 @@ export type SeatName =
   | "twoDay"
   | "threeDay"
   | "week"
-  | "moonshot";
+  | "moonshot"
+  | "rules"
+  | "swarm";
 
 export interface Seat {
   title: string;
@@ -76,6 +78,22 @@ export const SEATS: Record<SeatName, Seat> = {
   threeDay: specialist("Tre, 3-day swings", "the 3-session holds, long and short"),
   week: specialist("Wes, week-long swings", "the holds of 4 sessions or more"),
   moonshot: specialist("Mo, moonshots", "the high-risk moonshot list"),
+  rules: {
+    title: "The rule writer",
+    job: "turns the trading rules you text in plain English (/rule) into the checked form the lab tests; never judges them",
+    when: "each /rule you send, tested that night",
+    callsPerMonth: 10,
+    inTokens: 1_500,
+    outTokens: 1_500,
+  },
+  swarm: {
+    title: "The strategy swarm",
+    job: "drafts new trading rules each night for the lab to test, learning from the ones that failed; never judges them (off until switched on)",
+    when: "nightly, when ai.swarm.enabled is true",
+    callsPerMonth: 30,
+    inTokens: 6_000,
+    outTokens: 12_000,
+  },
 };
 
 /** The six specialists, in debate order. */
@@ -114,7 +132,8 @@ export function estimateMonthly(settings: AiSettings): { total: number; bySeat: 
   let total = 0;
   for (const name of SEAT_NAMES) {
     const s = SEATS[name];
-    const cost = s.callsPerMonth * callCost(s.inTokens, s.outTokens, settings);
+    const off = name === "swarm" && settings.swarm?.enabled !== true;
+    const cost = off ? 0 : s.callsPerMonth * callCost(s.inTokens, s.outTokens, settings);
     bySeat[name] = Math.round(cost * 100) / 100;
     total += cost;
   }
@@ -201,7 +220,14 @@ export class AiDesk {
   }
 
   seatOn(seat: SeatName): boolean {
+    if (seat === "swarm" && this.settings.swarm?.enabled !== true) return false;
     return this.hasKey && this.settings.seats?.[seat] !== false;
+  }
+
+  /** The swarm's own monthly limit, inside the desk's. */
+  swarmOverBudget(): boolean {
+    const cap = this.settings.swarm?.monthlyBudgetUsd ?? 0;
+    return (monthSpend(this.ledger, this.now()).bySeat.swarm ?? 0) >= cap;
   }
 
   overBudget(): boolean {
@@ -210,6 +236,7 @@ export class AiDesk {
 
   /** May this seat call now: key set, seat switched on, month under budget. */
   allowed(seat: SeatName): boolean {
+    if (seat === "swarm" && this.swarmOverBudget()) return false;
     return this.seatOn(seat) && !this.overBudget();
   }
 
@@ -242,6 +269,11 @@ export class AiDesk {
       AI_ERROR_KEY,
       JSON.stringify({ at: this.now().toISOString(), seat, what: aiErrorWhat(error) }),
     );
+  }
+
+  /** The raw call for a seat that needs its own structured answer, or null when that seat is off. */
+  caller(seat: SeatName): CreateFn | null {
+    return this.seatOn(seat) ? this.client() : null;
   }
 
   /** The SDK call, through the paper-only guard's AI fetch. */

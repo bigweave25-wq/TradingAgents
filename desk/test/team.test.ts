@@ -11,12 +11,14 @@ import {
   ownerOf,
   SEAT_NAMES,
 } from "../src/agents/seats.ts";
+import { draftRules } from "../src/agents/swarm.ts";
 import { bookNote, debate, parseVotes, type Vote, voteLine } from "../src/agents/team.ts";
 import { Ledger } from "../src/core/db.ts";
 import { checkSecRequest } from "../src/core/guard.ts";
 import type { Recipe } from "../src/core/types.ts";
 import { filingsLine, secGetter } from "../src/data/sec.ts";
 import { onProbation, startProbation } from "../src/flow/probation.ts";
+import { noteSwarmTried, RULES, savedRules, saveRule, swarmTried } from "../src/flow/rules.ts";
 import { selfReview } from "../src/flow/selfReview.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
 import { ONE_CHANGES } from "../src/lab/doctor.ts";
@@ -329,4 +331,91 @@ test("a failed AI call is saved and the Chief warns about it for a day", async (
   assert.match(aiFailure(ledger, now())[0] ?? "", /an AI call failed \(chief: HTTP 401/);
   assert.deepEqual(aiFailure(ledger, new Date("2026-12-16T15:00:00Z")), [], "gone after a day");
   ledger.close();
+});
+
+const rsiDraft = (summary: string, n = 2) => ({
+  side: "long",
+  conditions: [
+    {
+      left: { kind: "rsi", of: null, n, ago: null, value: null },
+      op: "below",
+      right: { kind: "number", of: null, n: null, ago: null, value: 10 },
+      times: null,
+    },
+  ],
+  holdDays: null,
+  stopAtr: null,
+  target1R: null,
+  summary,
+});
+
+test("the strategy swarm is off unless switched on, and stops at its own monthly limit", () => {
+  const ledger = new Ledger(":memory:");
+  const calls = { n: 0 };
+  const create = fakeCreate("{}", calls);
+  const off = new AiDesk({ ledger, settings: AI_DEFAULTS, apiKey: undefined, create });
+  assert.equal(off.allowed("swarm"), false, "off by default, even with a key");
+  assert.equal(off.caller("swarm"), null);
+  assert.equal(estimateMonthly(AI_DEFAULTS).bySeat.swarm, 0, "costs nothing while off");
+  const settings = { ...AI_DEFAULTS, swarm: { enabled: true, monthlyBudgetUsd: 0.02, rulesPerNight: 8 } };
+  const on = new AiDesk({ ledger, settings, apiKey: undefined, create });
+  assert.equal(on.allowed("swarm"), true);
+  assert.ok(estimateMonthly(settings).bySeat.swarm > 0);
+  on.record("swarm", { input_tokens: 2_000, output_tokens: 1_000 });
+  assert.equal(on.allowed("swarm"), false, "its own limit is spent");
+  assert.equal(on.allowed("rules"), true, "the rest of the desk carries on");
+});
+
+test("the swarm's drafts are checked: broken, repeated and already-tried rules are dropped", async () => {
+  const ledger = new Ledger(":memory:");
+  const calls = { n: 0 };
+  const body = JSON.stringify({
+    rules: [
+      rsiDraft("RSI(2) under 10"),
+      rsiDraft("RSI(2) under 10"),
+      rsiDraft("Tried before"),
+      rsiDraft("Too long a lookback", 999),
+      { ...rsiDraft("Bad side"), side: "sideways" },
+      rsiDraft("RSI(3) under 10", 3),
+    ],
+  });
+  const ai = new AiDesk({
+    ledger,
+    settings: { ...AI_DEFAULTS, swarm: { enabled: true, monthlyBudgetUsd: 40, rulesPerNight: 8 } },
+    apiKey: undefined,
+    create: fakeCreate(body, calls),
+  });
+  const drafts = await draftRules([{ summary: "Tried before", verdict: "failed", why: "lost money" }], 8, {
+    create: ai.caller("swarm"),
+    model: "m",
+    budget: ai.budget("swarm"),
+  });
+  assert.deepEqual(
+    drafts.map((d) => d.summary),
+    ["RSI(2) under 10", "RSI(3) under 10"],
+  );
+  assert.equal(calls.n, 1);
+  assert.ok((monthSpend(ledger).bySeat.swarm ?? 0) > 0, "priced into the month");
+  const capped = await draftRules([], 1, {
+    create: ai.caller("swarm"),
+    model: "m",
+    budget: ai.budget("swarm"),
+  });
+  assert.equal(capped.length, 1, "never more than asked for");
+});
+
+test("the swarm's finds are kept apart from your rules, so they never push yours out", () => {
+  const ledger = new Ledger(":memory:");
+  const draft = { side: "long" as const, conditions: [], holdDays: 1, stopAtr: 1, target1R: 2, summary: "s" };
+  const base = { text: "t", draft, recipeId: "x", testedAt: "d", lines: [], verdict: "passed" as const };
+  saveRule(ledger, { ...base, num: 1 });
+  for (let k = 2; k < 40; k++) saveRule(ledger, { ...base, num: k, source: "swarm" });
+  const saved = savedRules(ledger);
+  assert.ok(
+    saved.some((r) => r.num === 1),
+    "yours stays",
+  );
+  assert.equal(saved.filter((r) => r.source === "swarm").length, RULES.maxSwarmSaved);
+  noteSwarmTried(ledger, [{ summary: "a", verdict: "failed", why: "w" }]);
+  assert.equal(swarmTried(ledger).length, 1);
 });

@@ -1,4 +1,5 @@
 import type { Bar, Recipe } from "../core/types.ts";
+import { customSetup } from "./customRule.ts";
 import { atr, highestHigh, lowestLow, sma } from "./indicators.ts";
 import { type Idea, levels, type Setup } from "./levels.ts";
 import { LIBRARY_SETUPS, teamSetup } from "./library.ts";
@@ -78,6 +79,7 @@ export const SETUPS: Readonly<Record<string, Setup>> = {
   "squeeze-breakout": squeezeBreakout,
   ...LIBRARY_SETUPS,
   team: (symbol, bars, recipe) => teamSetup(symbol, bars, recipe, SETUPS),
+  custom: customSetup,
 };
 
 export function runSetup(symbol: string, bars: readonly Bar[], recipe: Recipe): Idea | null {

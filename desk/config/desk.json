@@ -23,7 +23,8 @@
   "ai": {
     "model": "claude-opus-5-5",
     "monthlyBudgetUsd": 500,
-    "prices": { "inputPerMTok": 4, "outputPerMTok": 20 }
+    "prices": { "inputPerMTok": 4, "outputPerMTok": 20 },
+    "swarm": { "enabled": false, "monthlyBudgetUsd": 40, "rulesPerNight": 8 }
   },
   "filings": { "lookbackDays": 3 },
   "costs": { "slippageBps": 5, "commissionPerShare": 0, "borrowPctPerYear": 3 },

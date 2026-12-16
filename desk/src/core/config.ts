@@ -74,6 +74,13 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (!(ai.monthlyBudgetUsd >= 0)) fail('"ai.monthlyBudgetUsd" must be zero or more');
     if (!(ai.prices?.inputPerMTok >= 0) || !(ai.prices?.outputPerMTok >= 0))
       fail('"ai.prices" needs inputPerMTok and outputPerMTok in dollars');
+    if (ai.swarm !== undefined) {
+      const w = ai.swarm;
+      if (typeof w.enabled !== "boolean") fail('"ai.swarm.enabled" must be true or false');
+      if (!(w.monthlyBudgetUsd >= 0)) fail('"ai.swarm.monthlyBudgetUsd" must be zero or more');
+      if (!(Number.isInteger(w.rulesPerNight) && w.rulesPerNight >= 1 && w.rulesPerNight <= 20))
+        fail('"ai.swarm.rulesPerNight" must be a whole number from 1 to 20');
+    }
   }
   if (
     config.filings !== undefined &&

@@ -446,8 +446,8 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   needs you before the 1:15 PM MT cutoff, the market's direction, up to 5 idea cards in plain words with a
   1-10 score, and on each waiting idea Copy trade, I took it and I skipped it), each idea's chart with its
   case for and against, a Copy trade button (one sentence to paste into your broker app's own assistant,
-  e.g. "Buy AAPL near $189.50-$190.00, sell at $196.00, stop out at $187.00") and the ticket numbers, How it's doing (each desk member and strategy in plain words, and a
-  lesson from real graded trades), Scorecard (the road to 50 graded trades and the result against SPY,
+  e.g. "Buy AAPL near $189.50-$190.00, sell at $196.00, stop out at $187.00") and the ticket numbers, How it's doing (each desk member in plain words, a record card per strategy with trades graded, win rate, average R and a trend line, and a
+  lesson from real graded trades), Scorecard (the road to 50 graded trades and the result against SPY, with a chart of the paper account against SPY since the first trade,
   with stats hidden until 10 are graded) and Settings (Simple, Standard or Expert wording, theme). Tap any
   dotted word for a plain explanation; the deeper panels sit under Advanced. It reads `app/app.json`,
   built from the same public data as the dashboard: no taps, notes, chat IDs, real fills or keys, and it
@@ -455,6 +455,29 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
 - **Changelog.** The league page also lists every change to the desk with its reason: the league's calls, plus hand-made changes from `desk/changelog/`, one small JSON file per change
   (`<date>-<short-name>.json` with `date`, `change` (added, changed or removed), `what` and `why`), so pull
   requests made side by side never collide on it.
+
+## Your own rules, in plain English
+
+Text the bot a rule, for example `/rule buy when the close is above the 20-day high and volume is twice
+its 20-day average`. Each night's check (02:47 UTC, outside market hours) has the rule writer, one of the
+AI seats, turn it into a fixed, checked form: comparisons of prices, averages, highs and lows, RSI, ATR,
+volume and % change, at most six conditions, plus the side, hold, stop and first target. It is never code,
+and every field is checked before use. If the rule needs something daily prices can't show (news, earnings,
+intraday times), you get a reply saying so. The lab then tests it with its usual checks on large caps and
+small caps, and the result comes back by Telegram. A rule that passes joins the Saturday lab and the council
+like any library strategy; it never alerts just because you wrote it. `/rules` lists yours. Up to three wait
+at a time, two are tested a night, and the rules stay in the ledger, never in the public app. About 10
+calls a month at most; it is off without the AI key and stops when the month's AI budget is spent.
+
+### The nightly strategy swarm (off until you switch it on)
+
+With `"swarm": { "enabled": true, ... }` in the `ai` block of `config/desk.json`, the nightly check also
+has the AI draft `rulesPerNight` new rules (8 by default) in the same checked form. It is shown the last 40
+drafts and why each failed, so it doesn't repeat itself. The lab tests every draft the same way it tests
+yours. Only rules that pass are kept, sent to your phone and added to the Saturday lab and the council;
+nothing alerts because the swarm found it. Every draft counts as a variant tried, so the luck filter gets
+stricter as the swarm tries more. It has its own monthly limit (`monthlyBudgetUsd`, $40 by default, about
+$8 expected) inside the desk's $500, and runs at most once a night.
 
 ## Strategy lab and council
 
