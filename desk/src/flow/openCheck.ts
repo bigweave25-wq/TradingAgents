@@ -139,7 +139,6 @@ export async function openingCheck(ledger: Ledger, deps: OpenDeps, now = new Dat
   const id = topPickOn(ledger, ny.date);
   const p = id ? ledger.proposal(id) : null;
   if (!p) return null;
-  ledger.setState(key, "sent");
   const [pre, bars, spyBars] = await Promise.all([
     deps.preMarket([p.symbol, "SPY"], ny.date),
     deps.dailyBars(p.symbol).catch(() => [] as Bar[]),
@@ -156,5 +155,7 @@ export async function openingCheck(ledger: Ledger, deps: OpenDeps, now = new Dat
     spyPct,
   });
   await deps.send(openCheckText(p.symbol, p.side, v, quote ? mountain(quote.at) : null));
+  // Marked only once it went: a data or Telegram blip leaves it for the next run in the window.
+  ledger.setState(key, "sent");
   return `opening check sent: ${v.verdict}`;
 }

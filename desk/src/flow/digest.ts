@@ -90,6 +90,25 @@ export function morningDelivery(
 }
 
 /**
+ * Sends the morning list and marks it done for the day, but only once it went: if it fails, the next
+ * run sends it again, with the alerts it lists. Returns whether it went.
+ */
+export async function sendMorningList(
+  ledger: Ledger,
+  key: string,
+  now: Date,
+  send: () => Promise<unknown>,
+): Promise<boolean> {
+  try {
+    await send();
+  } catch {
+    return false;
+  }
+  ledger.setState(key, now.toISOString());
+  return true;
+}
+
+/**
  * The morning list: one line per idea that passed every check, each followed by its own alert. With a
  * top pick, its lines lead the list and its row is starred. `stale` counts held ideas dropped because
  * it is too late to enter them.

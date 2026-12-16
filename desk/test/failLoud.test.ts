@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Ledger } from "../src/core/db.ts";
+import { type AlertInit, checkAlertRequest } from "../src/core/guard.ts";
+import { sendMorningList } from "../src/flow/digest.ts";
+import { type ButtonDesk, handleUpdates, sendAlert, tapFailures } from "../src/notify/buttons.ts";
+import { answerTapsQuickly, QUICK_MAX_FAILURES } from "../src/notify/quickTaps.ts";
+import { phoneSetupMissing, SendLog } from "../src/notify/sendLog.ts";
+import { Telegram, TelegramError, type TgUpdate } from "../src/notify/telegram.ts";
+
+test("the send log counts failed sends and logs one line per kind of message", async () => {
+  const lines: string[] = [];
+  const log = new SendLog((l) => lines.push(l));
+  assert.equal(await log.send("evening results", async () => true), true);
+  assert.equal(
+    await log.send("weekly league report", async () => false),
+    false,
+    "a batch with a failed part fails",
+  );
+  assert.equal(
+    await log.send("chief warnings", async () => {
+      throw new Error("Telegram sendMessage failed: Bad Gateway.");
+    }),
+    false,
+  );
+  log.note("alerts", 2, 1);
+  await assert.rejects(
+    log.must("opening check", async () => {
+      throw new Error("down");
+    }),
+  );
+  assert.equal(log.failed, 4);
+  assert.equal(log.sent, 3);
+  assert.deepEqual(lines.slice(0, 3), [
+    "Phone: evening results: sent ok.",
+    "Phone: weekly league report: failed (part of it did not go).",
+    "Phone: chief warnings: failed (Telegram sendMessage failed: Bad Gateway.).",
+  ]);
+  assert.match(log.summary() ?? "", /^Phone: 4 sends failed this run/);
+  assert.equal(new SendLog(() => undefined).summary(), null);
+});
+
+test("on GitHub Actions, scan, intraday and review stop when the Telegram secrets are missing", () => {
+  const ci = { GITHUB_ACTIONS: "true", CI: "true" };
+  for (const command of ["scan", "intraday", "review"]) {
+    assert.match(phoneSetupMissing(command, ci) ?? "", /TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID/);
+    assert.match(
+      phoneSetupMissing(command, { ...ci, TELEGRAM_BOT_TOKEN: "1:x" }) ?? "",
+      /the TELEGRAM_CHAT_ID secret is missing/,
+    );
+    assert.equal(
+      phoneSetupMissing(command, { ...ci, TELEGRAM_BOT_TOKEN: "1:x", TELEGRAM_CHAT_ID: "42" }),
+      null,
+    );
+  }
+  assert.equal(phoneSetupMissing("scan", {}), null, "on your own machine the desk runs without them");
+  assert.equal(phoneSetupMissing("status", ci), null);
+});
+
+test("the morning list is marked done only after it went", async () => {
+  const ledger = new Ledger(":memory:");
+  const now = new Date("2024-07-01T12:38:00Z");
+  assert.equal(
+    await sendMorningList(ledger, "digest:2024-07-01", now, async () => {
+      throw new Error("could not reach Telegram (TypeError)");
+    }),
+    false,
+  );
+  assert.equal(ledger.getState("digest:2024-07-01"), null, "the next run sends it again");
+  assert.equal(await sendMorningList(ledger, "digest:2024-07-01", now, async () => 1), true);
+  assert.equal(ledger.getState("digest:2024-07-01"), now.toISOString());
+  ledger.close();
+});
+
+/** A quick-tap bot whose every look fails with `status`, or a dropped connection when null. */
+function failingBot(status: number | null) {
+  let looks = 0;
+  const bot = new Telegram(
+    "1:x",
+    async (url: string) => {
+      checkAlertRequest(url);
+      looks++;
+      if (status === null) throw new TypeError("fetch failed");
+      return new Response(JSON.stringify({ ok: false, description: `error ${status}` }), { status });
+    },
+    async () => undefined,
+  );
+  return { bot, looks: () => looks };
+}
+
+test("quick taps give up at once on a bad token, and exit with an error", async () => {
+  for (const status of [401, 403]) {
+    const { bot, looks } = failingBot(status);
+    let t = 0;
+    await assert.rejects(
+      answerTapsQuickly({
+        bot,
+        chatId: "42",
+        until: new Date(1e7),
+        now: () => new Date(t),
+        sleep: async (ms) => {
+          t += ms;
+        },
+      }),
+      (e: Error) => e instanceof TelegramError && /stopped/i.test(e.message),
+    );
+    assert.equal(looks(), 1, `${status}: no second look`);
+  }
+});
+
+test("quick taps give up after a few failed looks in a row", async () => {
+  const { bot } = failingBot(null);
+  let t = 0;
+  let naps = 0;
+  await assert.rejects(
+    answerTapsQuickly({
+      bot,
+      chatId: "42",
+      until: new Date(1e9),
+      now: () => new Date(t),
+      sleep: async (ms) => {
+        naps++;
+        t += ms;
+      },
+    }),
+    new RegExp(`${QUICK_MAX_FAILURES} failed looks in a row`),
+  );
+  assert.equal(naps, QUICK_MAX_FAILURES - 1, "waited between looks, then stopped");
+});
+
+test("a tap that fails is counted, with its reason, and the rest still count", async () => {
+  const ledger = new Ledger(":memory:");
+  const queue: TgUpdate[] = [];
+  let id = 100;
+  const bot = new Telegram("1:x", async (url: string, init?: AlertInit) => {
+    const method = checkAlertRequest(url, init?.method).pathname.split("/").at(-1);
+    if (method === "editMessageReplyMarkup")
+      return new Response(
+        JSON.stringify({ ok: false, description: "Bad Request: message to edit not found" }),
+        {
+          status: 400,
+        },
+      );
+    const result = method === "getUpdates" ? queue.splice(0) : { message_id: id++ };
+    return new Response(JSON.stringify({ ok: true, result }));
+  });
+  const desk: ButtonDesk = { ledger, bot, chatId: "42" };
+  await sendAlert(desk, "alert:2026-12-14:AAPL:rico@1", "BUY AAPL");
+  queue.push(
+    {
+      update_id: 1,
+      callback_query: {
+        id: "t1",
+        from: { id: 42 },
+        data: "take",
+        message: { message_id: 100, chat: { id: 42, type: "private" } },
+      },
+    },
+    { update_id: 2, message: { message_id: 7, chat: { id: 42, type: "private" }, text: "/help" } },
+  );
+  const lines = await handleUpdates(desk);
+  const failed = tapFailures(lines);
+  assert.equal(failed.length, 1);
+  assert.match(failed[0] ?? "", /^tap failed: .*message to edit not found/);
+  assert.equal(lines.length - failed.length, 1, "the /help reply still counted");
+  ledger.close();
+});

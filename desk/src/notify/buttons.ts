@@ -152,6 +152,13 @@ export async function sendAlerts(
   return { sent, errors };
 }
 
+/** How a tap or reply that failed starts its line in handleUpdates' log. */
+export const TAP_FAILED = "tap failed: ";
+
+/** How many of handleUpdates' lines are failures. */
+export const tapFailures = (lines: readonly string[]): string[] =>
+  lines.filter((l) => l.startsWith(TAP_FAILED));
+
 /**
  * Reads waiting taps and replies once, waiting up to `timeout` seconds for the first, and handles them.
  * Returns one line per thing that happened. The read position is saved after each update, so nothing
@@ -166,7 +173,7 @@ export async function handleUpdates(desk: ButtonDesk, timeout = 0): Promise<stri
       const line = await handleUpdate(desk, u);
       if (line) log.push(line);
     } catch (error) {
-      log.push(`telegram: ${(error as Error).message}`);
+      log.push(`${TAP_FAILED}${(error as Error).message}`);
     }
     desk.ledger.setState(OFFSET_KEY, String(u.update_id + 1));
   }
