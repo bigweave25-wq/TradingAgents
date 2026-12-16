@@ -60,6 +60,8 @@ class Day:
     warned_still_open: bool = field(default=False)
     # Why no new tickets are sent today (a mismatch found at startup), or None.
     hold: str | None = None
+    # `run --repull`: fetches a newer morning ledger from GitHub; called each pass until place_from_ny.
+    repull: Callable[[], None] | None = None
 
     @property
     def mode(self) -> str:
@@ -79,6 +81,9 @@ class Day:
                               send=self.send, kill=self.kill(), notify=self.notify, alert=self.alert,
                               hold=self.hold):
             self.say(line, stamp)
+
+    def before_placing(self) -> bool:
+        return self.clock().astimezone(NY).time() < hhmm(self.settings["times"]["place_from_ny"])
 
     def reload_tickets(self) -> None:
         self.tickets[:] = self.load_tickets()
@@ -131,6 +136,8 @@ class Day:
             if self.phone is not None:
                 guarded(self.phone_commands, "phone command", self.alert)
             guarded(self.flatten_request, "flatten request", self.alert)
+            if self.repull is not None and self.before_placing():
+                guarded(self.repull, "pulling a newer ledger", self.alert)
             guarded(self.reload_tickets, "reading tickets", self.alert)
             guarded(self.one_pass, "pass", self.alert)
             code = guarded(self.end_of_day, "end-of-day check", self.alert)

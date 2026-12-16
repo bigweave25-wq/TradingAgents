@@ -53,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--settings", default=None, help="settings file (default: desk/broker/settings.json)")
     ap.add_argument("--every", type=int, default=60, help="seconds between cycles for `run` (default 60)")
     ap.add_argument("--all-sessions", action="store_true", help="`flatten`: also tickets from earlier days")
+    ap.add_argument("--repull", action="store_true",
+                    help="`run`: fetch a newer morning ledger from GitHub if one appears before place_from_ny")
     ap.add_argument("--wait-until", default=None, help="`pull`: keep retrying until this New York time, e.g. 09:25")
     args = ap.parse_args(argv)
 
@@ -173,6 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         from .commands import from_env
 
         day.phone = from_env(env) if args.send else None
+        if args.repull:
+            day.repull = _repull(settings, env, session)
         if day.phone:
             day.phone.skip_backlog()
         notify(f"[{settings['mode'].upper()} IBKR] bridge started for {session}: {len(tickets)} ticket(s),"
@@ -240,7 +244,7 @@ def _pull(settings, env, session, wait_until) -> int:
     import time
 
     from .notify import telegram
-    from .pull import PullError, pull
+    from .pull import PullError, pull, scanned_today
 
     dest = settings.path("desk_db")
     while True:
@@ -253,10 +257,30 @@ def _pull(settings, env, session, wait_until) -> int:
                 print(f"{now:%H:%M} ET  not yet: {e}. Retrying in 2 minutes.")
                 time.sleep(120)
                 continue
+            if dest.exists() and scanned_today(dest, session):
+                # A restart later in the day: the morning ledger is already here, so keep managing the day.
+                print(f"Could not pull again ({e}); using today's morning ledger already on disk.")
+                return 0
             print(f"PULL FAILED: {e}")
             if settings["telegram"]:
                 telegram(env)(f"[{settings['mode'].upper()} IBKR] no trading today: could not get today's desk ledger ({e}).")
             return EXIT_NO_LEDGER
+
+
+def _repull(settings, env, session):
+    """For `run --repull`: fetch a newer morning ledger if one appears before `place_from_ny`."""
+    from .pull import PullError, pull
+
+    def repull() -> None:
+        try:
+            line = pull(settings.path("desk_db"), env, session)
+        except PullError as e:
+            print(f"repull: {e}")
+            return
+        if not line.startswith("unchanged"):
+            print(f"repull: newer morning ledger: {line}")
+
+    return repull
 
 
 if __name__ == "__main__":

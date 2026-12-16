@@ -258,7 +258,7 @@ def test_pull_decrypts_the_desks_backup_and_refuses_a_stale_one(tmp_path, monkey
     db = src / "desk" / "data" / "desk.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE runs (id TEXT, kind TEXT, started_at TEXT, finished_at TEXT, note TEXT)")
-    con.execute("INSERT INTO runs VALUES ('r1', 'scan', '2026-12-16T12:09:00.000Z', '2026-12-16T12:11:00.000Z', '')")
+    con.execute("INSERT INTO runs VALUES ('r1', 'scan', '2026-12-16T13:09:00.000Z', '2026-12-16T13:11:00.000Z', '')")
     con.commit()
     con.close()
     original = db.read_bytes()
@@ -269,7 +269,9 @@ def test_pull_decrypts_the_desks_backup_and_refuses_a_stale_one(tmp_path, monkey
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("ledger.tar.gz.enc", enc)
-    listing = {"artifacts": [{"created_at": "2026-12-16T13:20:00Z", "expired": False, "archive_download_url": "zip-url"}]}
+    main = {"head_branch": "main"}
+    listing = {"artifacts": [{"created_at": "2026-12-16T13:20:00Z", "expired": False, "archive_download_url": "zip-url",
+                              "workflow_run": main}]}
     monkeypatch.setattr(P, "_get", lambda url, token, accept=None: buf.getvalue() if url == "zip-url" else json.dumps(listing).encode())
     env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "LEDGER_BACKUP_PASSPHRASE": "long phrase"}
     dest = tmp_path / "out" / "desk.db"
@@ -279,11 +281,72 @@ def test_pull_decrypts_the_desks_backup_and_refuses_a_stale_one(tmp_path, monkey
         P.pull(dest, env, "2026-12-17")
     # A backup made on the right day but before the scan (a 1 AM manual run) is refused too.
     listing["artifacts"][0]["created_at"] = "2026-12-17T06:29:00Z"
-    with pytest.raises(P.PullError, match="before today's morning scan"):
+    with pytest.raises(P.PullError, match="no morning scan from today"):
         P.pull(dest, env, "2026-12-17")
     listing["artifacts"][0]["created_at"] = "2026-12-16T13:20:00Z"
+    assert P.pull(dest, env, "2026-12-16").startswith("unchanged")  # the same artifact is not fetched again
+    P.marker(dest).unlink()
     with pytest.raises(P.PullError, match="does not match"):
         P.pull(dest, {**env, "LEDGER_BACKUP_PASSPHRASE": "wrong"}, "2026-12-16")
+    # An artifact from any other branch is never used, however new.
+    listing["artifacts"].insert(0, {**listing["artifacts"][0], "created_at": "2026-12-16T14:00:00Z",
+                                    "workflow_run": {"head_branch": "claude/some-branch"}})
+    assert P.backups("o/r", "t")[0]["created_at"] == "2026-12-16T13:20:00Z"
+    listing["artifacts"] = listing["artifacts"][:1]
+    with pytest.raises(P.PullError, match="main branch"):
+        P.backups("o/r", "t")
+
+
+def ledger_with_scan(path, started_utc):
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE runs (id TEXT, kind TEXT, started_at TEXT, finished_at TEXT, note TEXT)")
+    con.execute("INSERT INTO runs VALUES ('r1', 'scan', ?, ?, '')", (started_utc, started_utc))
+    con.commit()
+    con.close()
+    return path
+
+
+def test_only_a_morning_scan_counts(tmp_path):
+    from ibkr_bridge.pull import scanned_today
+
+    night = ledger_with_scan(tmp_path / "night.db", "2026-12-16T05:51:00.000Z")  # 00:51 ET, a stray cron
+    morning = ledger_with_scan(tmp_path / "morning.db", "2026-12-16T13:09:00.000Z")  # 08:09 ET
+    assert not scanned_today(night, "2026-12-16")
+    assert scanned_today(morning, "2026-12-16")
+    assert not scanned_today(morning, "2026-12-17")
+
+
+def test_a_failed_pull_after_a_restart_keeps_todays_morning_ledger(settings, monkeypatch):
+    from ibkr_bridge import __main__ as M
+    from ibkr_bridge import pull as P
+
+    def broken(*a, **k):
+        raise P.PullError("GitHub is down")
+
+    monkeypatch.setattr(P, "pull", broken)
+    settings.data["telegram"] = False
+    assert M._pull(settings, {}, "2026-12-16", None) == M.EXIT_NO_LEDGER
+    ledger_with_scan(settings.path("desk_db"), "2026-12-16T13:09:00.000Z")
+    assert M._pull(settings, {}, "2026-12-16", None) == 0
+
+
+def test_the_ledger_is_pulled_again_only_before_place_from_ny(settings, tickets):
+    from ibkr_bridge.cycle import Alerts
+    from ibkr_bridge.runner import EXIT_OK, Day
+
+    b = FakeBroker()
+    state = State(settings.path("state_db"))
+    clock = Steps([at(7, 50), at(7, 59), at(8, 0), at(15, 50)])
+    pulls = []
+    day = Day(b, state, settings, "DU1", SESSION, [], True, print, Alerts(print, "[P]"), kill=lambda: False,
+              load_tickets=lambda: [], clock=clock, repull=lambda: pulls.append(clock()))
+
+    def sleep(_):
+        clock.step()
+
+    assert day.run(sleep) == EXIT_OK
+    state.close()
+    assert pulls == [at(7, 50), at(7, 59)]
 
 
 def test_phone_commands_only_from_your_chat(monkeypatch):

@@ -5,4 +5,4 @@ set -euo pipefail
 cd "$(dirname "$0")/.."            # desk/broker
 source ../../.venv/bin/activate     # the virtualenv made in CLOUD.md
 python -m ibkr_bridge pull --wait-until 09:25
-exec python -m ibkr_bridge run --send
+exec python -m ibkr_bridge run --send --repull

@@ -130,7 +130,10 @@ order cancel it. `check` works at any time, even while the bridge runs.
 The desk's own kill switch (`npm run desk -- kill`, or the Telegram button) also stops the bridge, from
 the next morning's ledger. A tap during the day reaches the server only through `/stop`.
 
-If the morning scan fails or is late past 9:25, the bridge trades nothing that day and tells you why.
+If the morning scan fails or is late past 9:25, the bridge trades nothing that day and tells you why. Only a
+ledger from the main branch with a scan started after 7:30 AM ET that day counts, so a scan GitHub fires in
+the night is never traded. If the bridge restarts later in the day and GitHub is down, it keeps using the
+morning ledger it already has.
 
 If the bridge crashes, systemd starts it again after a minute (at most 5 times in 30 minutes). A restart never
 sends a ticket twice: each ticket is written down before it is sent, and IBKR is asked for the ticket's
