@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { OutcomeStatus } from "../src/core/types.ts";
-import { appFeed, appStatus, lessonOf, MIN_GRADED_FOR_STATS, writeAppSite } from "../src/report/app.ts";
+import {
+  appBuildHash,
+  appFeed,
+  appStatus,
+  lessonOf,
+  MIN_GRADED_FOR_STATS,
+  writeAppSite,
+} from "../src/report/app.ts";
 import { CONFIG, series } from "./helpers.ts";
 
 const SPY = series(40, (i) => 500 + i, "2024-07-01");
@@ -150,6 +157,21 @@ test("the app keeps taps and pass notes out, and ships with every file it needs"
   const json = readFileSync(join(site, "app", "app.json"), "utf8");
   assert.doesNotMatch(json, /dentist|passed|paper traded|chat_?id/i);
   assert.ok(json.includes("AAA"));
+});
+
+test("each build stamps a hash of the app's files into the offline cache name, so phones update", () => {
+  const site = mkdtempSync(join(tmpdir(), "app-"));
+  writeAppSite(site, build(new Ledger(":memory:")));
+  const sw = readFileSync(join(site, "app", "sw.js"), "utf8");
+  assert.match(sw, new RegExp(`const CACHE = "desk-app-${appBuildHash()}"`));
+  assert.doesNotMatch(sw, /desk-app-v1/);
+  // A change to any app file changes the name.
+  const copy = mkdtempSync(join(tmpdir(), "appsrc-"));
+  const src = join(import.meta.dirname, "..", "app");
+  for (const name of readdirSync(src)) writeFileSync(join(copy, name), readFileSync(join(src, name)));
+  const before = appBuildHash(copy);
+  writeFileSync(join(copy, "app.js"), `${readFileSync(join(copy, "app.js"), "utf8")}\n// new build\n`);
+  assert.notEqual(appBuildHash(copy), before);
 });
 
 test("the app's own code reads only its own data and cannot trade", () => {

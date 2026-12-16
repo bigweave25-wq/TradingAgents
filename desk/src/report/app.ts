@@ -3,6 +3,7 @@ import type { MonthCard } from "./monthCard.ts";
 // installable web app in desk/app/. The repository is public, so this holds only what the desk computes
 // from market data: no taps, pass notes, chat IDs, real fills or keys. Paper only; nothing is ordered.
 
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -376,11 +377,22 @@ export function lessonOf(graded: readonly GradedRow[]): string | null {
 
 const APP_DIR = join(DESK_ROOT, "app");
 
+/** A short hash of the app's own files: it changes whenever any of them does. */
+export function appBuildHash(dir = APP_DIR): string {
+  const hash = createHash("sha256");
+  for (const name of readdirSync(dir).sort()) hash.update(name).update(readFileSync(join(dir, name)));
+  return hash.digest("hex").slice(0, 12);
+}
+
 /** Copies the app's files into `<site>/app/`, draws its PNG icons and writes its app.json. */
 export function writeAppSite(site: string, feed: AppFeed): void {
   const out = join(site, "app");
   mkdirSync(out, { recursive: true });
   for (const name of readdirSync(APP_DIR)) copyFileSync(join(APP_DIR, name), join(out, name));
+  // Phones keep the app's files until the service worker changes. A hash of the files in its cache
+  // name makes it change with every new build, so phones pick up the new app.
+  const sw = readFileSync(join(APP_DIR, "sw.js"), "utf8");
+  writeFileSync(join(out, "sw.js"), sw.replace(/desk-app-v1/, `desk-app-${appBuildHash()}`));
   const require = createRequire(import.meta.url);
   const { Resvg } = require("@resvg/resvg-js") as typeof import("@resvg/resvg-js");
   const svg = readFileSync(join(APP_DIR, "icon.svg"), "utf8");
