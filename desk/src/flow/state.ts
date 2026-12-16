@@ -132,6 +132,16 @@ export function deskState(
   };
 }
 
+/**
+ * Why nothing may go to the phone right now, or null: the kill switch, or the drawdown halt. Both stay
+ * until "resume". While either is on, no held alert, no retry and no watch-list ping is sent.
+ */
+export function phoneStop(ledger: Ledger): string | null {
+  if (ledger.getState("kill_switch") === "on") return "the kill switch is on";
+  if (ledger.getState("halted") === "on") return "the desk is halted after a drawdown";
+  return null;
+}
+
 /** The calendar's blackout, plus SEC-estimated report dates for stocks the calendar doesn't cover. */
 function withEstimates(known: Map<string, string>, session: string, today: string): Map<string, string> {
   if (!session) return known;

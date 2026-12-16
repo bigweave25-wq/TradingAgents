@@ -122,3 +122,30 @@ export const watchPingsOn = (ledger: Ledger, date: string): number =>
 export function countWatchPing(ledger: Ledger, date: string): void {
   ledger.setState(sentKey(date), String(watchPingsOn(ledger, date) + 1));
 }
+
+/**
+ * Quiet hours for watch pings, in the desk's time zone: from 8:00 PM to 6:00 AM a ping waits for the
+ * morning list instead of waking you.
+ */
+export const QUIET_HOURS = { from: "20:00", to: "06:00" } as const;
+
+const QUIET = "watch:quiet";
+
+/** True when `hhmm` (desk time, "HH:MM") falls in quiet hours. */
+export const isQuietTime = (hhmm: string): boolean => hhmm >= QUIET_HOURS.from || hhmm < QUIET_HOURS.to;
+
+/** Watch moves found in quiet hours, one line each, waiting for the morning list. */
+export const quietPings = (ledger: Ledger): string[] =>
+  Object.values(readJson<Record<string, string>>(ledger, QUIET, {}));
+
+/** Keeps a quiet-hours watch move for the morning list; a later move of the same stock replaces it. */
+export function holdQuietPing(ledger: Ledger, symbol: string, line: string): void {
+  writeJson(ledger, QUIET, { ...readJson<Record<string, string>>(ledger, QUIET, {}), [symbol]: line });
+}
+
+/** The waiting quiet-hours moves, cleared: call once they are on the phone (or dropped by a stop). */
+export function takeQuietPings(ledger: Ledger): string[] {
+  const lines = quietPings(ledger);
+  if (lines.length) ledger.setState(QUIET, "{}");
+  return lines;
+}

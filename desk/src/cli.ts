@@ -121,12 +121,13 @@ import {
   scoreIsRough,
 } from "./flow/scoring.ts";
 import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
-import { deskState } from "./flow/state.ts";
+import { deskState, phoneStop } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
 import { isEligible, pickTop, saveTopPick, topPickLines, topPicks, topRecord } from "./flow/topPick.ts";
 import { saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
+import { quietPings, takeQuietPings } from "./flow/watchList.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
 import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
@@ -613,6 +614,18 @@ async function deliver(
   now: Date = new Date(),
 ): Promise<void> {
   const plan = morningDelivery(ledger, config, fresh, now);
+  if (plan.stopped) {
+    // The kill switch or the drawdown halt: nothing goes, and what was waiting never goes.
+    takeQuietPings(ledger);
+    console.log(
+      `Nothing sent to the phone: ${plan.stopped}.${plan.suppressed ? ` ${plan.suppressed} waiting alert${plan.suppressed === 1 ? " was" : "s were"} dropped for good.` : ""}`,
+    );
+    return;
+  }
+  if (plan.stale)
+    console.log(
+      `Dropped ${plan.stale} held alert${plan.stale === 1 ? "" : "s"}: too late to enter today, so the prices were stale.`,
+    );
   if (plan.hold) {
     if (fresh.length)
       console.log(
@@ -669,7 +682,8 @@ async function deliver(
       console.error(`  morning list: no top pick (${(error as Error).message})`);
     }
     try {
-      const header = digestText(ledger, config, alerts, now, top);
+      const header = digestText(ledger, config, alerts, now, top, plan.stale);
+      const moves = quietPings(ledger);
       const econ = econDay(today, config);
       const note = econCoverageNote(today);
       if (note) console.log(note);
@@ -677,9 +691,11 @@ async function deliver(
         ...(econ ? [econLine(econ)] : []),
         ...morningContextLines(await morningContext(ledger, config, alerts, now)),
         ...(sectors ? [sectorLine(sectors)] : []),
+        ...(moves.length ? [`WATCH LIST (moved overnight): ${moves.join("; ")}.`] : []),
       ];
       await desk.bot.send(desk.chatId, [header, ...extra].join("\n"));
       console.log(`Sent the morning list (${alerts.length} ideas).`);
+      if (moves.length) takeQuietPings(ledger);
     } catch (error) {
       // The alerts still go out below, each on its own: a failed list must not hold them back.
       console.error(`  telegram: morning list not sent: ${(error as Error).message}`);
@@ -956,7 +972,8 @@ async function runExitCues(
 
 /** The opening check on the top pick, once a day just before the open. Never fails the run. */
 async function runOpeningCheck(ledger: Ledger, desk: ButtonDesk | null, keys: AlpacaKeys): Promise<void> {
-  if (!desk) return;
+  // It says where to buy: not while the kill switch or the drawdown halt is on.
+  if (!desk || phoneStop(ledger)) return;
   try {
     const done = await openingCheck(ledger, {
       preMarket: (symbols, date) => alpacaPreMarket(keys, symbols, date),
@@ -1744,16 +1761,22 @@ async function stockChecks(ledger: Ledger, config: DeskConfig, desk: ButtonDesk 
           }
         : null,
     });
-    const total = run.answered.length + run.failed.length + run.pinged.length + run.held.length;
+    const total =
+      run.answered.length +
+      run.failed.length +
+      run.pinged.length +
+      run.held.length +
+      run.quiet.length +
+      run.stopped.length;
     if (total === 0) return;
     // Actions logs are public: there, say how many and nothing about which stocks.
     if (process.env.GITHUB_ACTIONS)
       console.log(
-        `Stock checks: ${run.answered.length} answered, ${run.failed.length} failed, ${run.pinged.length} watch pings, ${run.held.length} held.`,
+        `Stock checks: ${run.answered.length} answered, ${run.failed.length} failed, ${run.pinged.length} watch pings, ${run.held.length} held by the limit, ${run.quiet.length} kept for the morning list, ${run.stopped.length} stopped by the kill switch.`,
       );
     else
       console.log(
-        `Stock checks: answered ${run.answered.join(" ") || "none"}; failed ${run.failed.join(" ") || "none"}; pinged ${run.pinged.join(" ") || "none"}; held by the limit ${run.held.join(" ") || "none"}.`,
+        `Stock checks: answered ${run.answered.join(" ") || "none"}; failed ${run.failed.join(" ") || "none"}; pinged ${run.pinged.join(" ") || "none"}; held by the limit ${run.held.join(" ") || "none"}; kept for the morning list ${run.quiet.join(" ") || "none"}; stopped ${run.stopped.join(" ") || "none"}.`,
       );
   } catch (error) {
     console.error(`  stock checks: ${(error as Error).message}`);
