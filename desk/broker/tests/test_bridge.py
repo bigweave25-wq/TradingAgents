@@ -868,7 +868,7 @@ def run_the_watchdog(settings, b, *, send=True):
         ids.append((client_id, readonly))
         return b
 
-    code = run_watchdog(settings, state, lambda br: "DU1", connect, sent.append, send=send)
+    code = run_watchdog(settings, state, SESSION, lambda br: "DU1", connect, sent.append, send=send)
     state.close()
     return code, ids, sent
 
@@ -878,7 +878,7 @@ def test_the_watchdog_warns_and_closes_what_the_bridge_left_open(settings, ticke
     code, ids, sent = run_the_watchdog(settings, b)
     assert code == 0
     assert ids == [(20, True), (17, False)]  # reads on its own id, acts on the bridge's id (the bridge is down)
-    assert any("WATCHDOG" in m and "AAPL: +25 shares" in m for m in sent)
+    assert any("WATCHDOG" in m and "AAPL: the account holds +25 shares" in m for m in sent)
     assert b.closed == [("AAPL", "SELL", 25)]
     assert rows(settings)["AAPL"]["status"] == "flat"
 
@@ -915,6 +915,27 @@ def test_the_running_bridge_flattens_on_request(settings, tickets):
     state.close()
     assert b.closed == [("AAPL", "SELL", 25)]
     assert not (settings.root / "FLATTEN").exists() and (settings.root / "STOP").exists()
+
+
+def test_the_watchdog_sees_a_position_without_seeing_the_bridges_fills(settings, tickets):
+    """On its own client id IBKR shows the watchdog no fills of the bridge's: the ledger and the account's
+    positions still give the open trade away."""
+    b = watchdog_world(settings, tickets)
+    saved, b.fill_rows = b.fill_rows, {}
+    b.orders.clear()  # the stops were cancelled by hand: only the position is left
+    from ibkr_bridge.watchdog import run_watchdog
+
+    sent = []
+    state = State(settings.path("state_db"))
+
+    def connect(client_id, readonly):
+        b.fill_rows = {} if readonly else saved  # the bridge's own id sees its fills again
+        return b
+
+    run_watchdog(settings, state, SESSION, lambda br: "DU1", connect, sent.append, send=True)
+    state.close()
+    assert any("AAPL: the account holds +25" in m for m in sent)
+    assert b.closed == [("AAPL", "SELL", 25)]
 
 
 def test_the_watchdog_is_quiet_when_all_is_flat(settings, tickets):

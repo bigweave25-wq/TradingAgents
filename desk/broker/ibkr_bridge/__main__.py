@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "watchdog":
-        return _watchdog(settings, env, args.send)
+        return _watchdog(settings, env, session, args.send)
 
     try:
         tickets, problems = _tickets(settings, session)
@@ -235,7 +235,7 @@ def _client_id(settings, command: str, send: bool) -> int:
     return ids["run"]
 
 
-def _watchdog(settings, env, send: bool) -> int:
+def _watchdog(settings, env, session: str, send: bool) -> int:
     from .ib import IbBroker
     from .notify import telegram
 
@@ -249,7 +249,7 @@ def _watchdog(settings, env, send: bool) -> int:
 
     state = State(settings.path("state_db"))
     try:
-        return run_watchdog(settings, state, account_of, connect, notify, send=send)
+        return run_watchdog(settings, state, session, account_of, connect, notify, send=send)
     except Refusal as e:
         print(f"REFUSED: {e}")
         return EXIT_REFUSED

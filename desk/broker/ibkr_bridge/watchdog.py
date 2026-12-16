@@ -1,12 +1,16 @@
 """The out-by watchdog: `python -m ibkr_bridge watchdog --send`, run by its own systemd timer at 15:50 ET.
 
-It does not trust the bridge to be alive. It connects on its own client id, reads IBKR directly (today's
-fills and open orders under the bridge's order references), and if anything is still open:
+It does not trust the bridge to be alive. It connects on its own client id and looks at IBKR directly:
+the bridge's open orders (IBKR shows those to every client), the account's positions, and today's bridge
+tickets, from IBKR's order references and from the bridge's ledger (IBKR shows a client the fills of
+other clients only when it is the gateway's Master API client, so the ledger tells it which stocks the
+bridge traded today). If any of those stocks is still held, or a bridge order is still live:
 - it sends a Telegram warning naming each ticket;
-- with `"watchdog": {"flatten": true}` (the default) and --send, it gets the shares closed. IBKR lets only
-  the client id that placed an order cancel it, so: when the bridge is still running, the watchdog leaves a
-  FLATTEN file that the bridge acts on within a minute; when the bridge is not running, the watchdog takes
-  the bridge's lock and client id and closes each ticket itself (cancel, wait, close the ticket's own shares).
+- with `"watchdog": {"flatten": true}` (the default) and --send, it gets the ticket's own shares closed.
+  IBKR lets only the client id that placed an order cancel it, so: when the bridge is still running, the
+  watchdog leaves a FLATTEN file that the bridge acts on within a minute; when the bridge is not running,
+  the watchdog takes the bridge's lock and client id and closes each ticket itself (cancel, wait, close
+  exactly the shares the ticket's own fills hold, never other shares in the same stock).
 """
 
 from __future__ import annotations
@@ -15,7 +19,7 @@ from dataclasses import dataclass
 
 from .close import close_ticket
 from .lock import AlreadyRunning, single_bridge
-from .model import AtIbkr, of_ticket, shares_held
+from .model import AtIbkr, of_ticket, parse_ref, shares_held
 
 FLATTEN_FILE = "FLATTEN"
 
@@ -24,34 +28,40 @@ FLATTEN_FILE = "FLATTEN"
 class StillOpen:
     ticket_id: str
     symbol: str
-    shares: float  # the ticket's own shares, signed
-    orders: int  # live orders under its reference
+    shares: float  # the ticket's own shares from the fills this client can see, signed
+    held: float  # what the account holds in the symbol, signed
+    orders: int  # live orders under the ticket's reference
 
     def describe(self) -> str:
-        held = f"{self.shares:+g} shares" if self.shares else "no shares"
-        return f"{self.symbol}: {held}, {self.orders} live order(s) (ticket {self.ticket_id})"
+        return (f"{self.symbol}: the account holds {self.held:+g} shares, {self.orders} live bridge order(s)"
+                f" (ticket {self.ticket_id})")
 
 
-def still_open(at_ibkr: AtIbkr) -> list[StillOpen]:
-    """Today's bridge tickets that hold shares or have a live order at IBKR."""
+def still_open(at_ibkr: AtIbkr, holdings: dict[str, float], today: dict[str, str]) -> list[StillOpen]:
+    """Today's bridge tickets whose stock is still held, or that still have a live order. `today` maps the
+    ledger's ticket ids for today to their symbols."""
+    symbols = dict(today)
+    for x in [*at_ibkr.orders, *at_ibkr.fills]:
+        parsed = parse_ref(x.ref)
+        if parsed and x.symbol:
+            symbols.setdefault(parsed[0], x.symbol)
     out = []
-    for tid in sorted(at_ibkr.ticket_ids()):
-        fills = of_ticket(at_ibkr.fills, tid)
+    for tid, symbol in sorted(symbols.items()):
         orders = [o for o in of_ticket(at_ibkr.orders, tid) if o.live]
-        shares = shares_held(fills)
-        if shares or orders:
-            symbol = next((x.symbol for x in [*fills, *orders] if x.symbol), "?")
-            out.append(StillOpen(tid, symbol, shares, len(orders)))
+        held = holdings.get(symbol, 0.0)
+        if held or orders:
+            out.append(StillOpen(tid, symbol, shares_held(of_ticket(at_ibkr.fills, tid)), held, len(orders)))
     return out
 
 
-def run_watchdog(settings, state, account_of, connect, notify, *, send: bool) -> int:
+def run_watchdog(settings, state, session, account_of, connect, notify, *, send: bool) -> int:
     """`connect(client_id, readonly)` returns a broker; `account_of(broker)` the checked account."""
     mode = settings["mode"].upper()
     ids = settings.client_ids()
+    today = {r["ticket_id"]: r["symbol"] for r in state.rows(session) if r["status"] != "skipped"}
     reader = connect(ids["watchdog"], True)
     try:
-        open_now = still_open(AtIbkr.read(reader))
+        open_now = still_open(AtIbkr.read(reader), reader.holdings(account_of(reader)), today)
     finally:
         reader.close_connection()
     if not open_now:
@@ -88,8 +98,12 @@ def close_all(settings, state, open_now: list[StillOpen], broker, account_of, no
         account = account_of(broker)
         for x in open_now:
             closing = close_ticket(broker, x.ticket_id, x.symbol, account)
-            print(f"  {closing.describe(x.symbol)}")
-            notify(f"[{mode} IBKR] WATCHDOG: {closing.describe(x.symbol)}")
+            said = closing.describe(x.symbol)
+            if closing.status == "flat" and x.held:
+                said = (f"{x.symbol}: the bridge's own fills hold none of the {x.held:+g} shares in the account,"
+                        " so the watchdog did not close them. Check IBKR.")
+            print(f"  {said}")
+            notify(f"[{mode} IBKR] WATCHDOG: {said}")
             if closing.status == "refused":
                 state.log("mismatch", closing.describe(x.symbol), x.ticket_id)
             elif state.row(x.ticket_id) is not None:
