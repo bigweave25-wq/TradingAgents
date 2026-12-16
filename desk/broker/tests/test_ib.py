@@ -1,0 +1,70 @@
+"""The IBKR side, with real ib_async objects and a stand-in for the connection (no TWS needed)."""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+ib_async = pytest.importorskip("ib_async")
+from ib_async import CommissionReport, Execution, Fill, Position, Stock  # noqa: E402
+
+from ibkr_bridge.cycle import tally  # noqa: E402
+from ibkr_bridge.ib import IbBroker  # noqa: E402
+
+TID = "ticket:2026-12-15:AAPL:rico-breakout-long@abc"
+
+
+def fill(ref, side, shares, price, commission):
+    execution = Execution(execId=ref, side=side, shares=shares, price=price, orderRef=ref)
+    report = None if commission == "none" else CommissionReport(execId=ref, commissionAndFees=commission)
+    return Fill(Stock("AAPL", "SMART", "USD"), execution, report, datetime.now(timezone.utc))
+
+
+class StubIB:
+    """Answers the calls IbBroker makes, the way ib_async 3.1 does: Decimal numbers, None for missing ones."""
+
+    def __init__(self, fills=(), positions=()):
+        self._fills = list(fills)
+        self._positions = list(positions)
+
+    def reqExecutions(self, _filter=None):
+        return self._fills
+
+    def positions(self, _account=""):
+        return self._positions
+
+    def isConnected(self):
+        return True
+
+    def sleep(self, _s=0):
+        return True
+
+
+def test_real_ib_async_fills_with_decimals_and_missing_commission():
+    fills = [
+        fill(f"{TID}|e1", "BOT", Decimal("12"), Decimal("100.2"), "none"),  # commission report not in yet
+        fill(f"{TID}|e2", "BOT", Decimal("13"), Decimal("100.3"), Decimal("1.05")),
+        fill(f"{TID}|t1", "SLD", Decimal("12"), Decimal("104.9"), None),  # report in, number missing
+        fill(f"{TID}|s2", "SLD", None, None, Decimal("1.00")),  # a bare execution with no size yet
+        fill("someone-else|e1", "BOT", Decimal("5"), Decimal("1"), Decimal("1")),
+    ]
+    broker = IbBroker.attach(StubIB(fills=fills))
+    rows = broker.fills(TID)
+    assert [r.ref.split("|")[1] for r in rows] == ["e1", "e2", "t1", "s2"]
+    assert all(isinstance(x, float) for r in rows for x in (r.shares, r.price, r.commission))
+    t = tally(rows, long=True)
+    assert t.entry_qty == 25 and t.exit_qty == 12
+    assert isinstance(t.pnl, float)
+
+
+def test_position_with_decimal_and_none():
+    aapl = Stock("AAPL", "SMART", "USD")
+    broker = IbBroker.attach(StubIB(positions=[Position("DU1", aapl, Decimal("25"), Decimal("100.2")),
+                                               Position("DU1", aapl, None, None)]))
+    assert broker.position("AAPL", "DU1") == 25.0

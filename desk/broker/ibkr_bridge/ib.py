@@ -14,6 +14,26 @@ from .orders import Bracket
 from .tickets import Ticket
 
 
+def num(value, default: float | None = 0.0) -> float | None:
+    """A plain float from an ib_async number. ib_async 3.x gives money and share counts as Decimal, and None
+    when IBKR has not sent the value yet; plain float math on those raises TypeError."""
+    if value is None:
+        return default
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return default
+    return out if out == out else default  # NaN counts as missing
+
+
+def commission_of(fill) -> float:
+    """The fill's commission and fees, 0 until IBKR's commission report arrives."""
+    report = fill.commissionReport
+    value = num(report.commissionAndFees if report is not None else None)
+    # IBKR has also used a huge number for "not reported yet".
+    return value if 0 <= value < 1e6 else 0.0
+
+
 class IbBroker:
     def __init__(self, host: str, port: int, client_id: int, *, readonly: bool):
         self.ib = IB()
@@ -21,6 +41,15 @@ class IbBroker:
         # Read-only when not sending: then even a bug cannot place an order.
         self.ib.connect(**self._args)
         self._contracts: dict[str, Stock] = {}
+
+    @classmethod
+    def attach(cls, ib) -> "IbBroker":
+        """An IbBroker over an existing connection (or a test stand-in), without connecting."""
+        broker = cls.__new__(cls)
+        broker.ib = ib
+        broker._args = {}
+        broker._contracts = {}
+        return broker
 
     def ensure_connected(self, tries: int = 3) -> bool:
         """Reconnects after TWS or IB Gateway restarts or drops the socket. Orders already at IBKR are not
@@ -48,14 +77,14 @@ class IbBroker:
 
     def positions_text(self, account: str) -> list[str]:
         return [
-            f"{p.contract.symbol} {p.position:g} @ {p.avgCost:.2f}"
+            f"{p.contract.symbol} {num(p.position):g} @ {num(p.avgCost):.2f}"
             for p in self.ib.positions(account)
-            if p.position
+            if num(p.position)
         ]
 
     def open_orders_text(self) -> list[str]:
         return [
-            f"{t.contract.symbol} {t.order.action} {t.order.totalQuantity:g} {t.order.orderType}"
+            f"{t.contract.symbol} {t.order.action} {num(t.order.totalQuantity):g} {t.order.orderType}"
             f" ref={t.order.orderRef or '-'} {t.orderStatus.status}"
             for t in self.ib.reqAllOpenOrders()
         ]
@@ -74,15 +103,12 @@ class IbBroker:
         for f in self.ib.reqExecutions(ExecutionFilter()):
             r = f.execution.orderRef or ""
             if r.startswith(ticket_id + "|"):
-                commission = f.commissionReport.commission if f.commissionReport else 0.0
-                # IBKR sends a huge number for "not reported yet"
-                commission = commission if 0 <= commission < 1e6 else 0.0
-                out.append(FillRow(r, "BUY" if f.execution.side == "BOT" else "SELL",
-                                   float(f.execution.shares), float(f.execution.price), commission))
+                side = "BUY" if f.execution.side == "BOT" else "SELL"
+                out.append(FillRow(r, side, num(f.execution.shares), num(f.execution.price), commission_of(f)))
         return out
 
     def position(self, symbol: str, account: str) -> float:
-        return float(sum(p.position for p in self.ib.positions(account) if p.contract.symbol == symbol))
+        return sum(num(p.position) for p in self.ib.positions(account) if p.contract.symbol == symbol)
 
     def session_open(self, symbol: str, session: str) -> float | None:
         """Today's regular-session open, or None without market data (a paper account shares the live
@@ -93,7 +119,7 @@ class IbBroker:
         except Exception:
             return None
         if bars and str(bars[-1].date) == session:
-            return float(bars[-1].open)
+            return num(bars[-1].open, default=None)
         return None
 
     # --- writes --------------------------------------------------------------------------------------
