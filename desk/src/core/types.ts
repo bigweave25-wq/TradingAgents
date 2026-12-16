@@ -265,6 +265,12 @@ export interface DeskConfig {
   futures?: FuturesSettings;
   /** Cooldown after a stop and a pause after a losing streak (see risk/protections.ts). Optional. */
   protections?: { cooldownDays: number; streakPause: number };
+  /**
+   * Short ideas. With `enabled` false the Risk Desk turns every short down (recorded and graded, never
+   * alerted, never a ticket), in the stock, crypto and futures scans. `minAccount` is the real-money balance
+   * to reach before switching them back on; it is shown in the reason. Optional; shorts are on when absent.
+   */
+  shorts?: { enabled: boolean; minAccount?: number };
 }
 
 export interface FuturesSettings {

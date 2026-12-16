@@ -5,6 +5,7 @@ import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type CouncilRun, councilScan } from "../lab/council.ts";
+import { shortsOff } from "../risk/riskDesk.ts";
 import { holdsOf, type ReviewResult, review } from "./review.ts";
 
 export interface SideIdea {
@@ -175,7 +176,9 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     const perUnit = Math.abs(far - proposal.stop);
     const raw = perUnit > 0 ? Math.min(riskDollars / perUnit, maxValue / far) : 0;
     const quantity = cls.fractional ? Math.floor(raw * 1e6) / 1e6 : Math.floor(raw);
-    const send = budget > 0 && quantity > 0 && !symbolsToday.has(proposal.symbol) && !result.stopped;
+    const noShorts = proposal.side === "short" ? shortsOff(config) : null;
+    const send =
+      budget > 0 && quantity > 0 && !symbolsToday.has(proposal.symbol) && !result.stopped && !noShorts;
     ledger.addProposal(proposal, quantity, send ? "alerted" : "shadow");
     ledger.addVerdict({
       proposalId: proposal.id,
@@ -183,9 +186,11 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
       kind: "comment",
       reason: send
         ? `${cls.kind}, own record: ${quantity} at $${(quantity * perUnit).toFixed(2)} risk`
-        : quantity <= 0
-          ? `${cls.kind}: too small to size`
-          : `${cls.kind}: over today's budget, graded in shadow`,
+        : noShorts
+          ? `${cls.kind}: ${noShorts}, graded in shadow`
+          : quantity <= 0
+            ? `${cls.kind}: too small to size`
+            : `${cls.kind}: over today's budget, graded in shadow`,
     });
     if (!send) {
       result.logged++;

@@ -74,6 +74,15 @@ export interface RiskRuling {
 const pct = (x: number) => `${Number(x.toFixed(2))}%`;
 const money = (x: number) => `$${x.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
+/** Why short ideas are off (`shorts.enabled` false in desk.json), or null when they are allowed. */
+export function shortsOff(config: Pick<DeskConfig, "shorts">): string | null {
+  const s = config.shorts;
+  if (!s || s.enabled) return null;
+  return s.minAccount
+    ? `shorts are off until the real account holds ${money(s.minAccount)}`
+    : "shorts are off (desk.json shorts.enabled)";
+}
+
 /** Why the whole desk is watch-only right now, or null. Checked before any single trade. */
 export function deskStop(state: DeskState, config: DeskConfig): string | null {
   const r = config.risk;
@@ -112,6 +121,8 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays
   const riskPerShare = dir * (far - p.stop);
   const reward = dir * (p.target1 - far);
 
+  const noShorts = p.side === "short" ? shortsOff(config) : null;
+  if (noShorts) vetoes.push(noShorts);
   if (!(riskPerShare > 0)) vetoes.push("no valid stop beyond the entry");
   if (!config.outBy) vetoes.push("no out-by time");
   if (p.lastClose < r.minPrice) vetoes.push(`price ${money(p.lastClose)} is under ${money(r.minPrice)}`);

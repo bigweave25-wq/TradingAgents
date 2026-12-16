@@ -61,6 +61,12 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (!(Number.isInteger(ex.gateTrades) && ex.gateTrades > 0))
       fail('"execution.gateTrades" must be a whole number above 0');
   }
+  if (config.shorts !== undefined) {
+    if (typeof config.shorts.enabled !== "boolean") fail('"shorts.enabled" must be true or false');
+    const min = config.shorts.minAccount;
+    if (min !== undefined && !(typeof min === "number" && Number.isFinite(min) && min >= 0))
+      fail('"shorts.minAccount" must be zero or more');
+  }
   if (config.regime !== undefined) {
     if (!/^[A-Za-z.]+$/.test(config.regime.symbol ?? "")) fail('"regime.symbol" must be a ticker');
     if (!(Number.isInteger(config.regime.days) && config.regime.days >= 20))
