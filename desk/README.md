@@ -456,6 +456,19 @@ sell $196.00, out at $187.00. Why: ...`, then a link to that idea's card in the 
   (`<date>-<short-name>.json` with `date`, `change` (added, changed or removed), `what` and `why`), so pull
   requests made side by side never collide on it.
 
+## Your own rules, in plain English
+
+Text the bot a rule, for example `/rule buy when the close is above the 20-day high and volume is twice
+its 20-day average`. Each night's check (02:47 UTC, outside market hours) has the rule writer, one of the
+AI seats, turn it into a fixed, checked form: comparisons of prices, averages, highs and lows, RSI, ATR,
+volume and % change, at most six conditions, plus the side, hold, stop and first target. It is never code,
+and every field is checked before use. If the rule needs something daily prices can't show (news, earnings,
+intraday times), you get a reply saying so. The lab then tests it with its usual checks on large caps and
+small caps, and the result comes back by Telegram. A rule that passes joins the Saturday lab and the council
+like any library strategy; it never alerts just because you wrote it. `/rules` lists yours. Up to three wait
+at a time, two are tested a night, and the rules stay in the ledger, never in the public app. About 10
+calls a month at most; it is off without the AI key and stops when the month's AI budget is spent.
+
 ## Strategy lab and council
 
 The lab (`npm run desk -- lab`, and every Saturday at 03:23 UTC in Actions; a full retest runs once a

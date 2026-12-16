@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-16",
+  "change": "added",
+  "what": "Plain-English rules by Telegram: /rule queues a rule, the nightly check has the rule writer (a new AI seat) turn it into a checked rule form and the lab test it with its usual checks, and the result comes back by Telegram. Rules that pass join the Saturday lab and the council; /rules lists them.",
+  "why": "Big Weave wanted to try his own trading ideas without writing code, kept paper only until a rule passes the lab."
+}

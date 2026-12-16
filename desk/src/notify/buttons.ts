@@ -5,6 +5,7 @@
 
 import type { Ledger } from "../core/db.ts";
 import type { Alert } from "../core/types.ts";
+import { queueRule, RULES, rulesText } from "../flow/rules.ts";
 import { lastScores, parseTicker, queueAsk, unwatch, WATCH, watch, watchList } from "../flow/watchList.ts";
 import { realVsPaper, scorecardText } from "../report/scorecard.ts";
 import { alertButtons } from "./fancy.ts";
@@ -279,6 +280,8 @@ async function handleMessage(desk: ButtonDesk, m: TgMessage): Promise<string | n
   }
   const command = /^\/(ask|watch|unwatch|watchlist|help)(?:@\w+)?(?:\s+(.*))?$/i.exec(text);
   if (command) return stockCommand(desk, (command[1] as string).toLowerCase(), command[2] ?? "");
+  const rule = /^\/(rules?)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text);
+  if (rule) return ruleCommand(desk, (rule[1] as string).toLowerCase(), (rule[2] ?? "").trim());
   if (/^\/scorecard(@\w+)?$/i.test(text)) {
     await bot.send(chatId, scorecardText(realVsPaper(ledger.myFills(), ledger.tickets())));
     return "sent your real vs paper scorecard";
@@ -316,6 +319,8 @@ const HELP = [
   "/unwatch TSLA: stop watching it",
   "/watchlist: what you're watching",
   "/scorecard: your real fills against the paper trades",
+  "/rule buy when ...: a trading rule in plain words, tested by the lab tonight",
+  "/rules: the rules you've sent and how each did",
   "/kill: stop all alerts",
   "Answers come on the desk's next run: within 15 minutes in market hours, else the next morning scan.",
 ].join("\n");
@@ -325,6 +330,27 @@ const SENTENCE_WORDS = new Set(
     " ",
   ),
 );
+
+/** /rule <words>: queued for tonight's test. /rules: the list. Paper only. */
+async function ruleCommand(desk: ButtonDesk, name: string, rest: string): Promise<string | null> {
+  const { ledger, bot, chatId } = desk;
+  if (name === "rules" || !rest) {
+    await bot.send(chatId, rulesText(ledger));
+    return "sent your rules";
+  }
+  if (!queueRule(ledger, rest)) {
+    await bot.send(
+      chatId,
+      `${RULES.maxQueued} rules are already waiting. Send this one again after tonight's test.`,
+    );
+    return null;
+  }
+  await bot.send(
+    chatId,
+    "Got it. Tonight I'll turn that into a rule, test it on years of prices with the lab's usual checks, and send you the result here. It stays paper only either way.",
+  );
+  return "queued a rule";
+}
 
 /** /ask, /watch, /unwatch, /watchlist and /help: queued here, answered on the desk's next run. */
 async function stockCommand(desk: ButtonDesk, name: string, rest: string): Promise<string | null> {
