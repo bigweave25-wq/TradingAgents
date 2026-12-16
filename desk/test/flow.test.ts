@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { nextTradingDay } from "../src/core/calendar.ts";
 import { Ledger } from "../src/core/db.ts";
 import type { Bar } from "../src/core/types.ts";
 import { morningScan } from "../src/flow/morning.ts";
@@ -157,3 +158,28 @@ test("the replay plans only from earlier bars and keeps to the daily budget", ()
   }
   assert.ok([...perDay.values()].every((n) => n <= CONFIG.risk.maxAlertsPerDay));
 });
+
+test(
+  "a scan that GitHub starts late plans nothing for a session that is nearly over",
+  withDesk(async (ledger, dir) => {
+    const at = (iso: string) =>
+      morningScan({
+        ledger,
+        config: CONFIG,
+        recipes: RECIPES,
+        provider: fakeProvider(market()),
+        alertsDir: dir,
+        now: new Date(iso),
+      });
+    const target = nextTradingDay(market().get("UP1")?.at(-1)?.date ?? "");
+    // 1:30 PM MT on the session the plans are for: past the 1:15 PM last entry time.
+    const late = await at(`${target}T19:30:00Z`);
+    assert.match(late.tooLate ?? "", /last entry time for today \(1:15 PM MT\) has passed/);
+    assert.equal(late.alerts.length, 0);
+    assert.equal(ledger.proposals().length, 0, "nothing is even logged");
+    // Overnight (10:51 PM MT the night before) the same plans are made as at 6:08 AM.
+    const night = await at(`${target}T04:51:00Z`);
+    assert.equal(night.tooLate, undefined);
+    assert.equal(night.alerts.length, 3);
+  }),
+);

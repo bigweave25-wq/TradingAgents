@@ -3,8 +3,15 @@ import { join } from "node:path";
 import { type CaseAgainst, caseAgainst, caseLine, type IvanOptions } from "../agents/ivan.ts";
 import { ricoPropose } from "../agents/rico.ts";
 import { type Bucket, INTRADAY_SUFFIX } from "../core/buckets.ts";
-import { holidayName, isTradingDay } from "../core/calendar.ts";
-import { completedBars, dayLabel, newYorkNow } from "../core/clock.ts";
+import {
+  holidayName,
+  isTradingDay,
+  nextTradingDay,
+  outByFor,
+  wallClock,
+  zonedInstant,
+} from "../core/calendar.ts";
+import { clockLabel, completedBars, dayLabel, newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
@@ -57,6 +64,12 @@ export interface ScanResult {
   moonshotIdeas: number;
   /** The council's shadow run (lab/council.ts), when it has members. */
   council?: CouncilRun | null;
+  /**
+   * Set when the scan ran too late to plan today's session (past the last entry time, before today's
+   * bar is final): grading and settling still ran, but no idea was made. GitHub can deliver a timed
+   * run hours late, and a morning plan for a session that is nearly over would be stale.
+   */
+  tooLate?: string;
 }
 
 /**
@@ -168,6 +181,17 @@ export async function morningScan(opts: {
     moonshotIdeas: 0,
   };
   if (!session) return result;
+  // The plans are for the session after `session`. When that is today and the last entry time has
+  // passed, it is too late to plan: an evening run (once today's bar is final) plans tomorrow instead.
+  if (nextTradingDay(session) === today) {
+    const tz = config.timezone;
+    const outBy = zonedInstant(today, outByFor(today, config.outBy, tz), tz);
+    const lastEntry = new Date(outBy.getTime() - (config.intraday?.stopBeforeOutByMinutes ?? 30) * 60_000);
+    if (now >= lastEntry) {
+      result.tooLate = `the last entry time for today (${clockLabel(wallClock(lastEntry, tz))} ${config.timezoneLabel}) has passed`;
+      return result;
+    }
+  }
   result.selfReview = selfReview(ledger, recipes);
 
   if (config.regime) {

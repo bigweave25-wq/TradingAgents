@@ -486,6 +486,10 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     return;
   }
   noteDataOutage(ledger, "morning scan", null);
+  if (result.tooLate) {
+    console.log(`\nToo late to plan today: ${result.tooLate}. Graded what finished, no new ideas.`);
+    return;
+  }
   console.log(`\nSession after ${dayLabel(result.session)}:`);
   if (config.caseAgainst && !process.env.ANTHROPIC_API_KEY)
     console.log("Ivan (case against) is off: set ANTHROPIC_API_KEY to turn him on.");
