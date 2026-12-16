@@ -127,8 +127,9 @@ On the server itself, `python -m ibkr_bridge flatten --send` does the same as `/
 is running it asks the bridge to do it (within a minute), because IBKR lets only the program that placed an
 order cancel it. `check` works at any time, even while the bridge runs.
 
-The desk's own kill switch (`npm run desk -- kill`, or the Telegram button) also stops the bridge, from
-the next morning's ledger. A tap during the day reaches the server only through `/stop`.
+The desk's own kill switch (`npm run desk -- kill`, or the Telegram button) and the desk's drawdown halt
+also stop the bridge, from the next morning's ledger. A tap during the day reaches the server only through
+`/stop`.
 
 If the morning scan fails or is late past 9:25, the bridge trades nothing that day and tells you why. Only a
 ledger from the main branch with a scan started after 7:30 AM ET that day counts, so a scan GitHub fires in
@@ -153,8 +154,8 @@ disagree, it sends no new tickets that day, keeps managing what it already sent,
 
 ## Going live later
 
-Do the [staged plan in README.md](README.md#going-live-a-cash-account-in-stages): ten clean paper sessions and ten real paper trades
-first. Then set `TRADING_MODE=live` and your live username in `cloud/.env`, put your live password in
+Do the [staged plan in README.md](README.md#going-live-a-cash-account-in-stages): ten clean paper sessions
+and ten real paper trades first. Then set `TRADING_MODE=live` and your live username in `cloud/.env`, put your live password in
 `tws_password.txt`, set `"port": 4001` and the live switches in `settings.json`, and add
 `IBKR_LIVE_CONFIRM=I accept real-money risk` to `~/TradingAgents/.env`.
 

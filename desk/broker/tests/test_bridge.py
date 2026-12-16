@@ -96,6 +96,10 @@ def test_reads_tickets_and_kill_switch_from_the_desk_ledger(tmp_path):
     assert [t.symbol for t in ts] == ["AAPL", "TSLA"]
     assert load_from_desk(db, "2026-12-17")[0] == []  # another day's tickets are left alone
     assert not desk_kill_switch(db)
+    con.execute("INSERT INTO state VALUES ('halted', 'on', 'x')")  # the desk's drawdown halt (D9)
+    con.commit()
+    assert desk_kill_switch(db)
+    con.execute("UPDATE state SET value = 'off' WHERE key = 'halted'")
     con.execute("INSERT INTO state VALUES ('kill_switch', 'on', 'x')")
     con.commit()
     assert desk_kill_switch(db)

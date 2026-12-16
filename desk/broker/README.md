@@ -89,23 +89,23 @@ is the one step that needs the bridge running: keep the PC awake until then, or 
 
 ## The limits (plain code, `ibkr_bridge/safety.py`)
 
-| Check                    | Default                                                                                                                  |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Account                  | paper mode trades only an account starting `DU`; anything else is refused                                                |
-| Dry run                  | nothing is sent without `--send`; without it the connection is read-only                                                 |
-| Kill switch              | the desk's `npm run desk -- kill`, or a file named `STOP` in `desk/broker/`: cancels entries, sends nothing new          |
-| Which tickets            | today's session only; bucket `core` (the morning plans the money gate scores)                                            |
-| Tickets a day            | 3, best idea first (the desk's score for the idea); tickets from a JSON file go in file order                            |
-| Per ticket               | 500 shares and $10,000                                                                                                   |
-| Per day                  | $25,000 of new entries                                                                                                   |
-| Day loss                 | close-only when the account is down 2% since the morning, or worth under $2,000: nothing new, unfilled entries cancelled |
-| Bad day                  | two trades that each lost more than 1.5R: no new tickets for the rest of the day                                         |
-| Pace                     | at most 30 orders an hour (a ticket is 6)                                                                                |
-| Halts and big moves      | a stock halted now, or 15% or more from yesterday's close, is skipped (when IBKR's market data shows it)                 |
-| Shorts                   | off (`allow_short`): a cash account cannot short                                                                         |
-| Plans a bracket can't do | skipped: open-anchored entries, trailing or time exits, half size on gaps                                                |
-| Repeats                  | each ticket is sent once: written to the ledger before sending, and checked against IBKR's orders and fills              |
-| One bridge               | a lock file stops a second bridge on the same computer; at startup IBKR is compared with the ledger                      |
+| Check                    | Default                                                                                                                                   |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Account                  | paper mode trades only an account starting `DU`; anything else is refused                                                                 |
+| Dry run                  | nothing is sent without `--send`; without it the connection is read-only                                                                  |
+| Kill switch              | the desk's `npm run desk -- kill`, the desk's drawdown halt, or a file named `STOP` in `desk/broker/`: cancels entries, sends nothing new |
+| Which tickets            | today's session only; bucket `core` (the morning plans the money gate scores)                                                             |
+| Tickets a day            | 3, best idea first (the desk's score for the idea); tickets from a JSON file go in file order                                             |
+| Per ticket               | 500 shares and $10,000                                                                                                                    |
+| Per day                  | $25,000 of new entries                                                                                                                    |
+| Day loss                 | close-only when the account is down 2% since the morning, or worth under $2,000: nothing new, unfilled entries cancelled                  |
+| Bad day                  | two trades that each lost more than 1.5R: no new tickets for the rest of the day                                                          |
+| Pace                     | at most 30 orders an hour (a ticket is 6)                                                                                                 |
+| Halts and big moves      | a stock halted now, or 15% or more from yesterday's close, is skipped (when IBKR's market data shows it)                                  |
+| Shorts                   | off (`allow_short`): a cash account cannot short                                                                                          |
+| Plans a bracket can't do | skipped: open-anchored entries, trailing or time exits, half size on gaps                                                                 |
+| Repeats                  | each ticket is sent once: written to the ledger before sending, and checked against IBKR's orders and fills                               |
+| One bridge               | a lock file stops a second bridge on the same computer; at startup IBKR is compared with the ledger                                       |
 
 The desk's own Risk Desk (0.5% risk a trade, daily and weekly stops, losing-streak pause, earnings
 blackout, and so on) has already sized and filtered every ticket before the bridge sees it.

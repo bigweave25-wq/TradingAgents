@@ -202,15 +202,16 @@ def alert_ids(db_path: str | Path) -> set[str]:
 
 
 def desk_kill_switch(db_path: str | Path) -> bool:
-    """True when the desk's kill switch (`npm run desk -- kill`) is on."""
+    """True when the desk says stop: its kill switch (`npm run desk -- kill`, state key `kill_switch`) or its
+    drawdown halt (state key `halted`, set by the nightly review when the drawdown limit is hit) is on."""
     path = Path(db_path)
     if not path.exists():
         return False
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        row = con.execute("SELECT value FROM state WHERE key = 'kill_switch'").fetchone()
+        rows = con.execute("SELECT key, value FROM state WHERE key IN ('kill_switch', 'halted')").fetchall()
     except sqlite3.OperationalError:
         return False
     finally:
         con.close()
-    return bool(row and row[0] == "on")
+    return any(value == "on" for _key, value in rows)
