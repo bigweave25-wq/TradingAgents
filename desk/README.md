@@ -288,7 +288,20 @@ drawn, the alert goes as text. Cards are drawn with resvg and the bundled Inter 
 
 Typing `/kill` to the bot does the same as the Kill switch button. Only taps and replies from
 `TELEGRAM_CHAT_ID` count; anyone else's are ignored. The alert's buttons change to show your choice,
-and `journal` shows each alert's tap and your taps in all.
+and `journal` shows each alert's tap and your taps in all. Tapping the same button twice answers
+"Already logged" and logs nothing twice.
+
+While the kill switch is on (or the desk is halted after a drawdown), nothing goes to your phone: no new
+ideas, no alerts held for the morning list, no re-sends of alerts that failed to go, no watch-list pings.
+Alerts that were held when it went on are dropped for good, so they never arrive after you resume.
+The morning list also drops a held alert once it is too late to enter (30 minutes before its out-by
+time), and says how many it dropped.
+
+Every message that fails to reach your phone is counted. The run prints one "sent ok" or "failed" line
+per message and ends red (a failing exit code) after the ledger is saved, so a silent phone shows up as
+a red run. On GitHub, `scan`, `intraday` and `review` fail at once if `TELEGRAM_BOT_TOKEN` or
+`TELEGRAM_CHAT_ID` is missing. Telegram blips are tried again up to 3 times; a message too long for one
+Telegram message goes in parts.
 
 Keep `npm run desk -- telegram listen` running on the desk's server so taps are logged as you make
 them. If it isn't running, the next `scan` picks up waiting taps first, so a kill switch tapped in the
@@ -384,7 +397,7 @@ live strategy has a setup on it now. The answers stay in Telegram: the app's dat
 `/watch TSLA NVDA` adds stocks to a watch list (up to 20), `/unwatch TSLA` drops one and `/watchlist`
 shows it. A watched stock's first check sets its starting score; when the score later moves 1.5
 points from there, the bot messages you. Those pings count inside the daily alert limit, at most two
-a day. The app's Ask about a stock card copies a `/watch` or `/ask` command for you to paste into the bot:
+a day. Between 8:00 PM and 6:00 AM MT they wait quietly and arrive in the morning list. The app's Ask about a stock card copies a `/watch` or `/ask` command for you to paste into the bot:
 the app itself never messages anyone. `/help` lists the commands. In the public Actions log the desk
 says only how many checks it ran, never which stocks.
 
