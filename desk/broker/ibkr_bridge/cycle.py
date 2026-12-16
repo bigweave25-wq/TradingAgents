@@ -21,42 +21,23 @@ What it does, in order:
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time
-from typing import Callable, Protocol
+from typing import Callable
 from zoneinfo import ZoneInfo
 
 from . import orders as O
 from .safety import ticket_problems
 from .settings import Settings
-from .state import State, record_in_desk
+from .state import SETTLED, State, record_in_desk
+from .close import close_ticket
+from .sizing import fit_to_caps
+from .guards import losses_hold, money_hold, pace_hold, quote_problems
+from .model import AtIbkr, Broker, FillRow, OpenOrder, Tally, UnknownStock, exit_kinds, of_ticket, ref, shares_held, tally, unprotected_brackets  # noqa: F401
 from .tickets import Ticket
 
 NY = ZoneInfo("America/New_York")
 MARKET_OPEN = time(9, 30)
-
-
-@dataclass(frozen=True)
-class FillRow:
-    ref: str
-    action: str  # "BUY" | "SELL"
-    shares: float
-    price: float
-    commission: float = 0.0
-
-
-class Broker(Protocol):
-    def place(self, t: Ticket, brackets: list[O.Bracket], account: str) -> list[int]: ...
-    def cancel(self, ticket_id: str, entries_only: bool) -> int: ...
-    def fills(self, ticket_id: str) -> list[FillRow]: ...
-    def position(self, symbol: str, account: str) -> float: ...
-    def session_open(self, symbol: str, session: str) -> float | None: ...
-    def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str) -> None: ...
-
-
-def ref(ticket_id: str, leg: str) -> str:
-    """The IBKR order reference: the ticket id, a bar, and the leg (e1, t1, s1, e2, ..., flat)."""
-    return f"{ticket_id}|{leg}"
 
 
 def hhmm(s: str) -> time:
@@ -78,32 +59,74 @@ class Clock:
         return self.ny.date().isoformat()
 
 
+class Alerts:
+    """Sends each kind of problem to Telegram once per run, so an error that repeats every pass rings once."""
+
+    def __init__(self, notify: Callable[[str], None], prefix: str):
+        self.notify = notify
+        self.prefix = prefix
+        self.seen: set[str] = set()
+
+    def __call__(self, kind: str, text: str) -> None:
+        if kind in self.seen:
+            return
+        self.seen.add(kind)
+        self.notify(f"{self.prefix} {text}")
+
+
+def error_kind(e: BaseException) -> str:
+    return type(e).__name__
+
+
 @dataclass
-class Tally:
-    entry_qty: float
-    exit_qty: float
-    entry_avg: float | None
-    exit_avg: float | None
-    pnl: float
+class Pass:
+    """What one pass works with."""
+
+    broker: Broker
+    state: State
+    settings: Settings
+    account: str
+    clock: Clock
+    send: bool
+    notify: Callable[[str], None]
+    alert: Alerts
+    report: list[str]
+    # Today's tickets: id -> entry dollars, for the day's caps as IBKR sees them.
+    todays: dict[str, float] = field(default_factory=dict)
 
     @property
-    def net(self) -> float:
-        return self.entry_qty - self.exit_qty
+    def session(self) -> str:
+        return self.clock.session
 
+    @property
+    def mode(self) -> str:
+        return self.settings["mode"].upper()
 
-def tally(fills: list[FillRow], long: bool) -> Tally:
-    open_side = "BUY" if long else "SELL"
-    ins = [f for f in fills if f.action == open_side]
-    outs = [f for f in fills if f.action != open_side]
-    qi, qo = sum(f.shares for f in ins), sum(f.shares for f in outs)
-    vi, vo = sum(f.shares * f.price for f in ins), sum(f.shares * f.price for f in outs)
-    # P&L only means something on the shares that have both an entry and an exit.
-    matched = min(qi, qo)
-    pnl = 0.0
-    if matched and qi and qo:
-        pnl = (vo / qo - vi / qi) * matched * (1 if long else -1)
-    pnl -= sum(f.commission for f in fills)
-    return Tally(qi, qo, vi / qi if qi else None, vo / qo if qo else None, round(pnl, 2))
+    @property
+    def cutoff(self) -> time:
+        return hhmm(self.settings["times"]["no_new_entries_after"])
+
+    def say(self, text: str) -> None:
+        self.report.append(text)
+
+    def act(self, text: str, ticket_id: str | None = None) -> None:
+        """An action on the account: printed, logged, and sent to Telegram."""
+        self.say(text if self.send else f"(dry run) would: {text}")
+        if self.send:
+            self.state.log("action", text, ticket_id)
+            self.notify(f"[{self.mode} IBKR] {text}")
+
+    def failed(self, what: str, e: Exception, ticket_id: str | None = None) -> None:
+        """One step failed: say so, log it, alert once per kind of error, and carry on with the rest."""
+        text = f"ERROR {what}: {error_kind(e)}: {e}"
+        self.say(text)
+        try:
+            self.state.log("error", text, ticket_id)
+        except Exception:  # noqa: BLE001  (the ledger itself may be the problem)
+            pass
+        # Once per kind of error and ticket: a second ticket failing the same way is still named.
+        kind = f"{what.split(' ')[0]}:{error_kind(e)}" + (f":{ticket_id}" if ticket_id else "")
+        self.alert(kind, f"ERROR {what}: {e}. The bridge keeps running.")
 
 
 def run_cycle(
@@ -117,110 +140,444 @@ def run_cycle(
     send: bool,
     kill: bool,
     notify: Callable[[str], None] = lambda _t: None,
+    alert: Alerts | None = None,
+    hold: str | None = None,
 ) -> list[str]:
-    clock = Clock.at(when, settings.desk_timezone())
-    session = clock.session
-    report: list[str] = []
-    say = report.append
-    mode = settings["mode"].upper()
-    cutoff = hhmm(settings["times"]["no_new_entries_after"])
-
-    def act(text: str, ticket_id: str | None = None) -> None:
-        line = text if send else f"(dry run) would: {text}"
-        say(line)
-        if send:
-            state.log("action", text, ticket_id)
-            notify(f"[{mode} IBKR] {text}")
-
+    """One pass. `hold` is a reason to send no new tickets (a mismatch found at startup); sent ones are still
+    managed."""
+    p = Pass(
+        broker, state, settings, account, Clock.at(when, settings.desk_timezone()), send, notify,
+        alert or Alerts(notify, f"[{settings['mode'].upper()} IBKR]"), [],
+        {t.id: t.quantity * t.far for t in tickets},
+    )
     by_id = {t.id: t for t in tickets}
+    if send:
+        settle_interrupted_sends(p)
+    close_only = money_check(p)
+    if kill or close_only:
+        kill_switch(p, "kill switch" if kill else "close-only")
+    send_new(p, tickets, kill, hold or close_only)
+    if send:
+        settle_earlier(p)
+    for row in state.rows(p.session, watched=True):
+        if row["status"] == "sending":
+            continue
+        try:
+            watch(p, row, by_id.get(row["ticket_id"]))
+        except Exception as e:  # noqa: BLE001  (one ticket's trouble must not stop the others)
+            p.failed(f"watching {row['symbol']}", e, row["ticket_id"])
+    log_ibkr_messages(p)
+    if not p.report:
+        p.say(f"{p.session}: nothing to do.")
+    return p.report
 
-    # 1. Kill switch.
-    if kill:
-        for row in state.rows(session, open_only=True):
-            if send:
-                broker.cancel(row["ticket_id"], entries_only=True)
-            act(f"kill switch: cancel unfilled entries for {row['symbol']}", row["ticket_id"])
 
-    # 2. New tickets.
-    opens_ok = clock.ny.time() >= hhmm(settings["times"]["place_from_ny"]) and clock.desk.time() < cutoff
-    if kill:
-        say("Kill switch is on: no new orders.")
-    elif not opens_ok:
-        say(f"Outside the sending window ({settings['times']['place_from_ny']} NY to {cutoff:%H:%M} desk time).")
-    else:
-        for t in tickets:
-            if state.was_sent(t.id):
-                continue
-            count, notional = state.day_totals(session)
-            problems = ticket_problems(t, settings, session=session, tickets_sent_today=count, notional_sent_today=notional)
-            if problems:
-                say(f"skip {t.symbol} ({t.id}): " + "; ".join(problems))
-                continue
-            brackets = O.brackets_for(t)
-            if send:
-                ids = broker.place(t, brackets, account)
-                state.record_sent(t, account, settings["mode"], json.dumps(t.raw))
-                state.log("sent", f"order ids {ids}", t.id)
-            act("send " + O.describe(t, brackets), t.id)
+# IBKR's "market data farm is OK" notices: logged, not printed.
+QUIET_CODES = ("2104", "2106", "2107", "2108", "2119", "2158")
 
-    # 3. Tickets already sent today.
-    for row in state.db.execute(
-        "SELECT * FROM sent WHERE session = ? AND status IN ('sent', 'working', 'flat')", (session,)
-    ).fetchall():
+
+def log_ibkr_messages(p: Pass) -> None:
+    """Every error or warning IBKR sent since the last pass, with its code, into the bridge's ledger."""
+    for text in getattr(p.broker, "drain_errors", list)():
+        if p.send:
+            p.state.log("ibkr", text)
+        if not any(f"IBKR {code} " in text for code in QUIET_CODES):
+            p.say(text)
+
+
+def settle_interrupted_sends(p: Pass) -> None:
+    """A row still "sending" means the bridge stopped between writing it and confirming the orders. IBKR
+    decides what happened: orders or fills there mean it was sent; none means nothing reached IBKR. It is
+    never sent again either way."""
+    rows = [r for r in p.state.rows(p.session) if r["status"] == "sending"]
+    if not rows:
+        return
+    at_ibkr = AtIbkr.read(p.broker)
+    for row in rows:
         tid, symbol = row["ticket_id"], row["symbol"]
-        t = by_id.get(tid)
-        long = t.long if t else json.loads(row["body"]).get("action") == "buy"
-        out_by = hhmm(t.out_by) if t else cutoff
-        tl = tally(broker.fills(tid), long)
+        if at_ibkr.knows(tid):
+            p.state.update(tid, status="sent", note="send was interrupted; its orders are at IBKR")
+            p.act(f"{symbol}: the send was interrupted, but its orders reached IBKR; managing them as usual", tid)
+        else:
+            p.state.update(tid, status="rejected", note="send was interrupted before anything reached IBKR")
+            p.act(f"{symbol}: the send was interrupted before anything reached IBKR; it will not be sent again", tid)
 
-        if row["status"] == "sent" and tl.entry_qty > 0:
-            state.update(tid, status="working", entry_avg=tl.entry_avg)
-            act(f"{symbol} entry filled: {tl.entry_qty:g} at {tl.entry_avg:.2f}", tid)
 
-        if clock.desk.time() >= out_by and row["status"] != "flat":
-            if send:
-                broker.cancel(tid, entries_only=False)
-            held = broker.position(symbol, account)
-            # Close only this ticket's shares, and never more than the account actually holds.
-            qty = int(min(abs(tl.net), abs(held))) if (held > 0) == long and held != 0 else 0
-            if qty > 0:
-                if send:
-                    broker.close(tid, symbol, "SELL" if long else "BUY", qty, account)
-                act(f"{symbol} out-by time: cancel what is left, close {qty} at market", tid)
-                if send:
-                    state.update(tid, status="flat")
-                continue
-            if send:
-                state.update(tid, status="done" if tl.entry_qty else "expired",
-                             note=None if tl.entry_qty else "no fill by the out-by time")
-            act(f"{symbol} out-by time: nothing held, orders cancelled", tid)
+def money_check(p: Pass) -> str | None:
+    """Why the bridge is close-only now (see guards.money_hold), alerted once. An error reading the account
+    counts as close-only: no new risk without knowing what the account is worth."""
+    try:
+        reason = money_hold(p)
+    except Exception as e:  # noqa: BLE001
+        reason = f"could not read the account's value ({error_kind(e)}: {e})"
+    if reason:
+        p.say(f"Close-only: {reason}")
+        p.alert("close-only", f"CLOSE-ONLY: {reason}. Nothing new is sent and unfilled entries are cancelled;"
+                " open trades keep their stops and still close at the out-by time.")
+    return reason
+
+
+def kill_switch(p: Pass, why: str = "kill switch") -> None:
+    """Cancels the unfilled entries of each open ticket, once per ticket, with one Telegram line for all."""
+    done = []
+    for row in p.state.rows(p.session, open_only=True):
+        if row["killed"]:
             continue
+        try:
+            if p.send:
+                p.broker.cancel(row["ticket_id"], entries_only=True)
+                p.state.update(row["ticket_id"], killed=1)
+                p.state.log("action", f"{why}: unfilled entries cancelled", row["ticket_id"])
+            p.say(f"{why}: cancel unfilled entries for {row['symbol']}")
+            done.append(row["symbol"])
+        except Exception as e:  # noqa: BLE001
+            p.failed(f"cancelling {row['symbol']}", e, row["ticket_id"])
+    if done and p.send:
+        p.notify(f"[{p.mode} IBKR] {why}: cancelled unfilled entries for {', '.join(done)}. Stops and"
+                 " targets stay at IBKR.")
 
-        if tl.entry_qty == 0:
-            far = t.far if t else None
-            expired_reason = None
-            if clock.desk.time() >= cutoff:
-                expired_reason = f"no fill by {cutoff:%H:%M}"
-            elif t and clock.ny.time() > MARKET_OPEN:
-                opened = broker.session_open(symbol, session)
-                if opened is not None and far is not None and ((opened > far) if long else (opened < far)):
-                    expired_reason = f"opened at {opened:.2f}, past the far end {far:.2f}"
-            if expired_reason:
-                if send:
-                    broker.cancel(tid, entries_only=True)
-                    state.update(tid, status="expired", note=expired_reason)
-                act(f"{symbol} entry cancelled: {expired_reason}", tid)
-            continue
 
-        quantity = t.quantity if t else row["quantity"]
-        entries_done = tl.entry_qty >= quantity or clock.desk.time() >= cutoff or row["status"] == "flat"
-        if tl.net == 0 and entries_done:
-            if send:
-                state.update(tid, status="done", entry_avg=tl.entry_avg, exit_avg=tl.exit_avg, pnl=tl.pnl)
-                if settings["record_fills_in_desk"] and settings.path("desk_db"):
-                    record_in_desk(settings.path("desk_db"), row["alert_id"], tl.entry_avg, tl.exit_avg)
-            act(f"{symbol} closed: in {tl.entry_avg:.2f}, out {tl.exit_avg:.2f}, P&L ${tl.pnl:,.2f}", tid)
+def send_new(p: Pass, tickets: list[Ticket], kill: bool, hold: str | None) -> None:
+    times = p.settings["times"]
+    if kill:
+        p.say("Kill switch is on: no new orders.")
+        return
+    if not (p.clock.ny.time() >= hhmm(times["place_from_ny"]) and p.clock.desk.time() < p.cutoff):
+        p.say(f"Outside the sending window ({times['place_from_ny']} NY to {p.cutoff:%H:%M} desk time).")
+        return
+    waiting = [t for t in tickets if not p.state.was_sent(t.id)]
+    if not waiting:
+        return
+    if hold:
+        p.say(f"New tickets are on hold: {hold}")
+        return
+    for t in waiting:
+        if paused(p):
+            return
+        try:
+            at_ibkr = AtIbkr.read(p.broker)  # read again for each ticket: the last one may have just gone out
+            if at_ibkr.knows(t.id):
+                adopt(p, t)
+            else:
+                send_one(p, t, at_ibkr)
+        except UnknownStock as e:
+            p.state.record_skipped(t, p.account, p.settings["mode"], str(e))
+            p.say(f"skip {t.symbol} ({t.id}): {e}")
+            p.alert(f"unknown:{t.id}", f"skipped {t.symbol}: {e}. Nothing was sent for it.")
+        except Exception as e:  # noqa: BLE001
+            p.failed(f"sending {t.symbol}", e, t.id)
 
-    if not report:
-        say(f"{session}: nothing to do.")
-    return report
+
+def paused(p: Pass) -> bool:
+    """Checked before each ticket: too many orders in the last hour, or too many big losses today."""
+    for kind, check in (("pace", pace_hold), ("losses", losses_hold)):
+        reason = check(p)
+        if reason:
+            p.say(f"New tickets are on hold: {reason}")
+            p.alert(f"hold:{kind}", f"no new tickets: {reason}.")
+            return True
+    return False
+
+
+def adopt(p: Pass, t: Ticket) -> None:
+    """IBKR already has this ticket's orders or fills (live or finished), but the bridge's ledger does not
+    (it was lost, or a crash came before it was written). Record it and manage it; never send it again."""
+    if p.send:
+        p.state.record_sent(t, p.account, p.settings["mode"], json.dumps(t.raw), note="found at IBKR, not sent again")
+    p.act(f"{t.symbol}: its orders are already at IBKR; not sending it again, managing what is there", t.id)
+
+
+def day_totals(p: Pass, at_ibkr: AtIbkr) -> tuple[int, float]:
+    """Tickets and entry dollars sent today: the larger of the bridge's ledger and what IBKR shows, so a lost
+    ledger cannot reset the day's caps."""
+    count, notional = p.state.day_totals(p.session)
+    b_count, b_notional = at_ibkr.day_totals(p.todays)
+    return max(count, b_count), max(notional, b_notional)
+
+
+def send_one(p: Pass, t: Ticket, at_ibkr: AtIbkr) -> None:
+    fit = fit_to_caps(t, p.settings)
+    if fit.ticket is None:
+        p.say(f"skip {t.symbol} ({t.id}): {fit.note}")
+        return
+    t = fit.ticket
+    count, notional = day_totals(p, at_ibkr)
+    problems = ticket_problems(
+        t, p.settings, session=p.session, tickets_sent_today=count, notional_sent_today=notional,
+        holdings=p.broker.holdings(p.account), order_symbols={o.symbol for o in at_ibkr.orders if o.live},
+    )
+    if problems:
+        p.say(f"skip {t.symbol} ({t.id}): " + "; ".join(problems))
+        return
+    problems = quote_problems(p, t.symbol)
+    if problems:
+        p.say(f"skip {t.symbol} ({t.id}): " + "; ".join(problems))
+        p.alert(f"quote:{t.id}", f"skipped {t.symbol} for now: " + "; ".join(problems))
+        return
+    brackets = O.brackets_for(t)
+    if not p.send:
+        p.act("send " + O.describe(t, brackets) + (f"\n  ({fit.note})" if fit.note else ""), t.id)
+        return
+    p.broker.qualify(t.symbol)
+    p.state.record_sending(t, p.account, p.settings["mode"], json.dumps(t.raw))
+    legs = p.broker.place(t, brackets, p.account)
+    p.state.log("sent", "; ".join(f"{leg.ref} {leg.status}" for leg in legs), t.id)
+    rejected = [leg for leg in legs if leg.rejected]
+    if rejected:
+        reject(p, t, rejected)
+        return
+    p.state.update(t.id, status="sent", **({"note": fit.note} if fit.note else {}))
+    p.act("send " + O.describe(t, brackets) + (f"\n  ({fit.note})" if fit.note else ""), t.id)
+
+
+def reject(p: Pass, t: Ticket, rejected: list) -> None:
+    """IBKR refused at least one leg: cancel whatever else of the ticket went in, so no entry is left without
+    its stop, and say why."""
+    why = "; ".join(f"{leg.ref.rpartition('|')[2]} {leg.status}" + (f": {leg.message}" if leg.message else "")
+                    for leg in rejected)
+    try:
+        p.broker.cancel(t.id, entries_only=False)
+    finally:
+        p.state.update(t.id, status="rejected", note=f"IBKR rejected: {why}")
+    p.act(f"{t.symbol}: IBKR REJECTED the order ({why}). Nothing else of this ticket is left at IBKR.", t.id)
+
+
+def ticket_is_long(row, t: Ticket | None) -> bool:
+    return t.long if t else json.loads(row["body"]).get("action") == "buy"
+
+
+def out_by_of(row, t: Ticket | None, fallback: time) -> time:
+    if t:
+        return hhmm(t.out_by)
+    written = (json.loads(row["body"]).get("timeLimit") or {}).get("outBy")
+    return hhmm(written) if written else fallback
+
+
+def watch(p: Pass, row, t: Ticket | None) -> None:
+    """One of today's tickets: note fills, cancel entries that are too late, get flat by the out-by time, and
+    record the result. A finished ticket is still looked at, so a late fill is never missed."""
+    tid, symbol = row["ticket_id"], row["symbol"]
+    long = ticket_is_long(row, t)
+    fills = p.broker.fills(tid)
+    tl = tally(fills, long)
+    orders = [o for o in of_ticket(p.broker.open_orders(), tid) if o.live]
+    own = shares_held(fills)
+    status = row["status"]
+    if p.send and row["own_shares"] != own:
+        p.state.update(tid, own_shares=own)
+
+    if status in SETTLED:
+        if own == 0 and not any(o.working for o in orders):
+            return
+        status = "working" if tl.entry_qty else "sent"
+        if p.send:
+            p.state.update(tid, status=status)
+        p.act(f"{symbol}: a fill or a live order turned up after the ticket was finished; managing it again", tid)
+
+    if status == "sent" and tl.entry_qty > 0:
+        status = "working"
+        if p.send:
+            p.state.update(tid, status=status, entry_avg=tl.entry_avg)
+        p.act(f"{symbol} entry filled: {tl.entry_qty:g} at {tl.entry_avg:.2f}", tid)
+
+    if status != "flat" and unprotected_brackets(fills, orders):
+        protect(p, row, unprotected_brackets(fills, orders))
+        return
+    now_desk = p.clock.desk.time()
+    if now_desk >= out_by_of(row, t, p.cutoff):
+        out_by_close(p, row, tl, own)
+        return
+    if status == "flat" and own != 0 and not any(o.leg == "flat" for o in orders):
+        close_again(p, row, own)
+        return
+    entries = [o for o in orders if o.leg.startswith("e")]
+    reason = entry_too_late(p, t, tl, long) if entries else None
+    if reason:
+        if p.send:
+            p.broker.cancel(tid, entries_only=True)
+            p.state.update(tid, note=reason)
+        p.act(f"{symbol} entry cancelled: {reason}", tid)
+        return
+    if own == 0 and not orders:
+        finish(p, row, tl, exit_kinds(fills, long))
+
+
+def protect(p: Pass, row, brackets: list[str]) -> None:
+    """An entry filled but its stop is not live at IBKR (rejected, or cancelled outside the bridge): the
+    position has no protection, so close the ticket now."""
+    tid, symbol = row["ticket_id"], row["symbol"]
+    what = f"{symbol}: the stop for bracket {', '.join(brackets)} is not live at IBKR"
+    if not p.send:
+        p.act(f"{what}; would close the ticket now", tid)
+        return
+    closing = close_ticket(p.broker, tid, symbol, p.account)
+    if closing.status == "flat":
+        return  # the stop or target had just filled: nothing was unprotected
+    if closing.status == "refused":
+        p.alert(f"refused:{tid}", f"{what}, and {closing.describe(symbol)}")
+        return
+    p.state.update(tid, status="flat", close_tries=(row["close_tries"] or 0) + 1, note="stop not live: closed early")
+    p.act(f"WARNING {what}. Closing the ticket at once: {closing.describe(symbol)}", tid)
+    p.alert(f"unprotected:{tid}", f"WARNING {what}. The bridge is closing it at once.")
+    close_rejected(p, tid, symbol, closing)
+
+
+def close_rejected(p: Pass, tid: str, symbol: str, closing) -> None:
+    """IBKR rejected a close: alert once per ticket. The next pass sends it again."""
+    if closing.rejected:
+        p.alert(f"close-rejected:{tid}", closing.describe(symbol) + " The bridge tries again on its next pass.")
+
+
+def close_again(p: Pass, row, own: float) -> None:
+    """A ticket closed before its out-by time (a missing stop, /flatten) still holds shares, and no close is
+    working at IBKR: IBKR rejected or cancelled it. Send it again now, not only at the out-by time."""
+    tid, symbol = row["ticket_id"], row["symbol"]
+    tries = (row["close_tries"] or 0) + 1
+    what = f"{symbol}: the close was not filled and is no longer at IBKR ({own:+g} shares still held)"
+    if not p.send:
+        p.act(f"{what}; would send it again", tid)
+        return
+    closing = close_ticket(p.broker, tid, symbol, p.account)
+    if closing.status == "refused":
+        p.say(closing.describe(symbol))
+        p.alert(f"refused:{tid}", f"{what}, and {closing.describe(symbol)}")
+        return
+    if closing.status == "flat":
+        return  # it filled after all: the next pass finishes the ticket
+    p.state.update(tid, close_tries=tries)
+    text = f"{what}; sent again: {closing.describe(symbol)} (try {tries})"
+    if tries <= 3:
+        p.act(text, tid)
+    else:
+        p.say(text)
+        p.state.log("action", text, tid)
+    if tries >= 3:
+        p.alert(f"not-flat:{tid}", f"WARNING: {symbol} is still not flat after {tries} closes. Check IBKR Mobile.")
+    close_rejected(p, tid, symbol, closing)
+
+
+def entry_too_late(p: Pass, t: Ticket | None, tl: Tally, long: bool) -> str | None:
+    """Why an unfilled entry should be cancelled now, or None. At the cutoff every unfilled entry goes, even
+    when the ticket's other bracket already filled."""
+    if p.clock.desk.time() >= p.cutoff:
+        return f"no fill by {p.cutoff:%H:%M}"
+    if tl.entry_qty == 0 and t and p.clock.ny.time() > MARKET_OPEN:
+        return open_problem(p, t, long)
+    return None
+
+
+def open_problem(p: Pass, t: Ticket, long: bool) -> str | None:
+    """Fail closed on the open: an entry is cancelled when the stock opened past the far end of the range, or
+    when today's open still cannot be read a few minutes after 9:30 (no market data): never traded blind."""
+    opened = p.broker.session_open(t.symbol, p.session)
+    if opened is None:
+        grace = p.settings["times"]["open_unknown_cancel_minutes"]
+        minutes_open = (p.clock.ny.hour * 60 + p.clock.ny.minute) - (MARKET_OPEN.hour * 60 + MARKET_OPEN.minute)
+        if minutes_open < grace:
+            return None
+        p.alert("open-unknown", "could not read today's opening price from IBKR (market data?). Entries are"
+                " cancelled rather than traded blind.")
+        return f"today's open could not be read by {grace} minutes after 9:30"
+    if (opened > t.far) if long else (opened < t.far):
+        return f"opened at {opened:.2f}, past the far end {t.far:.2f}"
+    return None
+
+
+def finish(p: Pass, row, tl: Tally, exits: str = "") -> None:
+    """Nothing held and no order left at IBKR: the ticket is finished."""
+    tid, symbol = row["ticket_id"], row["symbol"]
+    if tl.entry_qty == 0:
+        if p.send:
+            p.state.update(tid, status="expired", note=row["note"] or "never filled")
+        p.act(f"{symbol}: never filled, nothing left at IBKR", tid)
+        return
+    if p.send:
+        p.state.update(tid, status="done", entry_avg=tl.entry_avg, exit_avg=tl.exit_avg, pnl=tl.pnl, exits=exits,
+                       filled=tl.entry_qty)
+        if p.settings["record_fills_in_desk"] and p.settings.path("desk_db"):
+            record_in_desk(p.settings.path("desk_db"), row["alert_id"], tl.entry_avg, tl.exit_avg,
+                           source=f"ibkr-{p.settings['mode']}")
+    p.act(f"{symbol} closed: in {tl.entry_avg:.2f}, out {tl.exit_avg:.2f}, P&L ${tl.pnl:,.2f}", tid)
+
+
+def out_by_close(p: Pass, row, tl: Tally, own: float) -> None:
+    """At or after the out-by time: cancel what is left, wait for IBKR, and close exactly the ticket's own
+    shares. Runs again on every pass until the ticket is flat, so a close that did not fill is sent again."""
+    tid, symbol = row["ticket_id"], row["symbol"]
+    if not p.send:
+        p.act(f"{symbol} out-by time: cancel what is left" + (f", close {abs(own):g} shares" if own else ""), tid)
+        return
+    steps = p.settings["out_by_close"]["limit_through_pct"]
+    tries = row["close_tries"] or 0
+    closing = close_ticket(p.broker, tid, symbol, p.account, limit_through_pct=steps[tries] if tries < len(steps) else None)
+    if closing.status == "flat":
+        fills, long = p.broker.fills(tid), ticket_is_long(row, None)
+        finish(p, row, tally(fills, long), exit_kinds(fills, long))
+        return
+    if closing.status == "refused":
+        p.say(closing.describe(symbol))
+        if f"refused:{tid}" not in p.alert.seen:  # once per ticket, not every pass
+            p.state.log("mismatch", closing.describe(symbol), tid)
+            p.state.update(tid, note="out-by close refused: the account holds a different amount")
+        p.alert(f"refused:{tid}", closing.describe(symbol))
+        return
+    tries = (row["close_tries"] or 0) + 1
+    p.state.update(tid, status="flat", close_tries=tries)
+    p.act(f"{symbol} out-by time: orders cancelled, {closing.describe(symbol)}"
+          + (f" (try {tries})" if tries > 1 else ""), tid)
+    if tries >= 3:
+        p.alert(f"not-flat:{tid}", f"WARNING: {symbol} is still not flat after {tries} closes. Check IBKR Mobile.")
+    close_rejected(p, tid, symbol, closing)
+
+
+def settle_earlier(p: Pass) -> None:
+    """Tickets from earlier days that never finished (the bridge stopped, or a trade was held overnight)."""
+    for row in p.state.earlier_unfinished(p.session):
+        try:
+            settle_one_earlier(p, row)
+        except Exception as e:  # noqa: BLE001
+            p.failed(f"checking {row['symbol']} from {row['session']}", e, row["ticket_id"])
+
+
+def settle_one_earlier(p: Pass, row) -> None:
+    tid, symbol = row["ticket_id"], row["symbol"]
+    base = row["own_shares"]
+    orders = [o for o in of_ticket(p.broker.open_orders(), tid) if o.live]
+    held = p.broker.position(symbol, p.account)
+    if base is None:
+        if held == 0 and not orders:
+            p.state.update(tid, status="done", note=f"from {row['session']}: found flat later, P&L unknown")
+            p.act(f"{symbol} (ticket from {row['session']}): nothing held, marked finished", tid)
+        else:
+            p.alert(f"earlier:{tid}", f"{symbol}: a ticket from {row['session']} never finished, and the bridge cannot"
+                    " tell how many shares are its own. Check IBKR and close it there.")
+        return
+    own = base + shares_held(p.broker.fills(tid))
+    if own == 0 and not orders:
+        p.state.update(tid, status="done", note=f"from {row['session']}: closed on a later day")
+        p.act(f"{symbol} (ticket from {row['session']}): flat now, marked finished", tid)
+        return
+    if own != 0 and held == 0:
+        # Its GTC exit legs may still be live with nothing to protect: a stray stop could open a short.
+        if p.send and orders:
+            p.broker.cancel(tid, entries_only=False)
+        if p.send:
+            p.state.update(tid, status="done", note=f"from {row['session']}: closed while the bridge was not watching")
+        p.act(f"{symbol} (ticket from {row['session']}): the account holds none; left-over orders cancelled,"
+              " marked finished", tid)
+        return
+    if not p.send:
+        p.act(f"{symbol} (ticket from {row['session']}): still open, would close {abs(own):g}", tid)
+        return
+    if any(o.leg == "flat" for o in orders) and p.clock.ny.time() < MARKET_OPEN:
+        return  # the close sent before the open waits for the open
+    closing = close_ticket(p.broker, tid, symbol, p.account, base=base)
+    if closing.status == "refused":
+        if f"refused:{tid}" not in p.alert.seen:
+            p.state.log("mismatch", closing.describe(symbol), tid)
+        p.alert(f"refused:{tid}", f"(ticket from {row['session']}) {closing.describe(symbol)}")
+        return
+    if closing.status == "sent":
+        p.state.update(tid, status="flat", close_tries=(row["close_tries"] or 0) + 1)
+        p.act(f"{symbol} was held from {row['session']}: {closing.describe(symbol)}", tid)
+        close_rejected(p, tid, symbol, closing)

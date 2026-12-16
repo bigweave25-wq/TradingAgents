@@ -140,10 +140,31 @@ def load_from_desk(db_path: str | Path, session: str) -> tuple[list[Ticket], lis
         return [], [f"no desk ledger at {path}: run `npm run desk -- scan` on this computer first"]
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        rows = con.execute("SELECT id, body FROM tickets WHERE status != 'cancelled' ORDER BY id").fetchall()
+        rows = _ticket_rows(con)
     finally:
         con.close()
     return _parse_all(((rid, json.loads(body)) for rid, body in rows), session)
+
+
+# Best idea first: the desk's own score for the idea (proposals.score, the order the desk ranks its ideas
+# in), highest first; tickets without a score last; then by id. The daily caps then cut the weakest, not
+# whatever comes last in the alphabet. The ticket JSON itself carries no score, so it is read from the
+# ledger. Tickets from a JSON file (`tickets_json`) keep the file's order.
+_BY_SCORE = """
+    SELECT t.id, t.body FROM tickets t
+    LEFT JOIN proposals p ON p.id = json_extract(t.body, '$.proposalId')
+    WHERE t.status != 'cancelled'
+    ORDER BY p.score IS NULL, p.score DESC, t.id
+"""
+
+
+def _ticket_rows(con: sqlite3.Connection) -> list[tuple[str, str]]:
+    try:
+        return con.execute(_BY_SCORE).fetchall()
+    except sqlite3.OperationalError as e:
+        if "no such table: proposals" not in str(e):
+            raise
+        return con.execute("SELECT id, body FROM tickets WHERE status != 'cancelled' ORDER BY id").fetchall()
 
 
 def load_from_json(path: str | Path, session: str) -> tuple[list[Ticket], list[str]]:
@@ -166,16 +187,31 @@ def _parse_all(rows, session: str) -> tuple[list[Ticket], list[str]]:
     return tickets, problems
 
 
+def alert_ids(db_path: str | Path) -> set[str]:
+    """Every alert id in the desk's ledger (empty without a ledger or an alerts table)."""
+    path = Path(db_path)
+    if not path.exists():
+        return set()
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return {r[0] for r in con.execute("SELECT id FROM alerts")}
+    except sqlite3.OperationalError:
+        return set()
+    finally:
+        con.close()
+
+
 def desk_kill_switch(db_path: str | Path) -> bool:
-    """True when the desk's kill switch (`npm run desk -- kill`) is on."""
+    """True when the desk says stop: its kill switch (`npm run desk -- kill`, state key `kill_switch`) or its
+    drawdown halt (state key `halted`, set by the nightly review when the drawdown limit is hit) is on."""
     path = Path(db_path)
     if not path.exists():
         return False
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        row = con.execute("SELECT value FROM state WHERE key = 'kill_switch'").fetchone()
+        rows = con.execute("SELECT key, value FROM state WHERE key IN ('kill_switch', 'halted')").fetchall()
     except sqlite3.OperationalError:
         return False
     finally:
         con.close()
-    return bool(row and row[0] == "on")
+    return any(value == "on" for _key, value in rows)

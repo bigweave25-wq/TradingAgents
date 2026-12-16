@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the IBKR bridge watchdog each weekday after the out-by time
+
+[Timer]
+# Out-by is 13:45 Mountain = 15:45 New York. Change both together if desk.json's outBy changes.
+OnCalendar=Mon..Fri 15:50 America/New_York
+Persistent=false
+
+[Install]
+WantedBy=timers.target

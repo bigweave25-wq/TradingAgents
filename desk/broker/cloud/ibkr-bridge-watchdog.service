@@ -1,0 +1,10 @@
+[Unit]
+Description=IBKR bridge watchdog: check nothing is left open after the out-by time
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=trader
+ExecStart=/home/trader/TradingAgents/desk/broker/cloud/watchdog.sh
+TimeoutStartSec=300

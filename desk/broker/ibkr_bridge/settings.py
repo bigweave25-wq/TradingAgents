@@ -13,6 +13,8 @@ DEFAULTS: dict = {
     "host": "127.0.0.1",
     # TWS paper 7497, TWS live 7496, IB Gateway paper 4002, IB Gateway live 4001.
     "port": 7497,
+    # The bridge's own client id. `check` uses client_id+1, `flatten` (dry run) +2 and the watchdog +3, so they
+    # can connect while the bridge runs. Only the bridge's own id can cancel the bridge's orders (an IBKR rule).
     "client_id": 17,
     # Blank: the only account the login manages. Set it if you have more than one.
     "account": "",
@@ -20,7 +22,8 @@ DEFAULTS: dict = {
     "paper_account_prefixes": ["DU"],
     "desk_db": "../data/desk.db",
     "desk_config": "../config/desk.json",
-    # Read tickets from this JSON file instead of the desk's ledger (a list of tickets).
+    # Read tickets from this JSON file instead of the desk's ledger (a list of tickets). Paper only: live mode
+    # refuses it, and trades only tickets whose alert is in the desk's ledger.
     "tickets_json": None,
     "state_db": "../data/broker.db",
     # Which of the desk's buckets the bridge trades. "core" are the morning plans that the money gate scores.
@@ -31,16 +34,42 @@ DEFAULTS: dict = {
         "max_notional_per_ticket": 10000,
         "max_notional_per_day": 25000,
         "min_price": 5,
-        # A cash account cannot short. Leave false unless the account is a margin account.
+        # Shorts stay off until the margin-account checks (borrow, SSR, day-trade rule) are built. Keep false.
         "allow_short": False,
+        # Close-only (nothing new; unfilled entries cancelled) when the account's NetLiquidation is down this
+        # many percent since the day's first reading, or is under this many dollars.
+        "max_day_loss_pct": 2.0,
+        "min_net_liquidation": 2000,
+        # Order legs a ticket sends: 6 (two brackets of three). A runaway guard, well above the day's caps.
+        "max_orders_per_hour": 30,
+        # Pause for the day after this many trades that each lost more than big_loss_r R.
+        "max_big_losses_per_day": 2,
+        "big_loss_r": 1.5,
+        # Skip a stock that is halted now, or this many percent or more away from yesterday's close (both only
+        # when IBKR's market data gives the numbers).
+        "max_move_from_close_pct": 15,
     },
+    # IBKR's minimum commission per order (fixed pricing: $1). Only used to check that a ticket shrunk to fit
+    # the caps still pays for its costs; the desk's own costs come from desk.json.
+    "costs": {"min_commission_per_order": 1.0},
+    # The out-by close: a limit order this many percent through the last price on the first try, then the
+    # next, then a market order. Each try waits one pass (a minute) and is cancelled before the next.
+    "out_by_close": {"limit_through_pct": [1.0, 3.0]},
     "times": {
         # New York time: the earliest the bridge sends the day's entry orders.
         "place_from_ny": "08:00",
         # The desk's time zone: entries still unfilled at this time are cancelled (blueprint: no new day
         # trades after 1:30 PM MT).
         "no_new_entries_after": "13:30",
+        # Minutes after 9:30 ET: an unfilled entry is cancelled if IBKR still cannot give today's opening price
+        # (no market data), because then the bridge cannot tell whether the stock gapped past the range.
+        "open_unknown_cancel_minutes": 2,
+        # Minutes after the last out-by time before Telegram warns that something is still open.
+        "still_open_warning_minutes": 5,
     },
+    # The out-by watchdog (`python -m ibkr_bridge watchdog --send`, run by its own timer at 15:50 ET). With
+    # "flatten" true it also closes what it finds still open; with false it only warns in Telegram.
+    "watchdog": {"flatten": True},
     # Copy each finished trade's average entry and exit into the desk's `my_fills`, so the desk's
     # real-versus-paper scorecard compares the broker's fills with its paper fills.
     "record_fills_in_desk": True,
@@ -55,6 +84,12 @@ DEFAULTS: dict = {
         # Paper trading days (with orders sent, all finished cleanly) the bridge needs before live unlocks.
         # 10 is about two weeks.
         "min_paper_sessions": 10,
+        # Real fills and real exits on paper before live: trades that filled and got out, at least one closed
+        # at the out-by time and one that hit a stop or a target. And no mismatch between IBKR and the
+        # bridge's ledger in the last min_paper_sessions sessions.
+        "min_filled_trades": 10,
+        "min_out_by_closes": 1,
+        "min_stop_or_target_exits": 1,
         # Live caps on top of "limits"; the smaller wins.
         "max_new_tickets_per_day": 1,
         "max_notional_per_ticket": 2000,
@@ -92,6 +127,10 @@ class Settings:
         if self.live and key in self.data["live"]:
             v = min(v, self.data["live"][key]) if v is not None else self.data["live"][key]
         return v
+
+    def client_ids(self) -> dict[str, int]:
+        base = int(self.data["client_id"])
+        return {"run": base, "check": base + 1, "flatten": base + 2, "watchdog": base + 3}
 
     def desk_timezone(self) -> str:
         p = self.path("desk_config")

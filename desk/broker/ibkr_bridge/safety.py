@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from .orders import unsupported_plan
+from .orders import rounding_problem, unsupported_plan
 from .settings import LIVE_PHRASE, Settings
 from .tickets import Ticket
 
@@ -64,20 +64,29 @@ def ticket_problems(
     session: str,
     tickets_sent_today: int,
     notional_sent_today: float,
+    holdings: dict[str, float] | None = None,
+    order_symbols: set[str] | frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Every reason not to send this ticket today. Empty means it may go."""
+    """Every reason not to send this ticket today. Empty means it may go. `holdings` is what the account
+    holds (symbol -> shares); `order_symbols` the stocks with a live bridge order at IBKR."""
     out = []
+    held = (holdings or {}).get(t.symbol, 0)
+    if held:
+        out.append(f"the account already holds {held:+g} {t.symbol}: the bridge only trades stocks it can keep apart")
+    if t.symbol in order_symbols:
+        out.append(f"the bridge already has orders working in {t.symbol}")
     if t.session != session:
         out.append(f"for session {t.session}, not today ({session})")
     if t.bucket not in settings["buckets"]:
         out.append(f'bucket "{t.bucket}" is not in settings "buckets"')
-    reason = unsupported_plan(t)
-    if reason:
-        out.append(reason)
+    for reason in (unsupported_plan(t), rounding_problem(t)):
+        if reason:
+            out.append(reason)
     if t.quantity < 1:
         out.append("size is 0 shares")
     if not t.long and not settings.limit("allow_short"):
-        out.append('a short, and "allow_short" is off (a cash account cannot short)')
+        out.append('a short, and "allow_short" is off: shorts stay off until the margin-account checks'
+                   ' (borrow, SSR, day-trade rule) are built')
     if t.near < settings.limit("min_price"):
         out.append(f"price under ${settings.limit('min_price')}")
     if t.quantity > settings.limit("max_shares_per_ticket"):
@@ -92,16 +101,51 @@ def ticket_problems(
     return out
 
 
-def paper_record_problems(rows, min_sessions: int) -> list[str]:
-    """Live unlocks only after the bridge itself ran cleanly on paper: at least `min_sessions` trading days with
-    tickets sent in paper mode, and every one of those tickets finished (none left sent, working or flat).
+def paper_record_problems(rows, live: dict, mismatch_times: list[str] = ()) -> list[str]:
+    """Live unlocks only after the bridge itself ran cleanly on paper, with real fills and real exits:
+    - at least `min_paper_sessions` trading days with tickets sent in paper mode;
+    - every paper ticket finished (none left sending, sent, working or flat);
+    - at least `min_filled_trades` trades that filled and got out, among them `min_out_by_closes` closed at
+      the out-by time and `min_stop_or_target_exits` that hit a stop or a target;
+    - no mismatch between IBKR and the bridge's ledger during the last `min_paper_sessions` sessions.
     This tests the plumbing, not the strategy: the desk's money gate judges the strategy."""
-    paper = [r for r in rows if r["mode"] == "paper"]
-    sessions = {r["session"] for r in paper}
-    stuck = [r for r in paper if r["status"] in ("sent", "working", "flat")]
+    paper = [r for r in rows if r["mode"] == "paper" and r["status"] != "skipped"]
+    sessions = sorted({r["session"] for r in paper})
+    need = live["min_paper_sessions"]
     out = []
-    if len(sessions) < min_sessions:
-        out.append(f"the bridge has {len(sessions)} paper session(s) with orders; live needs {min_sessions}")
+    if len(sessions) < need:
+        out.append(f"the bridge has {len(sessions)} paper session(s) with orders; live needs {need}")
+    stuck = [r for r in paper if r["status"] in ("sending", "sent", "working", "flat")]
     if stuck:
         out.append(f"{len(stuck)} paper ticket(s) never finished cleanly; see `python -m ibkr_bridge report`")
+    out += exit_problems([r for r in paper if r["status"] == "done" and filled(r)], live)
+    since = sessions[-need] if len(sessions) >= need else (sessions[0] if sessions else "")
+    recent = [t for t in mismatch_times if t[:10] >= since]
+    if recent:
+        out.append(f"{len(recent)} mismatch(es) between IBKR and the bridge in the last {need} paper sessions")
+    return out
+
+
+def filled(row) -> bool:
+    """A finished row that really traded: shares filled, or an exit recorded. A ticket settled on a later
+    day without its fills ("found flat later") proves nothing about the plumbing."""
+    try:
+        shares = row["filled"]
+    except (KeyError, IndexError):
+        shares = None
+    return bool((shares or 0) > 0 or (row["exits"] or ""))
+
+
+def exit_problems(done, live: dict) -> list[str]:
+    kinds = [set((r["exits"] or "").split(",")) - {""} for r in done]
+    filled = len(kinds)
+    closes = sum("close" in k for k in kinds)
+    stops_or_targets = sum(bool(k & {"stop", "target"}) for k in kinds)
+    out = []
+    if filled < live["min_filled_trades"]:
+        out.append(f"{filled} paper trade(s) filled and exited; live needs {live['min_filled_trades']}")
+    if closes < live["min_out_by_closes"]:
+        out.append(f"{closes} out-by close(s) on paper; live needs {live['min_out_by_closes']}")
+    if stops_or_targets < live["min_stop_or_target_exits"]:
+        out.append(f"{stops_or_targets} stop or target exit(s) on paper; live needs {live['min_stop_or_target_exits']}")
     return out

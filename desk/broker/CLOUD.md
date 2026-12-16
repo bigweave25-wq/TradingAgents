@@ -86,11 +86,18 @@ python -m ibkr_bridge tickets          # today's tickets and what would be sent
 **6. Make it run itself every weekday.**
 
 ```bash
-sudo cp ~/TradingAgents/desk/broker/cloud/ibkr-bridge.service ~/TradingAgents/desk/broker/cloud/ibkr-bridge.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now ibkr-bridge.timer
-systemctl list-timers ibkr-bridge.timer           # shows the next start, 8:20 AM ET on the next weekday
+cd ~/TradingAgents/desk/broker/cloud
+sudo cp ibkr-bridge.service ibkr-bridge.timer ibkr-bridge-watchdog.service ibkr-bridge-watchdog.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now ibkr-bridge.timer ibkr-bridge-watchdog.timer
+systemctl list-timers 'ibkr-bridge*'              # next start 8:20 AM ET; watchdog 3:50 PM ET
 ( crontab -l 2>/dev/null; echo "*/15 * * * 1-5 $HOME/TradingAgents/desk/broker/cloud/heartbeat.sh" ) | crontab -
 ```
+
+The watchdog is a second, separate check. At 3:50 PM ET, five minutes after the out-by time, it looks at
+IBKR itself (it does not ask the bridge). If any of the bridge's trades is still open, it warns you in
+Telegram and closes it: through the bridge if the bridge is still running, or on its own if the bridge
+has died. To only warn and never close, set `"watchdog": {"flatten": false}` in `settings.json`. If the
+desk's out-by time changes, change the time in `ibkr-bridge-watchdog.timer` too.
 
 To start it right now instead of waiting: `sudo systemctl start ibkr-bridge.service`, then follow the log
 with `journalctl -u ibkr-bridge -f`.
@@ -103,7 +110,9 @@ tickets, and runs until flat. In the bridge's Telegram chat you get:
 - "bridge started": how many tickets, which account;
 - each order, fill, cancel and close;
 - "done for today, flat", with the day's scorecard;
-- a WARNING from the heartbeat if the bridge or IB Gateway stops during market hours.
+- a WARNING a few minutes after the out-by time if anything is still open;
+- a WARNING from the heartbeat if the bridge or IB Gateway stops between 9:35 AM and 4:05 PM ET;
+- a WATCHDOG message at 3:50 PM ET only if something was left open, and what it did about it.
 
 Commands you can send to the bridge bot from your phone:
 
@@ -114,10 +123,24 @@ Commands you can send to the bridge bot from your phone:
 | `/resume`  | kill switch off                                                                                     |
 | `/flatten` | cancel everything the bridge sent today, close its shares at market, and turn the kill switch on    |
 
-The desk's own kill switch (`npm run desk -- kill`, or the Telegram button) also stops the bridge, from
-the next morning's ledger. A tap during the day reaches the server only through `/stop`.
+On the server itself, `python -m ibkr_bridge flatten --send` does the same as `/flatten`. While the bridge
+is running it asks the bridge to do it (within a minute), because IBKR lets only the program that placed an
+order cancel it. `check` works at any time, even while the bridge runs.
 
-If the morning scan fails or is late past 9:25, the bridge trades nothing that day and tells you why.
+The desk's own kill switch (`npm run desk -- kill`, or the Telegram button) and the desk's drawdown halt
+also stop the bridge, from the next morning's ledger. A tap during the day reaches the server only through
+`/stop`.
+
+If the morning scan fails or is late past 9:25, the bridge sends no new trades that day and tells you why.
+A trade left open from an earlier day is still closed after the open that day, and the message names it. Only a
+ledger from the main branch with a scan started after 7:30 AM ET that day counts, so a scan GitHub fires in
+the night is never traded. If the bridge restarts later in the day and GitHub is down, it keeps using the
+morning ledger it already has.
+
+If the bridge crashes, systemd starts it again after a minute (at most 5 times in 30 minutes). A restart never
+sends a ticket twice: each ticket is written down before it is sent, and IBKR is asked for the ticket's
+orders and fills before any send. At startup the bridge compares IBKR with its own records. If they
+disagree, it sends no new tickets that day, keeps managing what it already sent, and tells you in Telegram.
 
 ## Updating, and the weekly login
 
@@ -133,12 +156,13 @@ If the morning scan fails or is late past 9:25, the bridge trades nothing that d
 ## Going live later
 
 Do the [staged plan in README.md](README.md#going-live-a-cash-account-in-stages): ten clean paper sessions
-first. Then set `TRADING_MODE=live` and your live username in `cloud/.env`, put your live password in
+and ten real paper trades first. Then set `TRADING_MODE=live` and your live username in `cloud/.env`, put your live password in
 `tws_password.txt`, set `"port": 4001` and the live switches in `settings.json`, and add
 `IBKR_LIVE_CONFIRM=I accept real-money risk` to `~/TradingAgents/.env`.
 
 ## When the MacBook arrives
 
 Either keep the server (simplest: nothing to keep awake), or run the same `docker compose up -d` on the Mac
-with Docker Desktop, or just use TWS there as in [README.md](README.md). Run the bridge in one place only:
-two bridges on one account would each send the day's tickets.
+with Docker Desktop, or just use TWS there as in [README.md](README.md). Run the bridge in one place only.
+A lock file stops a second bridge on the same computer, and each ticket is checked against IBKR before it is
+sent, but two computers each running the bridge on one account is still a bad idea.
