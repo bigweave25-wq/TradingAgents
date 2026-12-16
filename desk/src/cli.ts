@@ -1244,8 +1244,10 @@ async function yardsticks(ledger: Ledger, config: DeskConfig): Promise<string> {
     return cache.get(symbol) ?? null;
   };
   // The draw must come from a complete sector list, or it isn't random: while lookups are still owed,
-  // the idea waits for a later run instead of being saved without a peer.
+  // the idea's SPY and trend parts are saved and its peer is drawn on a later run.
   const pool = async (symbol: string): Promise<string[] | null> => {
+    // Owed is per idea: one SEC error must not leave every later idea without a peer this run.
+    owed = false;
     const own = await sector(symbol);
     if (own === null) return owed ? null : [];
     if (!own) return [];

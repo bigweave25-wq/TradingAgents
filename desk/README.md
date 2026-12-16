@@ -447,7 +447,9 @@ Alpaca account's market-data key is enough; the desk never calls Alpaca's tradin
   industry group in the scan list, SPY bought and held, and a plain rule that takes the side only when
   the stock's close agreed with its 50-day average. For each agent with 10+ graded ideas, a straight-line
   fit against SPY splits its average into the market's part (beta) and what is left. Sector lookups need
-  `SEC_CONTACT_EMAIL` and are capped at 200 a run; without it the peer comparison is skipped. The league
+  `SEC_CONTACT_EMAIL` and are capped at 200 a run; without it the peer comparison is skipped. SPY and
+  the trend rule are saved at once; while the sector list is still being filled in, the peer is added on
+  a later run. The league
   page shows averages only, never single trades.
 - **Baselines in the lab.** Out of sample, a strategy must also beat taking its side on every day on the
   stocks it traded (for the same hold), and a one-feature regression (the last five days' move,
