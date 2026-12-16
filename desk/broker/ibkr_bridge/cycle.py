@@ -31,6 +31,7 @@ from .safety import ticket_problems
 from .settings import Settings
 from .state import SETTLED, State, record_in_desk
 from .close import close_ticket
+from .sizing import fit_to_caps
 from .guards import losses_hold, money_hold, pace_hold, quote_problems
 from .model import AtIbkr, Broker, FillRow, OpenOrder, Tally, UnknownStock, exit_kinds, of_ticket, ref, shares_held, tally, unprotected_brackets  # noqa: F401
 from .tickets import Ticket
@@ -290,6 +291,11 @@ def day_totals(p: Pass, at_ibkr: AtIbkr) -> tuple[int, float]:
 
 
 def send_one(p: Pass, t: Ticket, at_ibkr: AtIbkr) -> None:
+    fit = fit_to_caps(t, p.settings)
+    if fit.ticket is None:
+        p.say(f"skip {t.symbol} ({t.id}): {fit.note}")
+        return
+    t = fit.ticket
     count, notional = day_totals(p, at_ibkr)
     problems = ticket_problems(
         t, p.settings, session=p.session, tickets_sent_today=count, notional_sent_today=notional,
@@ -305,7 +311,7 @@ def send_one(p: Pass, t: Ticket, at_ibkr: AtIbkr) -> None:
         return
     brackets = O.brackets_for(t)
     if not p.send:
-        p.act("send " + O.describe(t, brackets), t.id)
+        p.act("send " + O.describe(t, brackets) + (f"\n  ({fit.note})" if fit.note else ""), t.id)
         return
     p.broker.qualify(t.symbol)
     p.state.record_sending(t, p.account, p.settings["mode"], json.dumps(t.raw))
@@ -315,8 +321,8 @@ def send_one(p: Pass, t: Ticket, at_ibkr: AtIbkr) -> None:
     if rejected:
         reject(p, t, rejected)
         return
-    p.state.update(t.id, status="sent")
-    p.act("send " + O.describe(t, brackets), t.id)
+    p.state.update(t.id, status="sent", **({"note": fit.note} if fit.note else {}))
+    p.act("send " + O.describe(t, brackets) + (f"\n  ({fit.note})" if fit.note else ""), t.id)
 
 
 def reject(p: Pass, t: Ticket, rejected: list) -> None:

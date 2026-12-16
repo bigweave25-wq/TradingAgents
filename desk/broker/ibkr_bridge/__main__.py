@@ -28,6 +28,7 @@ from .flatten import flatten_session
 from .orders import brackets_for, describe
 from .safety import Refusal, choose_account, paper_record_problems, ticket_problems
 from .settings import load_settings
+from .sizing import fit_to_caps
 from .state import State
 from .lock import AlreadyRunning, single_bridge
 from .reconcile import reconcile
@@ -116,7 +117,12 @@ def main(argv: list[str] | None = None) -> int:
         if not tickets:
             print(f"No tickets for {session}.")
         for t in tickets:
-            print(describe(t, brackets_for(t)))
+            fit = fit_to_caps(t, settings)
+            if fit.ticket is None:
+                print(f"{t.symbol} ({t.id})\n  -> SKIP: {fit.note}")
+                continue
+            t = fit.ticket
+            print(describe(t, brackets_for(t)) + (f"\n  ({fit.note})" if fit.note else ""))
             why = ticket_problems(t, settings, session=session, tickets_sent_today=count, notional_sent_today=notional)
             print("  -> " + ("already sent" if state.was_sent(t.id) else ("SKIP: " + "; ".join(why) if why else "would send")))
         return 0

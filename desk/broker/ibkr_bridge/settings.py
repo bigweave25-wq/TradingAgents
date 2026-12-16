@@ -49,6 +49,9 @@ DEFAULTS: dict = {
         # when IBKR's market data gives the numbers).
         "max_move_from_close_pct": 15,
     },
+    # IBKR's minimum commission per order (fixed pricing: $1). Only used to check that a ticket shrunk to fit
+    # the caps still pays for its costs; the desk's own costs come from desk.json.
+    "costs": {"min_commission_per_order": 1.0},
     # The out-by close: a limit order this many percent through the last price on the first try, then the
     # next, then a market order. Each try waits one pass (a minute) and is cancelled before the next.
     "out_by_close": {"limit_through_pct": [1.0, 3.0]},

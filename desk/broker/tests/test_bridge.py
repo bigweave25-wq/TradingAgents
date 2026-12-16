@@ -1180,3 +1180,41 @@ def test_a_stop_that_rounds_onto_the_trigger_is_refused(settings):
     t = parse_ticket(body)
     why = ticket_problems(t, settings, session=SESSION, tickets_sent_today=0, notional_sent_today=0)
     assert any("rounding" in w for w in why)
+
+
+# --- shrink to the caps, never grow (D8) ---------------------------------------------------------------
+
+
+def test_a_ticket_over_the_caps_is_shrunk_never_grown(settings, tickets):
+    from ibkr_bridge.sizing import fit_to_caps
+
+    aapl = tickets[0]  # 25 shares at up to 100.50, targets 12 + 13
+    assert fit_to_caps(aapl, settings).ticket is aapl  # inside the caps: unchanged
+    settings.data["limits"]["max_shares_per_ticket"] = 20
+    fit = fit_to_caps(aapl, settings)
+    assert fit.ticket.quantity == 20 and [tg.quantity for tg in fit.ticket.targets] == [10, 10]
+    assert fit.ticket.raw["riskDollars"] == pytest.approx(aapl.raw["riskDollars"] * 20 / 25)
+    assert "shrunk from 25 to 20" in fit.note
+    settings.data["limits"]["max_shares_per_ticket"] = 500
+    settings.data["limits"]["max_notional_per_ticket"] = 50  # not even one share at $100.50
+    fit = fit_to_caps(aapl, settings)
+    assert fit.ticket is None and "not even 1 share" in fit.note
+
+
+def test_a_shrunk_ticket_that_no_longer_pays_its_costs_is_skipped(settings, tickets):
+    from ibkr_bridge.sizing import fit_to_caps
+
+    settings.data["limits"]["max_shares_per_ticket"] = 2  # 1 share a bracket
+    settings.data["costs"]["min_commission_per_order"] = 1.5  # $3 of commission on one share, for $4.40 reward
+    fit = fit_to_caps(tickets[0], settings)
+    assert fit.ticket is None and "round-trip cost" in fit.note
+
+
+def test_the_shrunk_size_is_what_goes_out_and_is_noted(settings, tickets):
+    settings.data["limits"]["max_shares_per_ticket"] = 20
+    b = FakeBroker()
+    cycle(b, settings, tickets[:1], at(9, 0))
+    (_, brackets, _), = b.placed
+    assert sum(br.entry.quantity for br in brackets) == 20
+    row = rows(settings)["AAPL"]
+    assert row["quantity"] == 20 and "shrunk from 25 to 20" in row["note"]
