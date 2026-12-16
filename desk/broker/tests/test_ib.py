@@ -108,3 +108,32 @@ def test_place_reports_each_legs_status_and_ibkrs_message():
     assert len(legs) == 6
     assert [leg.ref.rpartition("|")[2] for leg in legs if leg.rejected] == ["s2"]
     assert "Order rejected (code 201)" in [leg.message for leg in legs if leg.rejected][0]
+
+
+def test_account_value_and_quote_from_real_ib_async_objects():
+    from ib_async import AccountValue, Ticker
+
+    class Quoting(StubIB):
+        def accountSummary(self, _account=""):
+            return [AccountValue("DU1", "NetLiquidation", "100250.5", "USD", "")]
+
+        def qualifyContracts(self, *cs):
+            return list(cs)
+
+        def reqMarketDataType(self, _t):
+            pass
+
+        def reqTickers(self, contract):
+            return [Ticker(contract=contract, last=101.0, close=100.0, halted=2.0)]
+
+    broker = IbBroker.attach(Quoting())
+    assert broker.net_liquidation("DU1") == 100250.5
+    q = broker.quote("AAPL")
+    assert (q.price, q.prior_close, q.halted) == (101.0, 100.0, True)
+
+    class NoData(Quoting):
+        def reqTickers(self, contract):
+            return [Ticker(contract=contract)]  # nothing filled in: no market data
+
+    q = IbBroker.attach(NoData()).quote("AAPL")
+    assert (q.price, q.prior_close, q.halted) == (None, None, False)

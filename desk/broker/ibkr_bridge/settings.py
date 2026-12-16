@@ -35,7 +35,22 @@ DEFAULTS: dict = {
         "min_price": 5,
         # A cash account cannot short. Leave false unless the account is a margin account.
         "allow_short": False,
+        # Close-only (nothing new; unfilled entries cancelled) when the account's NetLiquidation is down this
+        # many percent since the day's first reading, or is under this many dollars.
+        "max_day_loss_pct": 2.0,
+        "min_net_liquidation": 2000,
+        # Order legs a ticket sends: 6 (two brackets of three). A runaway guard, well above the day's caps.
+        "max_orders_per_hour": 30,
+        # Pause for the day after this many trades that each lost more than big_loss_r R.
+        "max_big_losses_per_day": 2,
+        "big_loss_r": 1.5,
+        # Skip a stock that is halted now, or this many percent or more away from yesterday's close (both only
+        # when IBKR's market data gives the numbers).
+        "max_move_from_close_pct": 15,
     },
+    # The out-by close: a limit order this many percent through the last price on the first try, then the
+    # next, then a market order. Each try waits one pass (a minute) and is cancelled before the next.
+    "out_by_close": {"limit_through_pct": [1.0, 3.0]},
     "times": {
         # New York time: the earliest the bridge sends the day's entry orders.
         "place_from_ny": "08:00",

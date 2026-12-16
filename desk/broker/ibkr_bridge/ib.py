@@ -12,7 +12,9 @@ from zoneinfo import ZoneInfo
 
 from ib_async import IB, ExecutionFilter, LimitOrder, MarketOrder, Order, Stock, StopLimitOrder, StopOrder
 
-from .model import ON_ITS_WAY, CancelNotConfirmed, FillRow, LegResult, OpenOrder, UnknownStock, of_ticket, parse_ref, ref
+from .model import (
+    ON_ITS_WAY, CancelNotConfirmed, FillRow, LegResult, OpenOrder, Quote, UnknownStock, of_ticket, parse_ref, ref,
+)
 from .orders import TIME_IN_FORCE, Bracket
 from .tickets import Ticket
 
@@ -29,6 +31,12 @@ def num(value, default: float | None = 0.0) -> float | None:
     except (TypeError, ValueError):
         return default
     return out if out == out else default  # NaN counts as missing
+
+
+def _price(value) -> float | None:
+    """A real price, or None for IBKR's empty values (None, NaN, -1)."""
+    out = num(value, default=None)
+    return out if out is not None and out > 0 else None
 
 
 def commission_of(fill) -> float:
@@ -172,6 +180,28 @@ class IbBroker:
             out[p.contract.symbol] = out.get(p.contract.symbol, 0.0) + num(p.position)
         return {k: v for k, v in out.items() if v}
 
+    def net_liquidation(self, account: str) -> float | None:
+        """The account's net liquidation value in its base currency, or None if IBKR has not sent it."""
+        for v in self.ib.accountSummary(account):
+            if v.tag == "NetLiquidation":
+                return num(v.value, default=None)
+        return None
+
+    def quote(self, symbol: str) -> Quote:
+        """A snapshot: last price, yesterday's close and whether trading is halted now. Empty fields without
+        market data (delayed data is used when there is no subscription)."""
+        contract = self.contract(symbol)
+        self.ib.reqMarketDataType(3)
+        try:
+            tickers = self.ib.reqTickers(contract)
+        except Exception:  # noqa: BLE001  (no data is not an error; the checks that need it are skipped)
+            return Quote()
+        if not tickers:
+            return Quote()
+        t = tickers[0]
+        halted = num(t.halted, default=0.0) or 0.0
+        return Quote(_price(t.marketPrice()), _price(t.close), halted > 0)
+
     def session_open(self, symbol: str, session: str) -> float | None:
         """Today's regular-session open, or None without market data (a paper account shares the live
         account's market-data subscriptions; delayed data is used when there is none)."""
@@ -242,8 +272,10 @@ class IbBroker:
             raise CancelNotConfirmed(f"IBKR has not confirmed the cancel of {', '.join(left)}")
         return len(trades)
 
-    def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str) -> None:
-        order = MarketOrder(action, quantity)
+    def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str,
+              limit: float | None = None) -> None:
+        """Closes at market, or with a marketable limit order when `limit` is given."""
+        order = MarketOrder(action, quantity) if limit is None else LimitOrder(action, quantity, limit)
         self._common(order, account, ref(ticket_id, "flat"), TIME_IN_FORCE["close"])
         self.ib.placeOrder(self.contract(symbol), order)
         self.ib.sleep(1)

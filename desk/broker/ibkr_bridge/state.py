@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS sent (
 CREATE TABLE IF NOT EXISTS events (
   at TEXT NOT NULL, ticket_id TEXT, kind TEXT NOT NULL, text TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 # Columns added after the first version; an older broker.db gets them on open.
@@ -122,6 +123,18 @@ class State:
         """Rows from earlier days that never finished (the bridge stopped, or held a trade overnight)."""
         q = f"SELECT * FROM sent WHERE session < ? AND status IN ({', '.join('?' * len(UNFINISHED))}) ORDER BY created_at"
         return self.db.execute(q, (session, *UNFINISHED)).fetchall()
+
+    def first_value(self, key: str, value: float) -> float:
+        """The first value stored under `key` (storing `value` if there is none yet), e.g. the day's opening
+        net liquidation, so a restart mid-day still measures from the morning."""
+        self.db.execute("INSERT OR IGNORE INTO kv VALUES (?, ?)", (key, repr(float(value))))
+        self.db.commit()
+        return float(self.db.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()[0])
+
+    def orders_sent_since(self, since: str) -> int:
+        """Order legs the bridge sent to IBKR since `since` (UTC, ISO): each "sent" event lists its legs."""
+        rows = self.db.execute("SELECT text FROM events WHERE kind = 'sent' AND at >= ?", (since,)).fetchall()
+        return sum(len(r[0].split("; ")) for r in rows if r[0])
 
     def mismatch_times(self) -> list[str]:
         """When each mismatch between IBKR and this ledger was found (UTC, ISO)."""

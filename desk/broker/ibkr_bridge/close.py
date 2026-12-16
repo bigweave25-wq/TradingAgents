@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .model import holds_enough, shares_held
+from .orders import tick
 
 
 @dataclass(frozen=True)
@@ -31,9 +32,11 @@ class Closing:
                 f" {self.held:+g}. Check IBKR and close it there.")
 
 
-def close_ticket(broker, ticket_id: str, symbol: str, account: str, *, base: float = 0.0) -> Closing:
+def close_ticket(broker, ticket_id: str, symbol: str, account: str, *, base: float = 0.0,
+                 limit_through_pct: float | None = None) -> Closing:
     """`base`: shares the ticket held at the end of an earlier day (0 for today's tickets), since IBKR
-    only reports today's fills."""
+    only reports today's fills. `limit_through_pct`: close with a limit that far through the last price
+    (a marketable limit); None, or no price from IBKR, closes at market."""
     broker.cancel(ticket_id, entries_only=False)  # waits for IBKR; raises CancelNotConfirmed
     own = base + shares_held(broker.fills(ticket_id))
     if own == 0:
@@ -43,5 +46,16 @@ def close_ticket(broker, ticket_id: str, symbol: str, account: str, *, base: flo
         return Closing("refused", own, held)
     action = "SELL" if own > 0 else "BUY"
     quantity = int(round(abs(own)))
-    broker.close(ticket_id, symbol, action, quantity, account)
-    return Closing("sent", own, held, f"{action} {quantity}")
+    limit = marketable_limit(broker, symbol, action, limit_through_pct)
+    broker.close(ticket_id, symbol, action, quantity, account, limit=limit)
+    return Closing("sent", own, held, f"{action} {quantity}" + (f" limit {limit:.2f}" if limit else " at market"))
+
+
+def marketable_limit(broker, symbol: str, action: str, through_pct: float | None) -> float | None:
+    if through_pct is None:
+        return None
+    price = broker.quote(symbol).price
+    if not price:
+        return None
+    step = through_pct / 100
+    return tick(price * (1 - step) if action == "SELL" else price * (1 + step))

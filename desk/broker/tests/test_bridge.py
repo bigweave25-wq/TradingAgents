@@ -1013,3 +1013,78 @@ def test_r_is_scaled_to_the_shares_that_filled(settings, tickets):
     text = report_text(state.rows())
     assert "Entry slippage vs trigger" in text
     state.close()
+
+
+# --- account brakes, halts and the out-by close (B17, B18) ---------------------------------------------
+
+
+def test_close_only_after_a_day_loss_or_under_the_floor(settings, tickets):
+    b = FakeBroker()
+    b.opens.update({"AAPL": 100.0, "TSLA": 100.4})
+    cycle(b, settings, tickets[:1], at(9, 0))  # the day starts at $100,000; AAPL goes out
+    b.netliq = 97_900.0  # down 2.1%
+    lines = cycle(b, settings, tickets, at(9, 40))
+    assert len(b.placed) == 1  # TSLA is not sent
+    assert b.cancelled == [(tickets[0].id, True)]  # AAPL's unfilled entries are cancelled
+    assert any("Close-only" in line and "down 2.1%" in line for line in lines)
+
+
+def test_close_only_without_a_reading_of_the_account(settings, tickets):
+    b = FakeBroker()
+    b.netliq = None
+    cycle(b, settings, tickets, at(9, 0))
+    assert b.placed == []
+
+
+def test_the_floor(settings, tickets):
+    b = FakeBroker()
+    b.netliq = 1_500.0
+    lines = cycle(b, settings, tickets, at(9, 0))
+    assert b.placed == [] and any("under the $2,000 floor" in line for line in lines)
+
+
+def test_orders_per_hour_cap(settings, tickets):
+    settings.data["limits"]["max_orders_per_hour"] = 6
+    b = FakeBroker()
+    cycle(b, settings, tickets, at(9, 0))
+    assert len(b.placed) == 1  # one ticket is six legs: the cap is reached
+
+
+def test_two_big_losses_pause_the_day(settings, tickets):
+    state = State(settings.path("state_db"))
+    risk = tickets[0].raw["riskDollars"]
+    for i, t in enumerate(tickets):
+        fake = parse_ticket({**t.raw, "id": f"{t.id}-old{i}", "symbol": f"OLD{'AB'[i]}"})
+        state.record_sent(fake, "DU1", "paper", json.dumps(fake.raw))
+        state.update(fake.id, status="done", pnl=-1.6 * risk, filled=fake.quantity, entry_avg=100.0)
+    state.close()
+    b = FakeBroker()
+    lines = cycle(b, settings, tickets, at(9, 0))
+    assert b.placed == [] and any("paused for the day" in line for line in lines)
+
+
+def test_a_halted_or_far_moved_stock_is_skipped(settings, tickets):
+    from ibkr_bridge.model import Quote
+
+    b = FakeBroker()
+    b.quotes["AAPL"] = Quote(price=100.2, prior_close=100.0, halted=True)
+    b.quotes["TSLA"] = Quote(price=130.0, prior_close=100.0)
+    lines = cycle(b, settings, tickets, at(9, 0))
+    assert b.placed == []
+    assert any("halted" in line for line in lines) and any("30% from yesterday's close" in line for line in lines)
+
+
+def test_the_out_by_close_is_a_marketable_limit_then_market(settings, tickets):
+    from ibkr_bridge.model import Quote
+
+    b = FakeBroker()
+    aapl = tickets[0]
+    b.opens["AAPL"] = 100.0
+    cycle(b, settings, tickets[:1], at(9, 0))
+    b.fill(aapl.id, "e1", "BUY", 12, 100.2)
+    b.fill(aapl.id, "e2", "BUY", 13, 100.3)
+    b.positions["AAPL"] = 25
+    b.quotes["AAPL"] = Quote(price=101.0)
+    for minute in (46, 47, 48):
+        cycle(b, settings, tickets[:1], at(15, minute))
+    assert b.closed == [("AAPL", "SELL", 25, 99.99), ("AAPL", "SELL", 25, 97.97), ("AAPL", "SELL", 25)]

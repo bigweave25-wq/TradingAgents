@@ -202,6 +202,15 @@ class AtIbkr:
         return len(entries), sum(entries.values())
 
 
+@dataclass(frozen=True)
+class Quote:
+    """A snapshot of one stock, as far as IBKR's market data gives it (None where it gives nothing)."""
+
+    price: float | None = None
+    prior_close: float | None = None
+    halted: bool = False
+
+
 class Broker(Protocol):
     def qualify(self, symbol: str) -> None: ...  # raises UnknownStock
     def place(self, t, brackets: list, account: str) -> list[LegResult]: ...
@@ -212,4 +221,7 @@ class Broker(Protocol):
     def position(self, symbol: str, account: str) -> float: ...
     def holdings(self, account: str) -> dict[str, float]: ...  # symbol -> shares, signed, non-zero only
     def session_open(self, symbol: str, session: str) -> float | None: ...
-    def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str) -> None: ...
+    def close(self, ticket_id: str, symbol: str, action: str, quantity: int, account: str,
+              limit: float | None = None) -> None: ...  # a market order, or a limit order at `limit`
+    def net_liquidation(self, account: str) -> float | None: ...
+    def quote(self, symbol: str) -> Quote: ...

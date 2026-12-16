@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ibkr_bridge.model import FillRow, LegResult, OpenOrder, UnknownStock, of_ticket, parse_ref
+from ibkr_bridge.model import FillRow, LegResult, OpenOrder, Quote, UnknownStock, of_ticket, parse_ref
 
 
 class FakeBroker:
@@ -19,6 +19,8 @@ class FakeBroker:
         self.reject: dict[str, str] = {}  # leg ("s1") -> IBKR's message, to reject that leg when placed
         self.errors: list[str] = []
         self.accounts = ["DU1"]
+        self.netliq: float | None = 100_000.0
+        self.quotes: dict[str, Quote] = {}
         self.disconnected = False
 
     def _maybe_fail(self, name):
@@ -95,8 +97,14 @@ class FakeBroker:
     def session_open(self, symbol, session):
         return self.opens.get(symbol)
 
-    def close(self, ticket_id, symbol, action, quantity, account):
-        self.closed.append((symbol, action, quantity))
+    def close(self, ticket_id, symbol, action, quantity, account, limit=None):
+        self.closed.append((symbol, action, quantity) if limit is None else (symbol, action, quantity, limit))
+
+    def net_liquidation(self, account):
+        return self.netliq
+
+    def quote(self, symbol):
+        return self.quotes.get(symbol, Quote())
 
     def managed_accounts(self):
         return list(self.accounts)

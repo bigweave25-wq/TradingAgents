@@ -31,6 +31,7 @@ from .safety import ticket_problems
 from .settings import Settings
 from .state import SETTLED, State, record_in_desk
 from .close import close_ticket
+from .guards import losses_hold, money_hold, pace_hold, quote_problems
 from .model import AtIbkr, Broker, FillRow, OpenOrder, Tally, UnknownStock, exit_kinds, of_ticket, ref, shares_held, tally, unprotected_brackets  # noqa: F401
 from .tickets import Ticket
 
@@ -146,9 +147,10 @@ def run_cycle(
     by_id = {t.id: t for t in tickets}
     if send:
         settle_interrupted_sends(p)
-    if kill:
-        kill_switch(p)
-    send_new(p, tickets, kill, hold)
+    close_only = money_check(p)
+    if kill or close_only:
+        kill_switch(p, "kill switch" if kill else "close-only")
+    send_new(p, tickets, kill, hold or close_only)
     if send:
         settle_earlier(p)
     for row in state.rows(p.session, watched=True):
@@ -195,7 +197,21 @@ def settle_interrupted_sends(p: Pass) -> None:
             p.act(f"{symbol}: the send was interrupted before anything reached IBKR; it will not be sent again", tid)
 
 
-def kill_switch(p: Pass) -> None:
+def money_check(p: Pass) -> str | None:
+    """Why the bridge is close-only now (see guards.money_hold), alerted once. An error reading the account
+    counts as close-only: no new risk without knowing what the account is worth."""
+    try:
+        reason = money_hold(p)
+    except Exception as e:  # noqa: BLE001
+        reason = f"could not read the account's value ({error_kind(e)}: {e})"
+    if reason:
+        p.say(f"Close-only: {reason}")
+        p.alert("close-only", f"CLOSE-ONLY: {reason}. Nothing new is sent and unfilled entries are cancelled;"
+                " open trades keep their stops and still close at the out-by time.")
+    return reason
+
+
+def kill_switch(p: Pass, why: str = "kill switch") -> None:
     """Cancels the unfilled entries of each open ticket, once per ticket, with one Telegram line for all."""
     done = []
     for row in p.state.rows(p.session, open_only=True):
@@ -205,13 +221,13 @@ def kill_switch(p: Pass) -> None:
             if p.send:
                 p.broker.cancel(row["ticket_id"], entries_only=True)
                 p.state.update(row["ticket_id"], killed=1)
-                p.state.log("action", "kill switch: unfilled entries cancelled", row["ticket_id"])
-            p.say(f"kill switch: cancel unfilled entries for {row['symbol']}")
+                p.state.log("action", f"{why}: unfilled entries cancelled", row["ticket_id"])
+            p.say(f"{why}: cancel unfilled entries for {row['symbol']}")
             done.append(row["symbol"])
         except Exception as e:  # noqa: BLE001
             p.failed(f"cancelling {row['symbol']}", e, row["ticket_id"])
     if done and p.send:
-        p.notify(f"[{p.mode} IBKR] kill switch: cancelled unfilled entries for {', '.join(done)}. Stops and"
+        p.notify(f"[{p.mode} IBKR] {why}: cancelled unfilled entries for {', '.join(done)}. Stops and"
                  " targets stay at IBKR.")
 
 
@@ -230,6 +246,8 @@ def send_new(p: Pass, tickets: list[Ticket], kill: bool, hold: str | None) -> No
         p.say(f"New tickets are on hold: {hold}")
         return
     for t in waiting:
+        if paused(p):
+            return
         try:
             at_ibkr = AtIbkr.read(p.broker)  # read again for each ticket: the last one may have just gone out
             if at_ibkr.knows(t.id):
@@ -242,6 +260,17 @@ def send_new(p: Pass, tickets: list[Ticket], kill: bool, hold: str | None) -> No
             p.alert(f"unknown:{t.id}", f"skipped {t.symbol}: {e}. Nothing was sent for it.")
         except Exception as e:  # noqa: BLE001
             p.failed(f"sending {t.symbol}", e, t.id)
+
+
+def paused(p: Pass) -> bool:
+    """Checked before each ticket: too many orders in the last hour, or too many big losses today."""
+    for kind, check in (("pace", pace_hold), ("losses", losses_hold)):
+        reason = check(p)
+        if reason:
+            p.say(f"New tickets are on hold: {reason}")
+            p.alert(f"hold:{kind}", f"no new tickets: {reason}.")
+            return True
+    return False
 
 
 def adopt(p: Pass, t: Ticket) -> None:
@@ -268,6 +297,11 @@ def send_one(p: Pass, t: Ticket, at_ibkr: AtIbkr) -> None:
     )
     if problems:
         p.say(f"skip {t.symbol} ({t.id}): " + "; ".join(problems))
+        return
+    problems = quote_problems(p, t.symbol)
+    if problems:
+        p.say(f"skip {t.symbol} ({t.id}): " + "; ".join(problems))
+        p.alert(f"quote:{t.id}", f"skipped {t.symbol} for now: " + "; ".join(problems))
         return
     brackets = O.brackets_for(t)
     if not p.send:
@@ -423,7 +457,9 @@ def out_by_close(p: Pass, row, tl: Tally, own: float) -> None:
     if not p.send:
         p.act(f"{symbol} out-by time: cancel what is left" + (f", close {abs(own):g} shares" if own else ""), tid)
         return
-    closing = close_ticket(p.broker, tid, symbol, p.account)
+    steps = p.settings["out_by_close"]["limit_through_pct"]
+    tries = row["close_tries"] or 0
+    closing = close_ticket(p.broker, tid, symbol, p.account, limit_through_pct=steps[tries] if tries < len(steps) else None)
     if closing.status == "flat":
         fills, long = p.broker.fills(tid), ticket_is_long(row, None)
         finish(p, row, tally(fills, long), exit_kinds(fills, long))
