@@ -8,12 +8,12 @@ Owner: Ryan (beginner trader, not a developer). Keep everything in plain languag
 
 ## 1. Who does what
 
-| Role | Who | Job | Never does |
-|---|---|---|---|
-| Owner | Ryan | Approves rule changes, real-money decisions, and anything hard to undo | Writes code by hand |
-| Builder and brain | Claude | Writes and fixes code, runs the 10-agent desk, makes trade decisions, does deep analysis and the weekly review | Places real trades without Ryan's approval |
-| Scout and checker | Grok | Real-time news and X sentiment, hype detection, blind second opinion on trades, reviews Claude's code changes | Writes the main code, makes final trade calls, touches the brokerage |
-| Robot | GitHub Actions | Runs everything on schedule, runs the free checks, passes messages between Claude and Grok, sends Telegram alerts | Makes judgment calls |
+| Role              | Who            | Job                                                                                                               | Never does                                                           |
+| ----------------- | -------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Owner             | Ryan           | Approves rule changes, real-money decisions, and anything hard to undo                                            | Writes code by hand                                                  |
+| Builder and brain | Claude         | Writes and fixes code, runs the 10-agent desk, makes trade decisions, does deep analysis and the weekly review    | Places real trades without Ryan's approval                           |
+| Scout and checker | Grok           | Real-time news and X sentiment, hype detection, blind second opinion on trades, reviews Claude's code changes     | Writes the main code, makes final trade calls, touches the brokerage |
+| Robot             | GitHub Actions | Runs everything on schedule, runs the free checks, passes messages between Claude and Grok, sends Telegram alerts | Makes judgment calls                                                 |
 
 Rule of thumb: Claude builds, Grok checks, code verifies, Ryan approves.
 
@@ -51,7 +51,7 @@ Grok's signals are one input, never a trigger on their own.
 ## 4. The code pipeline (GitHub)
 
 1. Claude makes code changes on a branch and opens a pull request (PR) with a plain-language summary at the top.
-2. A GitHub Action runs the free checks: tests, a backtest on recent data, and a lint check.
+2. GitHub Actions run the free checks on every PR: lint, typecheck and build (`build.yml`), and the desk, IBKR bridge, quant, intraday and research tests (`tests.yml`). The tests replay the backtest code on made-up bars, so they need no keys and cost nothing. A backtest on recent real prices needs a market-data key, so it is not a per-PR check yet; Ryan decides whether to add one.
 3. A GitHub Action sends **only the diff** to Grok for review. Grok replies with:
    - `APPROVE`, `QUESTIONS`, or `CHANGES NEEDED`
    - the top 3 issues at most, each with the file and line
