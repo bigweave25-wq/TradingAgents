@@ -2688,7 +2688,7 @@ async function sideReport(ledger: Ledger, label: string, result: SideResult): Pr
   noteDataOutage(ledger, `${label.toLowerCase()} scan`, null);
   if (result.stopped) console.log(`${label} ideas are logged but not sent: ${result.stopped}.`);
   console.log(
-    `${label}, day after ${result.day}: ${result.ideas.length} ideas, ${result.logged} logged only, ${result.repeats} already logged.`,
+    `${label}, day after ${result.day}: ${result.ideas.length} ideas, ${result.logged} logged only, ${result.repeats} already logged${result.tooTight ? `, ${result.tooTight} left out (stop too close)` : ""}.`,
   );
   const c = result.council;
   if (c)

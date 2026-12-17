@@ -443,3 +443,54 @@ test("a crypto scan told to stop (taps unread) logs its ideas but sends none", a
     ledger.close();
   }
 });
+
+test("a cash-like stand-in (SHY: about 0.1% a day) gets no futures idea; the same fund moving 0.7% a day does", () => {
+  assert.ok(CHAMPION);
+  const quiet = series(80, (i) => 81.5 + i * 0.01).map((b) => ({
+    ...b,
+    open: b.close - 0.02,
+    high: b.close + 0.05,
+    low: b.close - 0.05,
+    volume: 5_000_000,
+  }));
+  assert.ok(averageRangePct(quiet.slice(-20)) < 0.2, "the fixture is as quiet as SHY");
+  assert.equal(standInSetup("SHY", quiet, CHAMPION), null);
+  // The floor is the stock scan list's: 0.4% by default, and a settings value moves it.
+  const lively = series(80, (i) => 300 + i * 0.05).map((b) => ({ ...b, volume: 50_000 }));
+  assert.ok(averageRangePct(lively.slice(-20)) > 0.4);
+  assert.ok(standInSetup("RICH", lively, CHAMPION));
+  assert.equal(standInSetup("RICH", lively, CHAMPION, 5), null);
+});
+
+test("the futures scan leaves out an idea whose stop is under the minimum distance, and says how many", async () => {
+  assert.ok(CHAMPION);
+  const rich = series(80, (i) => 300 + i * 0.05).map((b) => ({ ...b, volume: 50_000 }));
+  const last = rich.at(-1)?.date ?? "";
+  const run = async (minStopPct: number) => {
+    const ledger = new Ledger(":memory:");
+    try {
+      const result = await futuresScan({
+        ledger,
+        config: {
+          ...CONFIG,
+          risk: { ...CONFIG.risk, minStopPct },
+          futures: { standIns: { RICH: "test futures" }, riskPerTradePct: 0.25, maxPerDay: 2 },
+        },
+        recipes: [CHAMPION],
+        provider: fakeProvider(new Map([["RICH", rich]])),
+        now: new Date(`${last}T23:00:00Z`),
+      });
+      return { result, logged: ledger.proposals().length };
+    } finally {
+      ledger.close();
+    }
+  };
+  const normal = await run(0.3);
+  assert.equal(normal.result.ideas.length, 1);
+  assert.equal(normal.result.tooTight, 0);
+  // A stop 50% from the entry is out of reach for any idea: nothing is sent and nothing is logged.
+  const strict = await run(50);
+  assert.equal(strict.result.ideas.length, 0);
+  assert.equal(strict.result.tooTight, 1);
+  assert.equal(strict.logged, 0, "an idea the stop rule blocks never enters the record");
+});
