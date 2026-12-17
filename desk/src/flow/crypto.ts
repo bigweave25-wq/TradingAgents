@@ -3,10 +3,11 @@ import { completedBars } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Proposal, Recipe } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
+import { averageRangePct, DEFAULT_MIN_RANGE_PCT } from "../data/universe.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type CouncilRun, councilScan } from "../lab/council.ts";
 import { moodBars, readMood } from "../risk/mood.ts";
-import { shortsOff } from "../risk/riskDesk.ts";
+import { shortsOff, stopTooTight } from "../risk/riskDesk.ts";
 import { panelLine } from "./panel.ts";
 import { holdsOf, type ReviewResult, review } from "./review.ts";
 
@@ -26,6 +27,8 @@ export interface SideResult {
   /** Logged and graded, but over the day's budget or too small to size. */
   logged: number;
   repeats: number;
+  /** Futures ideas left out because the stop sat under the minimum distance from the entry. */
+  tooTight: number;
   dataErrors: string[];
   /** Why nothing is sent today, if so: the kill switch, the drawdown halt or unread taps. */
   stopped: string | null;
@@ -118,11 +121,20 @@ export function dollarVolume(bars: readonly Bar[]): number | null {
 /**
  * An ETF stand-in's setup, with the share-count floor swapped for the same floor in dollars: a stand-in
  * that trades fewer shares at a higher price can qualify, and one trading under $5M a day never does.
+ * A stand-in that barely moves (a short-Treasury fund such as SHY, about 0.1% a day) gets no idea either,
+ * the same range floor the stock scan list uses: its stop would sit cents away and the cost alone would
+ * be several R.
  */
-export function standInSetup(symbol: string, bars: Bar[], recipe: Recipe) {
+export function standInSetup(
+  symbol: string,
+  bars: Bar[],
+  recipe: Recipe,
+  minRangePct: number = DEFAULT_MIN_RANGE_PCT,
+) {
   const g = recipe.genes;
   const dollars = dollarVolume(bars);
   if (dollars === null || dollars < g.minPrice * g.minAvgVolume) return null;
+  if (averageRangePct(bars.slice(-20)) < minRangePct) return null;
   return runSetup(symbol, bars, { ...recipe, genes: { ...g, minAvgVolume: 0 } });
 }
 
@@ -161,6 +173,7 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     ideas: [],
     logged: 0,
     repeats: 0,
+    tooTight: 0,
     dataErrors: [...reviewed.skipped],
     stopped: null,
   };
@@ -210,7 +223,7 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
         .filter(([, series]) => series.at(-1)?.date === day)
         .map(([symbol, series]) =>
           cls.dollarFloor
-            ? standInSetup(symbol, series, recipe)
+            ? standInSetup(symbol, series, recipe, opts.config.universe?.minRangePct)
             : cryptoSetup(symbol, series, recipe, config),
         ),
     )
@@ -232,6 +245,12 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     }
     const proposal: Proposal = { ...idea, recipeId, id: `${idea.basedOn}:${idea.symbol}:${recipeId}`, runId };
     const far = proposal.side === "long" ? proposal.entryHigh : proposal.entryLow;
+    // The Risk Desk's minimum-stop rule, which this lane does not pass through: a stop only cents away
+    // makes the round-trip cost several R, so the idea is not logged at all (it would only skew the record).
+    if (cls.kind === "futures" && stopTooTight(far, proposal.stop, config.risk.minStopPct)) {
+      result.tooTight++;
+      continue;
+    }
     const perUnit = Math.abs(far - proposal.stop);
     const raw = perUnit > 0 ? Math.min(riskDollars / perUnit, maxValue / far) : 0;
     const quantity = cls.fractional ? Math.floor(raw * 1e6) / 1e6 : Math.floor(raw);
@@ -290,7 +309,7 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     runId,
     ideas.length === 0
       ? `ran: no ${cls.kind} setups`
-      : `${result.ideas.length} ${cls.kind} ideas, ${result.logged} logged only, ${result.repeats} repeats`,
+      : `${result.ideas.length} ${cls.kind} ideas, ${result.logged} logged only, ${result.repeats} repeats${result.tooTight ? `, ${result.tooTight} left out (stop too close)` : ""}`,
   );
   return result;
 }
