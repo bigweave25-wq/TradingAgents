@@ -213,7 +213,11 @@ jobs:
           key: desk-vault-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: desk-vault-
       - name: Open the cached ledger
+        id: open
         if: steps.ledger.outputs.cache-matched-key != ''
+        # A copy that cannot be opened does not stop the job here: the backup step below tries the
+        # encrypted backup artifact, and "Check the ledger was opened" stops the run if that fails too.
+        continue-on-error: true
         env:
           PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
         run: .github/scripts/ledger-vault.sh unpack
@@ -227,28 +231,70 @@ jobs:
           key: desk-ledger-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: desk-ledger-
       # GitHub drops a cache after 7 days unused. Then the latest encrypted backup brings it back.
+      # It is also tried when the cached ledger exists but cannot be opened.
       - name: Restore the ledger from its backup
         id: backup
-        if: steps.ledger.outputs.cache-matched-key == '' && steps.oldcache.outputs.cache-matched-key == ''
+        if: >-
+          (steps.ledger.outputs.cache-matched-key == '' && steps.oldcache.outputs.cache-matched-key == '') ||
+          (steps.ledger.outputs.cache-matched-key != '' && steps.open.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
           PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
         run: |
-          if [ -z "$PASSPHRASE" ]; then echo "No LEDGER_BACKUP_PASSPHRASE, so no backup to restore."; exit 0; fi
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=desk-ledger-backup&per_page=10" \
-            --jq '[.artifacts[] | select(.expired | not)][0].id // empty')
-          if [ -z "$id" ]; then echo "No ledger backup found."; exit 0; fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/backup.zip"
-          unzip -o -q "$RUNNER_TEMP/backup.zip" -d "$RUNNER_TEMP/backup"
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PASSPHRASE \
-            -in "$RUNNER_TEMP/backup/ledger.tar.gz.enc" | tar -xz
-          echo "restored=yes" >> "$GITHUB_OUTPUT"
-          echo "::notice::Ledger restored from backup artifact $id."
-      - name: Note a new ledger
-        if: >-
-          steps.ledger.outputs.cache-matched-key == '' && steps.oldcache.outputs.cache-matched-key == '' &&
-          steps.backup.outputs.restored != 'yes'
-        run: echo "::warning::No saved ledger or backup found, so this run starts a new one."
+          # Outputs: restored=yes when a backup opened; found=yes when a backup artifact exists.
+          # A backup that cannot be opened is left to the check below, which stops the run.
+          if [ -z "$PASSPHRASE" ]; then echo "::warning::No LEDGER_BACKUP_PASSPHRASE, so no backup can be opened."; exit 0; fi
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=desk-ledger-backup&per_page=20" \
+            --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | reverse | .[].id')
+          if [ -z "$ids" ]; then echo "No ledger backup found."; exit 0; fi
+          echo "found=yes" >> "$GITHUB_OUTPUT"
+          for id in $ids; do
+            rm -rf "$RUNNER_TEMP/backup" "$RUNNER_TEMP/backup.zip"
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/backup.zip" ||
+              ! unzip -o -q "$RUNNER_TEMP/backup.zip" -d "$RUNNER_TEMP/backup"; then
+              echo "::warning::Ledger backup artifact $id could not be downloaded."
+              continue
+            fi
+            if .github/scripts/ledger-vault.sh restore "$RUNNER_TEMP/backup/ledger.tar.gz.enc"; then
+              echo "restored=yes" >> "$GITHUB_OUTPUT"
+              echo "::notice::Ledger restored from backup artifact $id."
+              exit 0
+            fi
+            echo "::warning::Ledger backup artifact $id could not be opened; trying the next older one."
+          done
+          echo "::warning::No ledger backup artifact could be opened."
+      # The ledger must be open, or this must be a first-ever run, before the desk runs or anything is
+      # saved. Only a ledger that passed here is ever saved at the end (desk/.ledger-ready).
+      - name: Check the ledger was opened
+        id: ready
+        env:
+          CACHED: ${{ steps.ledger.outputs.cache-matched-key }}
+          OPENED: ${{ steps.open.outcome }}
+          OLD: ${{ steps.oldcache.outputs.cache-matched-key }}
+          BACKUP_STEP: ${{ steps.backup.outcome }}
+          RESTORED: ${{ steps.backup.outputs.restored }}
+          FOUND: ${{ steps.backup.outputs.found }}
+        run: |
+          rm -f desk/.ledger-ready
+          ready=""
+          if [ -n "$CACHED" ] && [ "$OPENED" = "success" ]; then
+            ready="the cached ledger"
+          elif [ -z "$CACHED" ] && [ -n "$OLD" ]; then
+            ready="the old plain ledger cache"
+          elif [ "$RESTORED" = "yes" ]; then
+            ready="the encrypted backup artifact"
+          fi
+          if [ -n "$ready" ]; then
+            echo "Ledger opened from $ready."
+          elif [ -n "$CACHED" ] || [ "$FOUND" = "yes" ] || [ "$BACKUP_STEP" = "failure" ]; then
+            echo "::error::The saved desk ledger could not be opened: the cached copy, if there was one, failed to open (LEDGER_BACKUP_PASSPHRASE changed, or the copy is damaged), and no encrypted backup artifact could be opened either. The run stops here and saves nothing, so the saved ledger is kept as it is. Put back the passphrase the ledger was saved with, or restore a backup by hand, then run again."
+            exit 1
+          else
+            echo "::warning::First run: no saved ledger cache and no backup artifact exist, so this run starts a new, empty paper ledger."
+            [ -n "${GITHUB_STEP_SUMMARY:-}" ] && printf '### New paper ledger\n\nNo saved ledger cache and no backup artifact were found, so this run starts a new, empty paper ledger.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          mkdir -p desk
+          touch desk/.ledger-ready
 
       # Quinn's picks for the morning scan, and the top of its weekly report for the league report: read
       # from the quant desk's own encrypted store (quant.yml), never saved by the desk. Missing picks are a
@@ -378,7 +424,10 @@ jobs:
       # Not after a push run: it is read-only, so a merge can never overwrite what a timed run saved.
       - name: Lock the ledger
         id: lock
-        if: always() && github.event_name != 'push' && hashFiles('desk/data/desk.db') != ''
+        # Only when the ledger was opened (or this was a first run): never save over a ledger that could not be opened.
+        if: >-
+          always() && github.event_name != 'push' && hashFiles('desk/data/desk.db') != '' &&
+          hashFiles('desk/.ledger-ready') != ''
         env:
           PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
         run: .github/scripts/ledger-vault.sh pack
@@ -398,7 +447,7 @@ jobs:
         id: pack
         if: >-
           always() && github.event_name != 'push' && github.ref == 'refs/heads/main' &&
-          hashFiles('desk/data/desk.db') != '' &&
+          hashFiles('desk/data/desk.db') != '' && hashFiles('desk/.ledger-ready') != '' &&
           (github.event.schedule == '8 12 * * 1-5' || github.event.schedule == '8 13 * * 1-5' ||
           (github.event_name == 'workflow_dispatch' && (inputs.slot == '' || inputs.command == 'scan')))
         env:
