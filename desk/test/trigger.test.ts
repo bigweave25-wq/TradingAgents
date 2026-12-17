@@ -243,9 +243,16 @@ test("a morning list already sent today (even by hand) makes a late scan copy si
   ledger.close();
 });
 
-test("a late scan copy after a morning list sent by hand: no phone note", () => {
+test("a late scan copy after a morning list sent by hand: no phone note", (t) => {
+  // The slot has to fall on today's New York date, or it is (rightly) not covered by today's list. Keep it
+  // up to 5 hours back but never before New York midnight; just after midnight no late slot fits today.
+  const lateMinutes = Math.min(5 * 60, newYorkNow().minutes - 2);
+  if (lateMinutes < 120) {
+    t.skip("too close to New York midnight for a late slot on the same day");
+    return;
+  }
   const dir = mkdtempSync(join(tmpdir(), "desk-slot-"));
-  const slot = new Date(Date.now() - 5 * 3_600_000);
+  const slot = new Date(Date.now() - lateMinutes * 60_000);
   slot.setUTCSeconds(0, 0);
   const db = join(dir, "desk.db");
   try {
