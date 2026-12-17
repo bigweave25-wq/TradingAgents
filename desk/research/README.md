@@ -1,0 +1,72 @@
+# Market research
+
+Research only. Three tests that need data this repository does not keep, started by hand from the Actions tab
+(**Market research**, `.github/workflows/market-research.yml`, pick a task). It reads daily bars from Alpaca's
+market data host and filings from the SEC's own hosts, and prints aggregate results. It places no orders,
+talks to no broker, and touches no desk state, ledger or `desk.yml`. Bars and filings stay in memory for the run.
+
+Every test is **after costs** (5 bps slippage and 0.7 bps commission each way; 5 bps per unit traded in the
+sleeves), split into a **dev half** and a **held-out half** (default: before / from 2022-01-01), and reports a 95%
+range that resamples whole months so clustered trades do not look independent.
+
+## The tasks
+
+| Task           | Question                                                                     | Data                                                   |
+| -------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `thirteenf`    | Does what the biggest funds hold and add help a mid or long hold?            | SEC EDGAR 13F-HR filings; OpenFIGI for CUSIP to ticker |
+| `fundamentals` | Does a Buffett-style quality screen help, using figures as they were public? | SEC XBRL company facts                                 |
+| `survivorship` | How much does today's stock list flatter the key tests?                      | Alpaca inactive assets and their daily bars            |
+
+### thirteenf
+
+Funds are matched by name on EDGAR (the run prints how many of the list matched), their 13F-HR filings from the
+start date are read, and each filing counts **from the trading day after its filing date** (a 13F describes a
+quarter end but is public up to 45 days later), so nothing here knows what the market did not. Signals per
+stock and day: how many funds hold it, the sum of their portfolio weights in it, and how many funds' latest
+filing is new in it or raised the shares by 25%+. They are tested two ways: as a filter on a base set of long
+entries (a close above the prior 20-day high, above the 200-day, $10M+ a day) under three exit rules, and as a
+monthly long-only sleeve of the top 30 against all liquid stocks and SPY. CUSIPs are mapped to tickers with
+OpenFIGI's free service, only for CUSIPs held by three or more funds, and only tickers in the stock list count.
+
+### fundamentals
+
+Annual figures (net income, revenue, operating income, equity, long-term debt, shares) come from 10-K facts. Each
+period uses the **first** filing of its figure (later filings restate it), and counts from the trading day after
+that filing date. A stock needs five consecutive fiscal years. Quality = ROE 15%+, operating margin 15%+, long-term
+debt to equity 0.5 or less, and profit in each of the five years; "quality and cheap" adds an earnings yield of 4%+
+at that day's price. Tested as monthly equal-weight sleeves against all liquid stocks and SPY, and as a filter on the
+same base entries.
+
+### survivorship
+
+Lists the US stocks Alpaca marks inactive (delisted, merged away, bankrupt), reads their daily bars, and reruns two
+key tests on the survivors alone and on survivors plus the dead: the base long entries and a monthly momentum
+sleeve (top 20 by 126-day return, liquid, above the 200-day). A trade or holding whose bars end is closed at the
+last close seen.
+
+## Limits worth knowing
+
+- The stock list is today's (`../intraday/universe.txt`), so even the "with dead stocks" run only adds back the
+  dead stocks Alpaca still has bars for. A ticker reused by a newer company can mix two histories.
+- The 13F fund list is a plain list of large names; passive index managers are left out on purpose. A fund that
+  does not match by name is skipped, and the run says how many matched.
+- Fundamentals use a handful of XBRL tags; a company that reports debt or revenue under another tag may be
+  missing or read as having no debt. Financial companies fit these ratios badly.
+- Short filings gaps, odd fiscal calendars and restated figures are handled by first print and five consecutive
+  years, nothing cleverer.
+- Sleeve returns assume daily equal-weight rebalancing inside each month (a small difference from drifting weights).
+
+## Settings
+
+`RESEARCH_TASK`, `RESEARCH_START`, `RESEARCH_END`, `RESEARCH_SPLIT`, `RESEARCH_FEED`, `RESEARCH_MAX_SYMBOLS`,
+`RESEARCH_TOP_FUNDS`, `RESEARCH_MAX_CUSIPS`, `RESEARCH_MAX_DEAD` (the workflow inputs set them). Keys:
+`ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`; optional `SEC_CONTACT_EMAIL` for the SEC's required User-Agent.
+
+## Tests
+
+```
+python3 -m pip install -r research/requirements.txt
+python3 -m pytest -q research/tests
+```
+
+They use made-up bars, filings and figures only: no network, no keys.

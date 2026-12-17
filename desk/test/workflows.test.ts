@@ -347,6 +347,7 @@ test("every workflow pins each action to a full commit SHA", () => {
     "tests.yml",
     "quant.yml",
     "intraday-research.yml",
+    "market-research.yml",
   ]) {
     const jobs = (workflow(name) as { jobs: Record<string, Job> }).jobs;
     for (const [id, job] of Object.entries(jobs))
@@ -533,5 +534,43 @@ test("intraday-research.yml: by hand only, read-only, the data keys in one step,
     assert.doesNotMatch(s.run ?? "", /\$\{\{/, "no expression inside a shell script");
   const run = job.steps.find((s) => s.name === "Run the intraday research");
   assert.match(run?.run ?? "", /python3 -m intraday/);
+  assert.match(run?.run ?? "", /::error::/, "missing keys fail loudly");
+});
+
+test("market-research.yml: by hand only, read-only, the data keys in one step, nothing kept, nothing traded", () => {
+  const wf = workflow("market-research.yml") as {
+    on: Record<string, unknown>;
+    permissions: unknown;
+    concurrency: unknown;
+    jobs: Record<string, { permissions: unknown; "timeout-minutes": number; steps: Step[] }>;
+  };
+  assert.deepEqual(Object.keys(wf.on), ["workflow_dispatch"], "no schedule, push or pull request");
+  assert.deepEqual(wf.permissions, { contents: "read" });
+  assert.deepEqual(wf.concurrency, { group: "market-research", "cancel-in-progress": false });
+  const job = wf.jobs.research as (typeof wf.jobs)[string];
+  assert.deepEqual(job.permissions, { contents: "read" });
+  assert.ok(Number(job["timeout-minutes"]) > 0);
+  const text = readFileSync(new URL(".github/workflows/market-research.yml", root), "utf8");
+  const withSecrets = job.steps.filter((s) => JSON.stringify(s).includes("secrets."));
+  assert.equal(withSecrets.length, 1, "the keys are used by one step only");
+  assert.equal(withSecrets[0]?.env?.ALPACA_API_KEY_ID, gh("secrets.ALPACA_API_KEY_ID"));
+  assert.equal(withSecrets[0]?.env?.ALPACA_API_SECRET_KEY, gh("secrets.ALPACA_API_SECRET_KEY"));
+  assert.equal(
+    withSecrets[0]?.env?.SEC_CONTACT_EMAIL,
+    gh("secrets.SEC_CONTACT_EMAIL || vars.SEC_CONTACT_EMAIL"),
+  );
+  assert.doesNotMatch(
+    text,
+    /secrets\.(?!ALPACA_API_(KEY_ID|SECRET_KEY)\b|SEC_CONTACT_EMAIL\b)[A-Z_]+/,
+    "no other secret",
+  );
+  assert.doesNotMatch(
+    text,
+    /upload-artifact|actions\/cache|gh release|git (push|commit|add)|TELEGRAM_|ANTHROPIC_API_KEY/,
+  );
+  for (const s of job.steps)
+    assert.doesNotMatch(s.run ?? "", /\$\{\{/, "no expression inside a shell script");
+  const run = job.steps.find((s) => s.name === "Run the market research");
+  assert.match(run?.run ?? "", /python3 -m research/);
   assert.match(run?.run ?? "", /::error::/, "missing keys fail loudly");
 });
