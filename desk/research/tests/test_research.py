@@ -345,3 +345,19 @@ def test_a_task_must_be_named(monkeypatch):
     monkeypatch.setenv("RESEARCH_TASK", "something else")
     with pytest.raises(SystemExit):
         run.main()
+
+
+def test_the_sec_tasks_need_a_contact_email_before_anything_slow(monkeypatch):
+    from research import run
+
+    monkeypatch.setenv("RESEARCH_TASK", "fundamentals")
+    for bad in ("", "not an email"):
+        monkeypatch.setenv("SEC_CONTACT_EMAIL", bad)
+        with pytest.raises(SystemExit, match="SEC_CONTACT_EMAIL"):
+            run.main()
+    # the survivorship task does not read the SEC, so it does not ask
+    monkeypatch.setenv("RESEARCH_TASK", "survivorship")
+    monkeypatch.setenv("SEC_CONTACT_EMAIL", "")
+    monkeypatch.setenv("RESEARCH_START", "not a date")
+    with pytest.raises(SystemExit, match="RESEARCH_START"):
+        run.main()

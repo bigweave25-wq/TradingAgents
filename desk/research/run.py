@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import sys
 
 from . import common as cm
@@ -21,6 +22,10 @@ def main() -> str:
     task = os.environ.get("RESEARCH_TASK", "")
     if task not in ("thirteenf", "fundamentals", "survivorship"):
         raise SystemExit("RESEARCH_TASK must be thirteenf, fundamentals or survivorship")
+    if task in ("thirteenf", "fundamentals") and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", os.environ.get("SEC_CONTACT_EMAIL", "").strip()):
+        # The SEC turns away automated readers that do not name a contact (HTTP 403), as the desk's own SEC
+        # reader (src/data/sec.ts) also requires. Stop before the slow part rather than after it.
+        raise SystemExit("::error::SEC_CONTACT_EMAIL (a repository secret or variable holding a contact email) must be set for this task: the SEC refuses readers that do not name one.")
     start = cm.env_date("RESEARCH_START", "2015-12-01")
     end = cm.env_date("RESEARCH_END", cm.yesterday())
     split = cm.env_date("RESEARCH_SPLIT", "2022-01-01")
