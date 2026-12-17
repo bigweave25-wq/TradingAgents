@@ -38,6 +38,15 @@ export function parseDirectory(text: string): string[] {
   return [...out].sort();
 }
 
+/** Cash-like and T-bill funds range a few hundredths of a percent a day; a stock is rarely under 0.5%. */
+export const DEFAULT_MIN_RANGE_PCT = 0.4;
+
+/** The average of (high - low) / close over the bars, in percent. */
+export function averageRangePct(bars: readonly { high: number; low: number; close: number }[]): number {
+  const ranges = bars.filter((b) => b.close > 0).map((b) => ((b.high - b.low) / b.close) * 100);
+  return ranges.length ? ranges.reduce((a, b) => a + b, 0) / ranges.length : 0;
+}
+
 export interface LiquidPick {
   symbol: string;
   close: number;
@@ -47,12 +56,13 @@ export interface LiquidPick {
 
 /**
  * The liquid ones: last close at least `minPrice` and average volume over the last 20 sessions at
- * least `minAvgVolume` (the Risk Desk's own floors), most traded in dollars first, at most `max`.
+ * least `minAvgVolume` (the Risk Desk's own floors), and an average daily range of at least
+ * `minRangePct` (so cash-like funds drop out), most traded in dollars first, at most `max`.
  */
 export async function liquidStocks(
   data: BatchDailyBars,
   candidates: readonly string[],
-  opts: { minPrice: number; minAvgVolume: number; max: number; now: Date },
+  opts: { minPrice: number; minAvgVolume: number; max: number; now: Date; minRangePct?: number | undefined },
 ): Promise<LiquidPick[]> {
   const start = new Date(opts.now.getTime() - 40 * 86_400_000).toISOString().slice(0, 10);
   await data.prefetch(candidates, start);
@@ -68,6 +78,7 @@ export async function liquidStocks(
     if (!last || bars.length < 10) continue;
     const avgVolume = bars.reduce((sum, b) => sum + b.volume, 0) / bars.length;
     if (last.close < opts.minPrice || avgVolume < opts.minAvgVolume) continue;
+    if (averageRangePct(bars) < (opts.minRangePct ?? DEFAULT_MIN_RANGE_PCT)) continue;
     picks.push({ symbol, close: last.close, avgVolume, dollarVolume: avgVolume * last.close });
   }
   return picks.sort((a, b) => b.dollarVolume - a.dollarVolume).slice(0, opts.max);
@@ -113,6 +124,7 @@ export async function scanSymbols(
       minAvgVolume: config.risk.minAvgVolume,
       max: u.maxSymbols,
       now,
+      minRangePct: u.minRangePct,
     });
     if (picks.length === 0) throw new DataError("no listed stock cleared the price and volume floors");
     const list = picks.map((p) => p.symbol);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Proposal } from "../src/core/types.ts";
-import { type DeskState, deskStop, rule } from "../src/risk/riskDesk.ts";
+import { type DeskState, deskStop, rule, stopTooTight } from "../src/risk/riskDesk.ts";
 import { CONFIG } from "./helpers.ts";
 
 const P: Proposal = {
@@ -130,4 +130,24 @@ test("a multi-day idea waits while the overnight limit is full; a day trade does
   assert.match(swing.vetoes.join(";"), /already held overnight/);
   assert.ok(rule(P, fresh({ openTrades: max }), CONFIG, 1).approved);
   assert.ok(rule(P, fresh({ openTrades: max - 1 }), CONFIG, 3).approved);
+});
+
+test("a stop only cents from the entry is refused: the cost would eat the risk (cash-like funds)", () => {
+  // SHV-like: $110.18 with a 3 cent stop is 0.03% away.
+  const fund = {
+    ...P,
+    symbol: "SHV",
+    entryLow: 110.17,
+    entryHigh: 110.18,
+    stop: 110.15,
+    target1: 110.24,
+    target2: 110.27,
+    lastClose: 110.18,
+  };
+  const r = rule(fund, fresh(), CONFIG);
+  assert.ok(!r.approved);
+  assert.match(r.vetoes.join("; "), /stop is only 0\.03% from the entry, under 0\.3%/);
+  assert.equal(stopTooTight(42.1, 41.3), null, "a 1.9% stop is fine");
+  assert.equal(stopTooTight(42.1, 41.3, 2.5) === null, false, "the floor can be set higher");
+  assert.equal(stopTooTight(0, 1), null, "no price, no opinion");
 });

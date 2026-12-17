@@ -7,7 +7,7 @@ import type { Alert, Bar, Proposal } from "../src/core/types.ts";
 import { dayScorecard } from "../src/flow/dayScore.ts";
 import { cueText, dueCues, sendCues, type Taken, tradesOn } from "../src/flow/exitCues.ts";
 import { openCheckText, openVerdict } from "../src/flow/openCheck.ts";
-import { openR, saveWait, waitLine, waitR, waitRecord } from "../src/flow/waitOpen.ts";
+import { dropTightStops, openR, saveWait, waitLine, waitR, waitRecord } from "../src/flow/waitOpen.ts";
 import {
   findGaps,
   GAP_GO,
@@ -315,4 +315,22 @@ test("a symbol with < or & can't break the HTML of an exit cue or an opening che
   assert.match(text, /skip AT&amp;T&lt;B&gt;<\/b>/);
   assert.match(text, /gap &lt; 1%/);
   assert.doesNotMatch(text, /AT&T/);
+});
+
+test("the one-time cleanup drops cash-fund trades with a stop cents away, and nothing else", () => {
+  const ledger = new Ledger(":memory:");
+  const fund = { ...P, id: "shv", symbol: "SHV", entryLow: 110.17, entryHigh: 110.18, stop: 110.15 };
+  ledger.addProposal(fund, 100, "shadow");
+  ledger.addProposal({ ...P, id: "stock" }, 10, "shadow");
+  saveWait(ledger, "shv", -13.5, -13.5);
+  saveWait(ledger, "stock", 1, 0.5);
+  saveWait(ledger, "gone", -2, -2); // its idea is no longer in the ledger: kept
+  assert.equal(dropTightStops(ledger), 1);
+  assert.deepEqual(Object.keys(waitRecord(ledger).trades).sort(), ["gone", "stock"]);
+  assert.deepEqual(waitRecord(ledger).trades.stock, [1, 0.5], "the numbers are untouched");
+  // It runs once: a trade saved later is left alone by a second call.
+  saveWait(ledger, "shv", -13.5, -13.5);
+  assert.equal(dropTightStops(ledger), 0);
+  assert.ok("shv" in waitRecord(ledger).trades);
+  ledger.close();
 });

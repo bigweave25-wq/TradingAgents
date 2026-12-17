@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { newYorkNow } from "../src/core/clock.ts";
 import { Ledger } from "../src/core/db.ts";
+import { morningListSent } from "../src/flow/digest.ts";
 import {
   claimSlot,
   cronMatches,
@@ -218,6 +220,51 @@ test("a late scan when today's scan already ran: no phone note, not marked late"
     assert.equal(late.status, 0, late.stderr);
     assert.doesNotMatch(late.stdout, /^Late run: /m, "late=yes is not set");
     assert.match(late.stdout, /already ran today/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a morning list already sent today (even by hand) makes a late scan copy silent", () => {
+  const ledger = new Ledger(":memory:");
+  const late = {
+    how: "schedule" as const,
+    cron: "8 12 * * 1-5",
+    slot: at("2026-12-16T12:08:00Z"),
+    lateMinutes: 531,
+  };
+  const now = at("2026-12-16T21:00:00Z");
+  assert.equal(morningListSent(ledger, late, now), false, "no list yet: the warning stands");
+  ledger.setState("digest:2026-12-16", "2026-12-16T13:11:00.000Z");
+  assert.equal(morningListSent(ledger, late, now), true);
+  // A scan for an earlier day is not covered by today's list.
+  const yesterday = { ...late, slot: at("2026-12-15T12:08:00Z") };
+  assert.equal(morningListSent(ledger, yesterday, now), false);
+  ledger.close();
+});
+
+test("a late scan copy after a morning list sent by hand: no phone note", () => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-slot-"));
+  const slot = new Date(Date.now() - 5 * 3_600_000);
+  slot.setUTCSeconds(0, 0);
+  const db = join(dir, "desk.db");
+  try {
+    const ledger = new Ledger(db);
+    for (const t of [new Date(), slot])
+      ledger.setState(`digest:${newYorkNow(t).date}`, new Date().toISOString());
+    ledger.close();
+    const late = spawnSync(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", "desk/src/cli.ts", "scan", "--db", db],
+      {
+        cwd: fileURLToPath(new URL("../../", import.meta.url)),
+        env: { PATH: process.env.PATH, DESK_EVENT: "workflow_dispatch", DESK_SLOT: slot.toISOString() },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(late.status, 0, late.stderr);
+    assert.doesNotMatch(late.stdout, /^Late run: /m);
+    assert.match(late.stdout, /morning list already went to the phone/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

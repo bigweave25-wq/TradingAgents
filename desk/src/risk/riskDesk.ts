@@ -126,6 +126,18 @@ export function deskStop(state: DeskState, config: DeskConfig): string | null {
  * `holdDays`: sessions the idea would be held (1 for a day trade). A multi-day idea is held back while
  * `maxOpenTrades` positions are already carried overnight.
  */
+/** The default for `risk.minStopPct`: 0.3% keeps a round trip's cost (about 0.1%) near a third of the risk. */
+export const DEFAULT_MIN_STOP_PCT = 0.3;
+
+/** Why a stop is too close to the entry for the costs to be worth it, or null. */
+export function stopTooTight(entry: number, stop: number, minPct = DEFAULT_MIN_STOP_PCT): string | null {
+  if (!(entry > 0)) return null;
+  const pct = (Math.abs(entry - stop) / entry) * 100;
+  return pct < minPct
+    ? `stop is only ${pct.toFixed(2)}% from the entry, under ${minPct}%: the round-trip cost would eat the risk`
+    : null;
+}
+
 export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays = 1): RiskRuling {
   const r = config.risk;
   const watchOnly = deskStop(state, config);
@@ -139,6 +151,8 @@ export function rule(p: Proposal, state: DeskState, config: DeskConfig, holdDays
   const noShorts = p.side === "short" ? shortsOff(config) : null;
   if (noShorts) vetoes.push(noShorts);
   if (!(riskPerShare > 0)) vetoes.push("no valid stop beyond the entry");
+  const tight = stopTooTight(far, p.stop, r.minStopPct);
+  if (riskPerShare > 0 && tight) vetoes.push(tight);
   if (!config.outBy) vetoes.push("no out-by time");
   if (p.lastClose < r.minPrice) vetoes.push(`price ${money(p.lastClose)} is under ${money(r.minPrice)}`);
   if (p.avgVolume < r.minAvgVolume) {

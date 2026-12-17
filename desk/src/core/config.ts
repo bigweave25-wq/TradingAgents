@@ -144,6 +144,9 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (typeof config.universe.allStocks !== "boolean") fail('"universe.allStocks" must be true or false');
     if (!(Number.isInteger(config.universe.maxSymbols) && config.universe.maxSymbols > 0))
       fail('"universe.maxSymbols" must be a whole number above 0');
+    const range = config.universe.minRangePct;
+    if (range !== undefined && !(typeof range === "number" && range >= 0 && range <= 5))
+      fail('"universe.minRangePct" must be a number from 0 to 5');
   }
   if (config.crypto !== undefined) {
     const c = config.crypto;

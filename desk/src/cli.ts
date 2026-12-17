@@ -85,6 +85,7 @@ import {
   type MorningContext,
   morningContextLines,
   morningDelivery,
+  morningListSent,
   sendMorningList,
 } from "./flow/digest.ts";
 import {
@@ -147,7 +148,7 @@ import {
   type Trigger,
   triggerLine,
 } from "./flow/trigger.ts";
-import { openR, saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
+import { dropTightStops, openR, saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
 import { isQuietTime, quietPings, takeQuietPings } from "./flow/watchList.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
@@ -220,7 +221,7 @@ import { scoreboardFailedLines, scoreboardFeed, scoreboardLines } from "./report
 import type { Review } from "./report/tradeScore.ts";
 import { backfillMoods, moodHistoryStart, moodLine, moodToday, moodWords } from "./risk/mood.ts";
 import { regimeLine, regimeOn } from "./risk/regime.ts";
-import { deskStop } from "./risk/riskDesk.ts";
+import { deskStop, stopTooTight } from "./risk/riskDesk.ts";
 
 const USAGE = `Usage: npm run desk -- <command> [options]
 
@@ -1991,7 +1992,7 @@ async function stockChecks(ledger: Ledger, config: DeskConfig, desk: ButtonDesk 
 /**
  * A run that started too late sends no ideas. It still logs your taps (a kill switch above all). A late
  * morning scan also tells you on the phone, since no morning list will come, unless today's other scan
- * slot already ran (then nothing is lost, and the run is not marked late). In quiet hours the note
+ * slot already ran, or today's morning list already went out (then nothing is lost, and the run is not marked late). In quiet hours the note
  * waits for the next morning list instead of waking you.
  */
 async function refuseLate(
@@ -2008,6 +2009,12 @@ async function refuseLate(
     console.log(
       `Late copy, nothing lost: ${why} The ${ran.toISOString().slice(11, 16)} UTC scan already ran today.`,
     );
+    return;
+  }
+  // A scan run by hand (or by anything else) may have sent today's morning list already: then this late
+  // copy loses nothing, and a warning on the phone would only be noise.
+  if (command === "scan" && morningListSent(ledger, trigger)) {
+    console.log(`Late copy, nothing lost: ${why} Today's morning list already went to the phone.`);
     return;
   }
   console.log(`Late run: ${why}`);
@@ -2375,11 +2382,15 @@ async function waitOpenTest(
   graded: readonly { proposal: ProposalRow; worst: Outcome }[],
   keys: AlpacaKeys | null,
 ): Promise<string | null> {
+  const dropped = dropTightStops(ledger, config.risk.minStopPct);
+  if (dropped) console.log(`Wait test: dropped ${dropped} cash-fund trades with a stop only cents away.`);
   if (!keys) return null;
   const holdOf = holdsOf(recipes);
   const minutes = alpacaMinutes(keys);
   for (const { proposal: p, worst } of graded) {
     if (!(spottedIntraday(p.id) || holdOf(p.recipeId) === 1)) continue;
+    // A stop only cents away (a cash-like fund) makes the cost alone several R: it says nothing about waiting.
+    if (stopTooTight(p.side === "long" ? p.entryHigh : p.entryLow, p.stop, config.risk.minStopPct)) continue;
     try {
       const session = worst.tradeDate;
       const from = spottedIntraday(p.id) ? new Date(p.createdAt).getTime() : 0;
