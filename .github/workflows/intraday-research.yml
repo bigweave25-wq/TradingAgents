@@ -1,0 +1,90 @@
+name: Intraday research
+
+# Research only, started by hand from the Actions tab ("Run workflow"): it never runs on a schedule, a push
+# or a pull request. It reads 1-minute and daily bars from Alpaca's market data host with the desk's own
+# read-only data keys, tests day-trade ideas on them (desk/intraday/README.md) and prints aggregate results
+# only: counts, averages and ranges per idea, no ticker, no price, no date of a trade.
+#
+# - The bars stay in the runner's memory for the run. They are never written to a cache, an artifact, a
+#   release or the repository (licensed data).
+# - The keys are used by one step only, for request headers; they are never printed.
+# - No orders, no broker, no Telegram, no ledger, no desk state: the desk (desk.yml) is not touched.
+# - This repository is public, so the run log and the job summary are public too: they hold the aggregate
+#   table and nothing else.
+#
+# Repository secrets (the desk's own): ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY.
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: First trading day tested (YYYY-MM-DD)
+        default: "2024-01-01"
+      end:
+        description: Last trading day tested (YYYY-MM-DD); empty means yesterday
+        default: ""
+      split:
+        description: Days before this date are the dev half, on or after it the held-out half
+        default: "2025-07-01"
+      feed:
+        description: Alpaca data feed (sip falls back to iex by itself if the plan refuses it)
+        type: choice
+        default: sip
+        options:
+          - sip
+          - iex
+      min_gap:
+        description: Smallest gap-up at the open, in percent, for a day to be tested
+        default: "3"
+      max_days:
+        description: Most stock-days to test (a seeded sample is taken above this); about 5 minutes per 1,000
+        default: "6000"
+      rv5_min:
+        description: First-5-minute volume, as a multiple of a normal 5 minutes, that makes a stock in play
+        default: "10"
+      max_symbols:
+        description: Most symbols of the universe file to scan
+        default: "100000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intraday-research
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A virtual environment, so pip never touches the runner's own Python.
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m pip install -q -r desk/intraday/requirements.txt
+      - name: Run the intraday research
+        working-directory: desk
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          INTRADAY_START: ${{ inputs.start }}
+          INTRADAY_END: ${{ inputs.end }}
+          INTRADAY_SPLIT: ${{ inputs.split }}
+          INTRADAY_FEED: ${{ inputs.feed }}
+          INTRADAY_MIN_GAP: ${{ inputs.min_gap }}
+          INTRADAY_MAX_DAYS: ${{ inputs.max_days }}
+          INTRADAY_RV5_MIN: ${{ inputs.rv5_min }}
+          INTRADAY_MAX_SYMBOLS: ${{ inputs.max_symbols }}
+        run: |
+          if [ -z "$ALPACA_API_KEY_ID" ] || [ -z "$ALPACA_API_SECRET_KEY" ]; then
+            echo "::error::ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY must be set as repository secrets."
+            exit 1
+          fi
+          python3 -m intraday

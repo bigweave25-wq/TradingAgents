@@ -340,7 +340,14 @@ test("quant.yml: each schedule picks its command once, weekly improve on Saturda
 });
 
 test("every workflow pins each action to a full commit SHA", () => {
-  for (const name of ["desk.yml", "taps.yml", "bars-fetch.yml", "tests.yml", "quant.yml"]) {
+  for (const name of [
+    "desk.yml",
+    "taps.yml",
+    "bars-fetch.yml",
+    "tests.yml",
+    "quant.yml",
+    "intraday-research.yml",
+  ]) {
     const jobs = (workflow(name) as { jobs: Record<string, Job> }).jobs;
     for (const [id, job] of Object.entries(jobs))
       for (const s of job.steps ?? [])
@@ -497,4 +504,34 @@ test("tap-answer shifts never cancel each other, and a late night shift stops at
   assert.equal(shift("12:03"), "quick --minutes 350");
   assert.equal(shift("20:00"), "quick --minutes 150", "stops by 22:30 UTC");
   assert.equal(shift("05:41", "workflow_dispatch"), "quick --minutes 350", "a shift by hand runs");
+});
+
+test("intraday-research.yml: by hand only, read-only, the data keys in one step, nothing kept, nothing traded", () => {
+  const wf = workflow("intraday-research.yml") as {
+    on: Record<string, unknown>;
+    permissions: unknown;
+    concurrency: unknown;
+    jobs: Record<string, { permissions: unknown; "timeout-minutes": number; steps: Step[] }>;
+  };
+  assert.deepEqual(Object.keys(wf.on), ["workflow_dispatch"], "no schedule, push or pull request");
+  assert.deepEqual(wf.permissions, { contents: "read" });
+  assert.deepEqual(wf.concurrency, { group: "intraday-research", "cancel-in-progress": false });
+  const job = wf.jobs.research as (typeof wf.jobs)[string];
+  assert.deepEqual(job.permissions, { contents: "read" });
+  assert.ok(Number(job["timeout-minutes"]) > 0);
+  const text = readFileSync(new URL(".github/workflows/intraday-research.yml", root), "utf8");
+  const withSecrets = job.steps.filter((s) => JSON.stringify(s).includes("secrets."));
+  assert.equal(withSecrets.length, 1, "the keys are used by one step only");
+  assert.equal(withSecrets[0]?.env?.ALPACA_API_KEY_ID, gh("secrets.ALPACA_API_KEY_ID"));
+  assert.equal(withSecrets[0]?.env?.ALPACA_API_SECRET_KEY, gh("secrets.ALPACA_API_SECRET_KEY"));
+  assert.doesNotMatch(text, /secrets\.(?!ALPACA_API_(KEY_ID|SECRET_KEY)\b)[A-Z_]+/, "no other secret");
+  assert.doesNotMatch(
+    text,
+    /upload-artifact|actions\/cache|gh release|git (push|commit|add)|TELEGRAM_|ANTHROPIC_API_KEY/,
+  );
+  for (const s of job.steps)
+    assert.doesNotMatch(s.run ?? "", /\$\{\{/, "no expression inside a shell script");
+  const run = job.steps.find((s) => s.name === "Run the intraday research");
+  assert.match(run?.run ?? "", /python3 -m intraday/);
+  assert.match(run?.run ?? "", /::error::/, "missing keys fail loudly");
 });
