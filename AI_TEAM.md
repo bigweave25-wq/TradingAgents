@@ -27,7 +27,7 @@ Rule of thumb: Claude builds, Grok checks, code verifies, Ryan approves.
 4. **Send only what changed.** Code reviews look at the diff (the changed lines), not the whole repo. Market reports send only new items since the last report.
 5. **Batch, don't stream.** Sentiment runs on a schedule (pre-market, then hourly during market hours), not on every post.
 6. **Short outputs.** Every handoff uses the JSON formats below. No essays.
-7. **Budget cap.** Each workflow logs its API cost. If daily spend passes the cap Ryan sets, the workflow pauses and alerts him.
+7. **Budget cap.** Each workflow logs its API cost. The cap is **$100 a day** across all AI workflows together (set by Ryan on 2026-12-17). If daily spend passes it, the workflows pause and alert him. The desk's own $20-a-day AI cap stays in place and counts inside the $100.
 
 ---
 
