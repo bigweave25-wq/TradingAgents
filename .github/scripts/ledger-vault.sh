@@ -9,6 +9,10 @@
 #
 # dir defaults to desk/data and vault to desk/vault (the desk's ledger). The quant desk keeps its state
 # (desk/quant-state) and its price history (desk/quant-bars) the same way (.github/workflows/quant.yml).
+# A cached copy that cannot be opened (the passphrase was changed, or the copy is damaged) stops the run
+# for the quant desk's folders. For the desk's own ledger (no dir given) it is set aside with a loud
+# warning and the run goes on with an EMPTY paper ledger, saved at the end of the run under the current
+# passphrase: the old taps, notes and paper fills are given up. A missing passphrase is still an error.
 # EXCLUDE, when set, is a folder inside dir left out of the vault (the quant state's rebuildable cache).
 set -euo pipefail
 
@@ -33,8 +37,18 @@ case "${1:-}" in
         echo "::error::The cached $dir is encrypted, but LEDGER_BACKUP_PASSPHRASE is not set."
         exit 1
       fi
-      openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PASSPHRASE \
-        -in "$vault/ledger.tar.gz.enc" | tar -xz
+      if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PASSPHRASE \
+        -in "$vault/ledger.tar.gz.enc" 2> /dev/null | tar -xz 2> /dev/null; then
+        if [ -n "${2:-}" ]; then
+          echo "::error::The cached $dir could not be opened with LEDGER_BACKUP_PASSPHRASE (changed, or the copy is damaged)."
+          exit 1
+        fi
+        msg="The saved desk ledger could not be opened with the current LEDGER_BACKUP_PASSPHRASE (it was changed, or the copy is damaged). It is set aside and this run starts a NEW, EMPTY paper ledger: the old taps, notes and paper fills are given up. If that was not meant, put the old passphrase back before the next run."
+        echo "::warning::$msg"
+        [ -n "${GITHUB_STEP_SUMMARY:-}" ] && printf '### Fresh paper ledger\n\n%s\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+        rm -rf "$dir"
+        mv "$vault/ledger.tar.gz.enc" "$vault/ledger.tar.gz.enc.unreadable"
+      fi
     elif [ -f "$vault/ledger.tar.gz" ]; then
       tar -xzf "$vault/ledger.tar.gz"
     fi
