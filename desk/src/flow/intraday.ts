@@ -15,7 +15,14 @@ import { PaperAdapter } from "../exec/paper.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
 import { heldBack } from "../lab/moodGate.ts";
 import { flips, LINK_FLIP, moonshotFlips } from "../risk/flip.ts";
-import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
+import {
+  carriedPositions,
+  dropClones,
+  linkedTo,
+  type Position,
+  todaysPositions,
+  withOpenBars,
+} from "../risk/linked.ts";
 import { type Mood, moodBars, readMood } from "../risk/mood.ts";
 import { type Regime, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { rule, ruleMoonshot } from "../risk/riskDesk.ts";
@@ -45,6 +52,8 @@ export interface IntradayResult {
   ideas: number;
   /** Ideas already logged today, by the morning scan or an earlier intraday run. */
   repeats: number;
+  /** Ideas left out as clones of a stronger one: same rule, same side, prices moving as one (SPY, VOO). */
+  clones?: number;
   dataErrors: string[];
   watchOnly: string | null;
   regime: Regime | null;
@@ -260,11 +269,19 @@ export async function intradayScan(opts: {
       b.proposal.score - a.proposal.score ||
       a.proposal.symbol.localeCompare(b.proposal.symbol),
   );
-  // The trend dial: ideas on the trend's side first.
-  const ordered = trendFirst(
-    candidates.map((c) => ({ ...c, side: c.proposal.side })),
-    result.regime ?? null,
+  // One rule on one side of funds that move as one (SPY, VOO, IVV, VTI) is one bet: keep the strongest.
+  const { kept, dropped: clones } = dropClones(
+    candidates.map((c) => ({
+      ...c,
+      symbol: c.proposal.symbol,
+      side: c.proposal.side,
+      recipeId: c.proposal.recipeId,
+    })),
+    (c) => c.bars,
   );
+  if (clones.length) result.clones = clones.length;
+  // The trend dial: ideas on the trend's side first.
+  const ordered = trendFirst(kept, result.regime ?? null);
 
   // Intraday ideas share the daily budget with the morning plans and may use only their share of it;
   // before the open they also leave the morning plans a day-trade place (flow/state.ts).

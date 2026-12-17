@@ -126,3 +126,46 @@ export function carriedPositions(
     .filter((p) => p.status === "alerted" && p.basedOn < session && holdOf(p.recipeId) > 1)
     .map((p) => ({ symbol: p.symbol, side: p.side }));
 }
+
+/**
+ * Clones: funds and shares whose prices move as one (SPY, VOO, IVV, SPLG and VTI all track the broad
+ * market; GOOG and GOOGL are one company). The same rule firing on the same side of several of them is
+ * one bet made many times, so only the first idea of each such group is kept, the strongest when the
+ * ideas come strongest first. Ideas of different rules or sides are never merged.
+ */
+export const CLONE_CORRELATION = 0.95;
+
+export interface CloneDrop<T> {
+  idea: T;
+  /** The kept idea it copies. */
+  of: string;
+  correlation: number;
+}
+
+export function dropClones<T extends { symbol: string; side: Side; recipeId: string }>(
+  ideas: readonly T[],
+  bars: ReadonlyMap<string, readonly Bar[]> | ((idea: T) => readonly Bar[] | undefined),
+  min: number = CLONE_CORRELATION,
+): { kept: T[]; dropped: CloneDrop<T>[] } {
+  const barsOf = (i: T) => (typeof bars === "function" ? bars(i) : bars.get(i.symbol));
+  const kept: T[] = [];
+  const dropped: CloneDrop<T>[] = [];
+  for (const idea of ideas) {
+    const mine = barsOf(idea);
+    let match: CloneDrop<T> | null = null;
+    if (mine) {
+      for (const k of kept) {
+        if (k.recipeId !== idea.recipeId || k.side !== idea.side || k.symbol === idea.symbol) continue;
+        const theirs = barsOf(k);
+        const c = theirs ? correlation(mine, theirs) : null;
+        if (c !== null && c >= min) {
+          match = { idea, of: k.symbol, correlation: Math.round(c * 100) / 100 };
+          break;
+        }
+      }
+    }
+    if (match) dropped.push(match);
+    else kept.push(idea);
+  }
+  return { kept, dropped };
+}

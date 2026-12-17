@@ -34,7 +34,14 @@ import { buildTicket, type OrderTicket } from "../exec/ticket.ts";
 import { type CouncilRun, councilRecipes, councilScan } from "../lab/council.ts";
 import { heldBack } from "../lab/moodGate.ts";
 import { flips, LINK_FLIP, moonshotFlips } from "../risk/flip.ts";
-import { carriedPositions, linkedTo, type Position, todaysPositions, withOpenBars } from "../risk/linked.ts";
+import {
+  carriedPositions,
+  dropClones,
+  linkedTo,
+  type Position,
+  todaysPositions,
+  withOpenBars,
+} from "../risk/linked.ts";
 import { type Mood, moodBars, readMood } from "../risk/mood.ts";
 import { optionsIdea, type Regime, regimeLine, regimeOn, regimeVeto, trendFirst } from "../risk/regime.ts";
 import { type DeskState, type RiskRuling, rule, ruleMoonshot, shortsOff } from "../risk/riskDesk.ts";
@@ -60,6 +67,8 @@ export interface ScanResult {
   shadow: number;
   /** Ideas already logged by an earlier scan of the same session. */
   repeats: number;
+  /** Ideas left out as clones of a stronger one: same rule, same side, prices moving as one (SPY, VOO). */
+  clones?: number;
   dataErrors: string[];
   watchOnly: string | null;
   alertFile: string | null;
@@ -252,7 +261,10 @@ export async function morningScan(opts: {
   dataErrors.push(...linkErrors);
 
   // The trend dial: ideas on the trend's side get the day's alerts first.
-  for (const idea of trendFirst(ricoPropose(bars, recipes), regime)) {
+  // One rule on one side of funds that move as one (SPY, VOO, IVV, VTI) is one bet: keep the strongest.
+  const { kept: ricoIdeas, dropped: clones } = dropClones(ricoPropose(bars, recipes), bars);
+  if (clones.length) result.clones = clones.length;
+  for (const idea of trendFirst(ricoIdeas, regime)) {
     if (alreadyPlanned(ledger, idea)) {
       result.repeats++;
       continue;
