@@ -1,0 +1,108 @@
+name: Market research
+
+# Research only, started by hand from the Actions tab ("Run workflow"): it never runs on a schedule, a push
+# or a pull request. One task per run (desk/research/README.md):
+#   thirteenf     smart money from the big funds' 13F filings (SEC EDGAR), dated by FILING date, tested as a
+#                 filter and as a monthly sleeve, after costs, dev half against held-out half
+#   fundamentals  quality figures from the SEC's XBRL company facts (first filing of each figure), tested as a
+#                 Buffett-style long-hold sleeve and as a filter
+#   survivorship  the same entries and a momentum sleeve with delisted stocks added back
+# It reads daily bars from Alpaca's market data host with the desk's own read-only data keys, and filings from
+# the SEC's own hosts, and prints aggregate results only: counts, averages and ranges. No ticker, no price, no
+# date of a trade.
+#
+# - Bars and filings stay in the runner's memory for the run. They are never written to a cache, an artifact,
+#   a release or the repository (licensed data).
+# - The Alpaca keys are used by one step only, for request headers; they are never printed. SEC_CONTACT_EMAIL
+#   (optional) goes into the SEC's required User-Agent header only.
+# - No orders, no broker, no Telegram, no ledger, no desk state: the desk (desk.yml) is not touched.
+# - This repository is public, so the run log and the job summary are public too: they hold the aggregate
+#   tables and nothing else.
+#
+# Repository secrets: ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY (the desk's own); SEC_CONTACT_EMAIL (optional;
+# a repository variable of the same name works too, as for the desk).
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What to run
+        type: choice
+        default: survivorship
+        options:
+          - survivorship
+          - fundamentals
+          - thirteenf
+      start:
+        description: First day of daily bars (YYYY-MM-DD)
+        default: "2015-12-01"
+      end:
+        description: Last day (YYYY-MM-DD); empty means yesterday
+        default: ""
+      split:
+        description: Days before this date are the dev half, on or after it the held-out half
+        default: "2022-01-01"
+      feed:
+        description: Alpaca data feed (sip falls back to iex by itself if the plan refuses it)
+        type: choice
+        default: sip
+        options:
+          - sip
+          - iex
+      max_symbols:
+        description: Most symbols of the universe file to read
+        default: "100000"
+      top_funds:
+        description: thirteenf, most funds to read
+        default: "40"
+      max_cusips:
+        description: thirteenf, most CUSIPs to look up (about 13 minutes per 3,000)
+        default: "3000"
+      max_dead:
+        description: survivorship, most delisted stocks to read
+        default: "2500"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: market-research
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A virtual environment, so pip never touches the runner's own Python.
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m pip install -q -r desk/research/requirements.txt
+      - name: Run the market research
+        working-directory: desk
+        env:
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL || vars.SEC_CONTACT_EMAIL }}
+          RESEARCH_TASK: ${{ inputs.task }}
+          RESEARCH_START: ${{ inputs.start }}
+          RESEARCH_END: ${{ inputs.end }}
+          RESEARCH_SPLIT: ${{ inputs.split }}
+          RESEARCH_FEED: ${{ inputs.feed }}
+          RESEARCH_MAX_SYMBOLS: ${{ inputs.max_symbols }}
+          RESEARCH_TOP_FUNDS: ${{ inputs.top_funds }}
+          RESEARCH_MAX_CUSIPS: ${{ inputs.max_cusips }}
+          RESEARCH_MAX_DEAD: ${{ inputs.max_dead }}
+        run: |
+          if [ -z "$ALPACA_API_KEY_ID" ] || [ -z "$ALPACA_API_SECRET_KEY" ]; then
+            echo "::error::ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY must be set as repository secrets."
+            exit 1
+          fi
+          python3 -m research
