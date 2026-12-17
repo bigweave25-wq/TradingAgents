@@ -17,13 +17,13 @@ aggregate results. It places no orders, talks to no broker, and touches no desk 
 
 ## The ideas
 
-| Family | What it tests |
-|---|---|
-| `orb` | Opening-range breakout: range of the first 1/5/15/30 minutes, entry bars of 1/5/15 minutes, exit at the close or 2R, with and without "close above VWAP" (VWAP side, skip the open). |
-| `gapgo` | Gap-up day trade: gap of 4% or 10%+, first-5-minute volume at 10x a normal 5 minutes (a stock in play), price $5 to $50, break of the first 5 minutes' high, above VWAP. |
-| `gappb` | The same gap-up stocks, entered on a micro pullback (a dip bar above VWAP, then a close above the dip's high), stop under the dip. |
-| `momo` | Intraday momentum breakout on 1/5/15/60-minute bars: close above the previous 20 bars' high and above VWAP. |
-| `control` | Buy 5 minutes in, sell the close: the yardstick. |
+| Family    | What it tests                                                                                                                                                                        |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `orb`     | Opening-range breakout: range of the first 1/5/15/30 minutes, entry bars of 1/5/15 minutes, exit at the close or 2R, with and without "close above VWAP" (VWAP side, skip the open). |
+| `gapgo`   | Gap-up day trade: gap of 4% or 10%+, first-5-minute volume at 10x a normal 5 minutes (a stock in play), price $5 to $50, break of the first 5 minutes' high, above VWAP.             |
+| `gappb`   | The same gap-up stocks, entered on a micro pullback (a dip bar above VWAP, then a close above the dip's high), stop under the dip.                                                   |
+| `momo`    | Intraday momentum breakout on 1/5/15/60-minute bars: close above the previous 20 bars' high and above VWAP.                                                                          |
+| `control` | Buy 5 minutes in, sell the close: the yardstick.                                                                                                                                     |
 
 The report also splits each picked idea by **stock in play** and by **top-down trend** (the prior close above
 its 5-, 21- and 63-day averages: week, month, quarter), and shows the best setting per family picked on the
