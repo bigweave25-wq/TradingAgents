@@ -86,7 +86,11 @@ test("overseer.yml checks the cap in its own job, keeps Claude's job read-only, 
   );
   assert.equal(jobs.review?.needs, "budget");
   assert.match(jobs.review?.if ?? "", /needs\.budget\.outputs\.allowed == 'yes'/);
-  assert.deepEqual(jobs.review?.permissions, { contents: "read" }, "Claude's job never holds a write token");
+  assert.deepEqual(
+    jobs.review?.permissions,
+    { contents: "read", issues: "read" },
+    "Claude's job never holds a write token",
+  );
   assert.match(
     jobs.spend?.steps.map((s) => s.run ?? "").join("\n") ?? "",
     /record --workflow overseer --usd 3 --kind max/,

@@ -98,6 +98,7 @@ The NEXT STEP block is required. Ryan should never have to figure out who goes n
 - Grok gives its blind take before seeing Claude's reasoning.
 - When they disagree, Claude makes the call (section 1) and records Grok's view, so the scorecard below can check who was right.
 - Ryan passes Grok's handoff notes to Claude. Claude checks them against the repo's current state, uses what helps and drops what is out of date or would break the hard limits.
+- **The weekly loop:** every Saturday Grok reads the desk's public weekly results and opens a `grok-weekly` issue: what worked, what didn't, what may be luck, and at most 3 ideas with how to test each (`grok-weekly.yml`). On Sunday the weekly overseer (Claude) answers each idea on that issue (ADOPT, REJECT or NEEDS RYAN, with the reason) and closes it; any fix comes as its draft PR. Ryan can reply on the issue at any time. Accepted ideas are tested on past data or in shadow before anything is switched on.
 - The weekly review keeps a scorecard of who was right when they disagreed. Whoever is right more often on a topic gets more weight on that topic.
 
 ---

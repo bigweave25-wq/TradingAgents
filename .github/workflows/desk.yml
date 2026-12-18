@@ -511,6 +511,7 @@ jobs:
           gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/taps.yml/enable"
           gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/quant.yml/enable"
           gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/overseer.yml/enable"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/grok-weekly.yml/enable"
 
   # Publishes the dashboard. Pages must be on, with GitHub Actions as its source.
   pages:
