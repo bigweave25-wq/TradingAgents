@@ -1,0 +1,120 @@
+name: Grok review
+
+# AI_TEAM.md section 4: on every pull request, Grok reviews ONLY the diff (the changed lines) and leaves one
+# comment with APPROVE, QUESTIONS or CHANGES NEEDED, at most 3 issues, and anything that could lose money,
+# place a wrong order or leak a key listed first. A new push updates the same comment. The review is
+# advice: the check stays green whatever the verdict, and Grok never approves or merges.
+#
+# Needs the XAI_API_KEY repository secret. Without it the run says so and stops, costing nothing.
+# Optional repository variable GROK_REVIEW_MODEL picks the model (default grok-4.7).
+#
+# Cost: at most 120,000 characters of diff and 1,500 output tokens a review, so a few cents each. Every
+# run writes what xAI says it cost to the run summary.
+#
+# Safety: the reviewer always runs from main, never from the pull request's own code, so a pull request
+# cannot change how it is reviewed or read the key. The diff is fetched as text and never run. Pull
+# requests from forks get no secrets and are skipped. A change to the reviewer takes effect once merged.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number to review again"
+        required: true
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces a review still running.
+concurrency:
+  group: grok-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Check for the key
+        id: key
+        env:
+          KEY: ${{ secrets.XAI_API_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::No XAI_API_KEY secret, so no Grok review."
+            echo "have=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The reviewer's own code, from main: never the pull request's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key.outputs.have == 'yes'
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.key.outputs.have == 'yes'
+        with:
+          node-version: 22
+
+      - name: Fetch the diff and the title
+        id: pr
+        if: steps.key.outputs.have == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f scripts/grok-review.ts ]; then
+            echo "::notice::The Grok reviewer is not on main yet, so this pull request is not reviewed."
+            echo "ready=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api "repos/$REPO/pulls/$PR" -H "Accept: application/vnd.github.diff" > "$RUNNER_TEMP/pr.diff"
+          {
+            echo "title<<EOF_TITLE"
+            gh api "repos/$REPO/pulls/$PR" --jq .title
+            echo "EOF_TITLE"
+            echo "sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)"
+            echo "ready=yes"
+          } >> "$GITHUB_OUTPUT"
+
+      # The only step that sees the key.
+      - name: Ask Grok
+        id: grok
+        if: steps.pr.outputs.ready == 'yes'
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          GROK_REVIEW_MODEL: ${{ vars.GROK_REVIEW_MODEL }}
+          DIFF_FILE: ${{ runner.temp }}/pr.diff
+          OUT_FILE: ${{ runner.temp }}/grok-review.md
+          PR_TITLE: ${{ steps.pr.outputs.title }}
+          HEAD_SHA: ${{ steps.pr.outputs.sha }}
+        run: node --disable-warning=ExperimentalWarning scripts/grok-review.ts | tee "$RUNNER_TEMP/grok.out"
+
+      - name: Post or update the review comment
+        if: steps.pr.outputs.ready == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ runner.temp }}/grok-review.md
+        run: |
+          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" \
+            --jq '[.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- grok-review -->")))] | last | .id // empty')
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F "body=@$BODY" --jq .html_url
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" -F "body=@$BODY" --jq .html_url
+          fi
+          {
+            cat "$BODY"
+            echo
+            echo "AI cost log: workflow=grok-review pr=$PR $(grep '^cost_usd=' "$RUNNER_TEMP/grok.out")"
+          } >> "$GITHUB_STEP_SUMMARY"
