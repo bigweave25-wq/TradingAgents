@@ -74,13 +74,16 @@ Grok's signals are one input, never a trigger on their own.
 
 ## 6. Handoff format
 
-Every AI ends a task with a handoff note saved in `/handoffs/` with a date and time in the file name. When working in a chat instead, it ends its reply with the same block so Ryan can copy it.
+Every AI ends a task with a handoff note saved in `/handoffs/` with a date and time in the file name. When working in a chat instead, it ends its reply with the same block so Ryan can copy it. Claude and Grok use the same block.
+
+**Check the state first.** Before suggesting or starting anything, look at what already exists: the main branch, open pull requests, the newest notes in `/handoffs/` and the latest `grok-weekly` issue. If the work is done or underway, say so instead of asking for it again. Write what you checked on the `State checked` line.
 
 ```
 HANDOFF
 From: Claude | Grok
 Task: one line
 Status: DONE | NEEDS REVIEW | BLOCKED
+State checked: what is already merged or open that this builds on
 What I did: 2-3 plain sentences
 What I'm unsure about: list, or "nothing"
 NEXT STEP:
@@ -88,7 +91,7 @@ NEXT STEP:
   Copy-paste this: "<the exact prompt for the next AI>"
 ```
 
-The NEXT STEP block is required. Ryan should never have to figure out who goes next or what to say.
+The `State checked` line and the NEXT STEP block are required. Ryan should never have to figure out who goes next or what to say, and should never be handed a step that is already done. A handoff without a `State checked` line is treated as possibly out of date: Claude checks it against the repo before acting on it.
 
 ---
 
