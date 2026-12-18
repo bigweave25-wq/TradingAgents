@@ -38,7 +38,7 @@ jobs:
   review:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       # contents: write only to add this run's cost to the ai-spend branch (scripts/ai-spend.ts).
       contents: write
@@ -116,14 +116,18 @@ jobs:
           OUT_FILE: ${{ runner.temp }}/grok-review.md
           PR_TITLE: ${{ steps.pr.outputs.title }}
           HEAD_SHA: ${{ steps.pr.outputs.sha }}
-        run: node --disable-warning=ExperimentalWarning scripts/grok-review.ts | tee "$RUNNER_TEMP/grok.out"
+        # pipefail: a failed review must turn this step red, not hide behind tee.
+        run: |
+          set -o pipefail
+          node --disable-warning=ExperimentalWarning scripts/grok-review.ts | tee "$RUNNER_TEMP/grok.out"
 
+      # Also after a failed or timed-out call: xAI may still have billed it.
       - name: Record the cost
-        if: steps.grok.outcome == 'success'
+        if: always() && (steps.grok.outcome == 'success' || steps.grok.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          usd=$(sed -n 's/^cost_usd=//p' "$RUNNER_TEMP/grok.out")
+          usd=$(sed -n 's/^cost_usd=//p' "$RUNNER_TEMP/grok.out" 2>/dev/null || true)
           # When xAI reports no cost, count the most a review can cost.
           kind=actual
           case "$usd" in ''|unknown) usd=0.25; kind=max ;; esac

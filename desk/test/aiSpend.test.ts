@@ -72,7 +72,10 @@ test("grok-review.yml checks the cap before asking Grok, and records the cost af
   assert.match(steps[at("cap")]?.run ?? "", /ai-spend\.ts check --workflow grok-review --need 0\.25/);
   const record = steps.find((s) => s.name === "Record the cost");
   assert.match(record?.run ?? "", /ai-spend\.ts record --workflow grok-review/);
-  assert.match(record?.if ?? "", /steps\.grok\.outcome == 'success'/);
+  assert.match(
+    record?.if ?? "",
+    /always\(\) && \(steps\.grok\.outcome == 'success' \|\| steps\.grok\.outcome == 'failure'\)/,
+  );
 });
 
 test("overseer.yml checks the cap in its own job, keeps Claude's job read-only, and logs $3 a run", () => {
