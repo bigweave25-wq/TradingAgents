@@ -15,6 +15,12 @@ export const DEFAULT_MODEL = "grok-4.7";
 /** About 30,000 tokens: at grok-4.7's $2 per million input tokens, under 10 cents a review. */
 export const MAX_DIFF_CHARS = 120_000;
 export const MAX_OUTPUT_TOKENS = 1_500;
+/**
+ * grok-4.7 reasons at "high" by default, which ran past 3 minutes on a 17,000-character diff. A diff review
+ * needs less; "low" keeps it to well under a minute and cheaper.
+ */
+export const REASONING_EFFORT = "low";
+export const TIMEOUT_MS = 300_000;
 export const MARKER = "<!-- grok-review -->";
 export const VERDICTS = ["APPROVE", "QUESTIONS", "CHANGES NEEDED"] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -127,20 +133,36 @@ async function main(): Promise<number> {
     console.log("cost_usd=0");
     return 0;
   }
-  const res = await fetch(API_URL, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      temperature: 0,
-      max_tokens: MAX_OUTPUT_TOKENS,
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: userPrompt(process.env.PR_TITLE ?? "", trimmed) },
-      ],
-    }),
-    signal: AbortSignal.timeout(180_000),
-  });
+  const ask = (effort: boolean) =>
+    fetch(API_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: MAX_OUTPUT_TOKENS,
+        ...(effort ? { reasoning_effort: process.env.GROK_REASONING_EFFORT || REASONING_EFFORT } : {}),
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: userPrompt(process.env.PR_TITLE ?? "", trimmed) },
+        ],
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  let res: Response;
+  try {
+    res = await ask(true);
+    // A model that takes no reasoning setting says so with a 400: ask once more without it.
+    if (res.status === 400 && /reasoning/i.test(await res.clone().text())) res = await ask(false);
+  } catch (error) {
+    const timedOut = (error as Error).name === "TimeoutError";
+    console.error(
+      timedOut
+        ? `Grok did not answer within ${TIMEOUT_MS / 60_000} minutes.`
+        : `Could not reach xAI: ${(error as Error).message}`,
+    );
+    return 1;
+  }
   if (!res.ok) {
     // The body is xAI's error message; it never holds the key.
     console.error(`xAI API error ${res.status}: ${(await res.text()).slice(0, 500)}`);
