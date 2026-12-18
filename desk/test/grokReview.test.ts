@@ -83,7 +83,7 @@ test("grok-review.yml: runs the reviewer from main, keeps the key in one step, s
     jobs: { review: { if: string; permissions: Record<string, string>; steps: Step[] } };
   };
   assert.deepEqual(wf.permissions, { contents: "read" });
-  assert.deepEqual(wf.jobs.review.permissions, { contents: "read", "pull-requests": "write" });
+  assert.deepEqual(wf.jobs.review.permissions, { contents: "write", "pull-requests": "write" });
   assert.match(wf.jobs.review.if, /head\.repo\.full_name == github\.repository/);
   const steps = wf.jobs.review.steps;
   const checkout = steps.find((s) => s.uses?.startsWith("actions/checkout@"));

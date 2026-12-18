@@ -29,7 +29,7 @@ Rule of thumb: Claude builds, Grok checks, code verifies, Ryan approves.
 4. **Send only what changed.** Code reviews look at the diff (the changed lines), not the whole repo. Market reports send only new items since the last report.
 5. **Batch, don't stream.** Sentiment runs on a schedule (pre-market, then hourly during market hours), not on every post.
 6. **Short outputs.** Every handoff uses the JSON formats below. No essays.
-7. **Budget cap.** Each workflow logs its API cost. The cap is **$100 a day** across all AI workflows together (set by Ryan on 2026-12-17). If daily spend passes it, the workflows pause and alert him. The desk's own $20-a-day AI cap stays in place and counts inside the $100.
+7. **Budget cap.** The cap is **$100 a day** across all AI workflows together (set by Ryan on 2026-12-17), by UTC day. Before calling an AI, each workflow checks the day's spend with `scripts/ai-spend.ts`, and after, it logs what it spent on the `ai-spend` branch. The desk's own $20-a-day cap is always counted in full, so other workflows can never use the desk's share. A run that would pass $100 skips its AI call, the first one that day sends a Telegram alert, and everything starts again at midnight UTC. To change the cap, change `DAILY_CAP_USD` in that script.
 
 ---
 

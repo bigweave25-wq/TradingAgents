@@ -9,7 +9,9 @@ name: Grok review
 # Optional repository variable GROK_REVIEW_MODEL picks the model (default grok-4.7).
 #
 # Cost: at most 120,000 characters of diff and 1,500 output tokens a review, so a few cents each. Every
-# run writes what xAI says it cost to the run summary.
+# run writes what xAI says it cost to the run summary and to the daily AI spend log. Before asking Grok,
+# the run checks the $100-a-day cap across all AI workflows (scripts/ai-spend.ts, AI_TEAM.md section 2);
+# once it is reached, reviews pause until midnight UTC and one Telegram alert goes out.
 #
 # Safety: the reviewer always runs from main, never from the pull request's own code, so a pull request
 # cannot change how it is reviewed or read the key. The diff is fetched as text and never run. Pull
@@ -38,7 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      # contents: write only to add this run's cost to the ai-spend branch (scripts/ai-spend.ts).
+      contents: write
       pull-requests: write
     env:
       PR: ${{ github.event.pull_request.number || inputs.pr }}
@@ -87,10 +90,25 @@ jobs:
             echo "ready=yes"
           } >> "$GITHUB_OUTPUT"
 
+      # The $100-a-day cap. A review costs a few cents; 0.25 is the most one can cost.
+      - name: Check the daily AI cap
+        id: cap
+        if: steps.pr.outputs.ready == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -f scripts/ai-spend.ts ]; then
+            node --disable-warning=ExperimentalWarning scripts/ai-spend.ts check --workflow grok-review --need 0.25
+          else
+            echo "allowed=yes" >> "$GITHUB_OUTPUT"
+          fi
+
       # The only step that sees the key.
       - name: Ask Grok
         id: grok
-        if: steps.pr.outputs.ready == 'yes'
+        if: steps.pr.outputs.ready == 'yes' && steps.cap.outputs.allowed == 'yes'
         env:
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
           GROK_REVIEW_MODEL: ${{ vars.GROK_REVIEW_MODEL }}
@@ -100,8 +118,21 @@ jobs:
           HEAD_SHA: ${{ steps.pr.outputs.sha }}
         run: node --disable-warning=ExperimentalWarning scripts/grok-review.ts | tee "$RUNNER_TEMP/grok.out"
 
+      - name: Record the cost
+        if: steps.grok.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          usd=$(sed -n 's/^cost_usd=//p' "$RUNNER_TEMP/grok.out")
+          # When xAI reports no cost, count the most a review can cost.
+          kind=actual
+          case "$usd" in ''|unknown) usd=0.25; kind=max ;; esac
+          if [ -f scripts/ai-spend.ts ]; then
+            node --disable-warning=ExperimentalWarning scripts/ai-spend.ts record --workflow grok-review --usd "$usd" --kind "$kind"
+          fi
+
       - name: Post or update the review comment
-        if: steps.pr.outputs.ready == 'yes'
+        if: steps.grok.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           BODY: ${{ runner.temp }}/grok-review.md
