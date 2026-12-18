@@ -102,7 +102,8 @@ The `State checked` line and the NEXT STEP block are required. Ryan should never
 - When they disagree, Claude makes the call (section 1) and records Grok's view, so the scorecard below can check who was right.
 - Ryan passes Grok's handoff notes to Claude. Claude checks them against the repo's current state, uses what helps and drops what is out of date or would break the hard limits.
 - **The weekly loop:** every Saturday Grok reads the desk's public weekly results and opens a `grok-weekly` issue: what worked, what didn't, what may be luck, and at most 3 ideas with how to test each (`grok-weekly.yml`). On Sunday the weekly overseer (Claude) answers each idea on that issue (ADOPT, REJECT or NEEDS RYAN, with the reason) and closes it; any fix comes as its draft PR. Ryan can reply on the issue at any time. Accepted ideas are tested on past data or in shadow before anything is switched on.
-- The weekly review keeps a scorecard of who was right when they disagreed. Whoever is right more often on a topic gets more weight on that topic.
+- **The disagreement log:** each disagreement becomes a GitHub issue labeled `disagreement` (`scripts/disagreements.ts`): the topic (strategy, risk, data, code or process), Grok's view, Claude's view and decision, the evidence, how to tell later who was right, and a date to look again (7 to 120 days out, late enough for about 30 graded trades). The Sunday overseer writes them when it rejects a Grok idea. When the date comes, it checks the results and closes the issue with `right:grok`, `right:claude`, `right:both` or `right:neither`, and the reason; if the sample is still too small, the issue stays open. Ryan can comment or change the label at any time.
+- The weekly review keeps a scorecard of who was right when they disagreed, counted from those labels. Whoever is right more often on a topic gets more weight on that topic.
 
 ---
 
