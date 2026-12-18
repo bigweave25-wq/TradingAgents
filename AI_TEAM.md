@@ -17,6 +17,8 @@ Owner: Ryan (beginner trader, not a developer). Keep everything in plain languag
 
 Rule of thumb: Claude builds, Grok checks, code verifies, Ryan approves.
 
+**Claude leads, Grok advises** (Ryan, 2026-12-18). Grok's reviews, handoffs and plans are suggestions. Claude adopts a suggestion when it is logical and makes the project better, and says plainly why when it does not. Grok cannot override Claude's decisions. Claude still asks Ryan before rule changes, anything involving real money, and anything hard to undo.
+
 ---
 
 ## 2. Cost rules (spend AI credits only where judgment is needed)
@@ -57,7 +59,7 @@ Grok's signals are one input, never a trigger on their own.
    - the top 3 issues at most, each with the file and line
    - anything that could lose money, place a wrong order, or leak an API key (always flagged first)
 4. If Grok says `CHANGES NEEDED`, the review goes back to Claude, who fixes it or explains why not.
-5. If Claude and Grok disagree twice on the same point, stop and ask Ryan in plain language. No endless back and forth.
+5. If Claude and Grok disagree, Claude decides and writes down why in the PR. Claude asks Ryan only when the point is a rule change, real money, something hard to undo, or Claude is genuinely unsure. No endless back and forth.
 6. Ryan merges. Nothing reaches the live desk without his merge.
 
 ---
@@ -94,6 +96,8 @@ The NEXT STEP block is required. Ryan should never have to figure out who goes n
 
 - Disagreement is useful. Neither AI should agree just to agree.
 - Grok gives its blind take before seeing Claude's reasoning.
+- When they disagree, Claude makes the call (section 1) and records Grok's view, so the scorecard below can check who was right.
+- Ryan passes Grok's handoff notes to Claude. Claude checks them against the repo's current state, uses what helps and drops what is out of date or would break the hard limits.
 - The weekly review keeps a scorecard of who was right when they disagreed. Whoever is right more often on a topic gets more weight on that topic.
 
 ---
