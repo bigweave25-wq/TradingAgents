@@ -339,6 +339,23 @@ test("quant.yml: each schedule picks its command once, weekly improve on Saturda
   assert.match(String(q.jobs.quant["timeout-minutes"]), /'41 6 \* \* 6' \|\| inputs\.command == 'improve'/);
 });
 
+test("every workflow file is valid YAML, and no GitHub expression is cut short by an unquoted #", () => {
+  // An unquoted " #" starts a comment, so YAML still parses but the value is cut off. In overseer.yml that
+  // left SOURCE ending mid-expression, and GitHub refused to start the weekly overseer.
+  const files = readdirSync(new URL(".github/workflows/", root)).filter((f) => /\.ya?ml$/.test(f));
+  assert.ok(files.includes("overseer.yml"), "the workflow folder is found");
+  const cutShort: string[] = [];
+  const walk = (value: unknown, where: string) => {
+    if (typeof value === "string") {
+      if (value.split("${{").length !== value.split("}}").length) cutShort.push(`${where}: ${value}`);
+    } else if (Array.isArray(value)) for (const [i, v] of value.entries()) walk(v, `${where}[${i}]`);
+    else if (value && typeof value === "object")
+      for (const [k, v] of Object.entries(value)) walk(v, `${where}.${k}`);
+  };
+  for (const f of files) walk(workflow(f), f);
+  assert.deepEqual(cutShort, [], "a GitHub expression is cut short, often by an unquoted #");
+});
+
 test("every workflow pins each action to a full commit SHA", () => {
   for (const name of [
     "desk.yml",

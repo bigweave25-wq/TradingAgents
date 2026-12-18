@@ -309,7 +309,7 @@ jobs:
           REPO: ${{ github.repository }}
           ENTRIES_FILE: ${{ runner.temp }}/log/.disagreements.json
           OUTCOMES_FILE: ${{ runner.temp }}/log/.disagreement-outcomes.json
-          SOURCE: ${{ needs.review.outputs.grok_issue && format('Grok weekly read #{0}', needs.review.outputs.grok_issue) || 'the weekly overseer' }}
+          SOURCE: "${{ needs.review.outputs.grok_issue && format('Grok weekly read #{0}', needs.review.outputs.grok_issue) || 'the weekly overseer' }}"
         run: node --disable-warning=ExperimentalWarning scripts/disagreements.ts log
 
   # Logs the run at its $3 maximum toward the daily cap, even when Claude's run failed partway.
