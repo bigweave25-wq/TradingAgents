@@ -1,0 +1,88 @@
+{
+  "bars": "56924705e09c0927",
+  "from": "2023-06-01",
+  "to": "2024-12-31",
+  "recipes": {
+    "rico-breakdown-short-hold3 (rico-breakdown-short-hold3@8d918ee2)": {
+      "ideas": 462,
+      "filled": 265,
+      "avgR": -0.037,
+      "totalR": -9.7,
+      "first": "2023-06-05",
+      "last": "2024-12-31",
+      "fingerprint": "ad37cc28e9e28b56"
+    },
+    "rico-breakdown-short (rico-breakdown-short@d98b23a0)": {
+      "ideas": 764,
+      "filled": 430,
+      "avgR": -0.105,
+      "totalR": -45.32,
+      "first": "2023-06-01",
+      "last": "2024-12-31",
+      "fingerprint": "3d12a09e219a428d"
+    },
+    "rico-breakout-long-hold2 (rico-breakout-long-hold2@79c0e519)": {
+      "ideas": 337,
+      "filled": 180,
+      "avgR": -0.09,
+      "totalR": -16.22,
+      "first": "2023-06-06",
+      "last": "2024-12-27",
+      "fingerprint": "8feea14ad4c1fcf5"
+    },
+    "rico-breakout-long-hold3 (rico-breakout-long-hold3@65b68009)": {
+      "ideas": 302,
+      "filled": 159,
+      "avgR": -0.059,
+      "totalR": -9.43,
+      "first": "2023-06-06",
+      "last": "2024-12-27",
+      "fingerprint": "c04d76a4853137c5"
+    },
+    "rico-breakout-long-hold5 (rico-breakout-long-hold5@04edfb28)": {
+      "ideas": 216,
+      "filled": 127,
+      "avgR": 0.006,
+      "totalR": 0.74,
+      "first": "2023-06-06",
+      "last": "2024-12-25",
+      "fingerprint": "29e685dc5d93face"
+    },
+    "rico-breakout-long-tight (rico-breakout-long-tight@69060aa5)": {
+      "ideas": 263,
+      "filled": 158,
+      "avgR": -0.484,
+      "totalR": -76.5,
+      "first": "2023-06-05",
+      "last": "2024-12-31",
+      "fingerprint": "731e04de13f35853"
+    },
+    "rico-breakout-long (rico-breakout-long@390334d5)": {
+      "ideas": 320,
+      "filled": 175,
+      "avgR": -0.187,
+      "totalR": -32.8,
+      "first": "2023-06-05",
+      "last": "2024-12-31",
+      "fingerprint": "4fc80a17c3de7216"
+    },
+    "rico-open-atr-long (rico-open-atr-long@2f4f277a)": {
+      "ideas": 343,
+      "filled": 343,
+      "avgR": -0.003,
+      "totalR": -1.15,
+      "first": "2023-06-05",
+      "last": "2024-12-31",
+      "fingerprint": "ab54b744674cad0e"
+    },
+    "rico-open-atr-short (rico-open-atr-short@b88978e5)": {
+      "ideas": 829,
+      "filled": 829,
+      "avgR": -0.002,
+      "totalR": -2,
+      "first": "2023-06-01",
+      "last": "2024-12-31",
+      "fingerprint": "a445c016feba6dcb"
+    }
+  }
+}

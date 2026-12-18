@@ -53,7 +53,7 @@ Grok's signals are one input, never a trigger on their own.
 ## 4. The code pipeline (GitHub)
 
 1. Claude makes code changes on a branch and opens a pull request (PR) with a plain-language summary at the top.
-2. GitHub Actions run the free checks on every PR: lint, typecheck and build (`build.yml`), and the desk, IBKR bridge, quant, intraday and research tests (`tests.yml`). The tests replay the backtest code on made-up bars, so they need no keys and cost nothing. A backtest on recent real prices needs a market-data key, so it is not a per-PR check yet; Ryan decides whether to add one.
+2. GitHub Actions run the free checks on every PR: lint, typecheck and build (`build.yml`), and the desk, IBKR bridge, quant, intraday and research tests (`tests.yml`). The tests replay the backtest code on made-up bars, so they need no keys and cost nothing. One of them, the backtest snapshot check (`desk/test/backtestSnapshot.test.ts`), replays every recipe with the real desk settings over a fixed made-up price snapshot and fails if any result moved; a deliberate change refreshes `desk/test/snapshot/backtest.json` in the same PR, so the diff shows what moved. No real price data is ever committed: the repo is public and the data is licensed.
 3. A GitHub Action (`grok-review.yml`) sends **only the diff** to Grok for review and posts Grok's answer as one PR comment, updated on every push. It uses the `XAI_API_KEY` secret and runs its own code from main, never from the PR. Grok replies with:
    - `APPROVE`, `QUESTIONS`, or `CHANGES NEEDED`
    - the top 3 issues at most, each with the file and line
