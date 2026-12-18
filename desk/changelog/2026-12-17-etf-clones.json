@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-17",
+  "change": "changed",
+  "what": "One rule firing on the same side of funds whose prices move as one (SPY, VOO, IVV, VTI and the like; daily returns correlated 0.95 or more over 60 sessions) now keeps only the strongest idea; the copies are left out and counted in the scan's log line. Applies to the morning and intraday scans.",
+  "why": "On 2026-12-16 the open-ATR short template logged dozens of broad-market ETF shorts that all stopped out near -1.06R: one bet against a rising market repeated many times, which inflated the template's losses in the recap."
+}

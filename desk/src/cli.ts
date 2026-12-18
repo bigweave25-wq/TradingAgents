@@ -701,6 +701,7 @@ async function scan(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): Prom
     result.moonshotIdeas ? `${result.moonshotIdeas} moonshot setups found` : "",
     result.shadow ? `${result.shadow} challenger ideas logged in shadow` : "",
     result.repeats ? `${result.repeats} ideas already logged by an earlier scan` : "",
+    result.clones ? `${result.clones} left out as copies of a stronger idea (funds moving as one)` : "",
   ].filter(Boolean);
   if (notes.length) console.log(`\n${notes.join("; ")}.`);
   const reviewLines = result.selfReview.map(selfReviewLine);
@@ -1175,7 +1176,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
     for (const f of v.flips ?? []) console.log(`    would flip it: ${f}`);
   }
   console.log(
-    `Intraday: ${result.ideas} setups on today's prices, ${result.repeats} already logged, ${result.alerts.length} new alerts.`,
+    `Intraday: ${result.ideas} setups on today's prices, ${result.repeats} already logged${result.clones ? `, ${result.clones} left out as copies` : ""}, ${result.alerts.length} new alerts.`,
   );
   await deliver(desk, ledger, config, result.alerts, ai);
 }

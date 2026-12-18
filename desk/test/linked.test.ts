@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { Bar } from "../src/core/types.ts";
-import { carriedPositions, correlation, LINKED, linkedTo } from "../src/risk/linked.ts";
+import { carriedPositions, correlation, dropClones, LINKED, linkedTo } from "../src/risk/linked.ts";
 import { bar } from "./helpers.ts";
 
 // Closes that wiggle with `wave`, on the same weekdays.
@@ -79,4 +79,44 @@ test("carried positions are alerted multi-day ideas not graded yet", () => {
   ledger.addProposal(p("3", "swing", "2024-01-02", "XOM"), 10, "shadow");
   const hold = (id: string) => (id === "swing" ? 5 : 1);
   assert.deepEqual(carriedPositions(ledger, "2024-01-03", hold), [{ symbol: "NVDA", side: "long" }]);
+});
+
+test("clones: one rule on one side of funds moving as one keeps only the first idea", () => {
+  const funds = new Map([
+    ["SPY", A],
+    ["VOO", A],
+    ["IVV", B],
+    ["XOM", C],
+  ]);
+  const idea = (symbol: string, side: "long" | "short" = "short", recipeId = "open-atr") => ({
+    symbol,
+    side,
+    recipeId,
+  });
+  const { kept, dropped } = dropClones(
+    [idea("SPY"), idea("VOO"), idea("IVV"), idea("XOM"), idea("VOO", "long"), idea("IVV", "short", "other")],
+    funds,
+  );
+  assert.deepEqual(
+    kept.map((i) => `${i.symbol} ${i.side} ${i.recipeId}`),
+    ["SPY short open-atr", "XOM short open-atr", "VOO long open-atr", "IVV short other"],
+  );
+  assert.deepEqual(
+    dropped.map((d) => `${d.idea.symbol}->${d.of}`),
+    ["VOO->SPY", "IVV->SPY"],
+  );
+});
+
+test("clones: an idea without enough prices to measure is kept", () => {
+  const { kept } = dropClones(
+    [
+      { symbol: "SPY", side: "short" as const, recipeId: "r" },
+      { symbol: "NEW", side: "short" as const, recipeId: "r" },
+    ],
+    new Map([
+      ["SPY", A],
+      ["NEW", A.slice(0, LINKED.minSessions - 5)],
+    ]),
+  );
+  assert.equal(kept.length, 2);
 });
