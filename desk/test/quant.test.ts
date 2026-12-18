@@ -24,19 +24,20 @@ import { appFeed } from "../src/report/app.ts";
 import { buildDashboard, publicIdeas } from "../src/report/dashboard.ts";
 import { CONFIG as BASE, bar, fakeProvider, recipe, series } from "./helpers.ts";
 
-// Straight-line fixtures all move together: the linked-trade check has its own tests, so it is off here.
+// Each fixture stock follows its trend with its own small, made-up wiggle, so the stocks do not move as one:
+// the linked-trade check has its own tests, so it is off here.
 const CONFIG: DeskConfig = { ...BASE, risk: { ...BASE.risk, maxCorrelation: 2, maxOpenDayTrades: 3 } };
 const NOW = new Date("2024-07-15T12:00:00Z");
 
 function market(): Map<string, Bar[]> {
   return new Map([
-    ["UP1", series(80, (i) => 50 + i * 0.5)],
-    ["UP2", series(80, (i) => 60 + i * 0.55)],
-    ["UP3", series(80, (i) => 70 + i * 0.6)],
-    ["UP4", series(80, (i) => 80 + i * 0.65)],
-    ["DOWN", series(80, (i) => 120 - i * 0.5)],
+    ["UP1", series(80, (i) => (50 + i * 0.5) * (1 + 0.005 * Math.sin(i * 0.5 + 0.0)))],
+    ["UP2", series(80, (i) => (60 + i * 0.55) * (1 + 0.005 * Math.sin(i * 0.87 + 1.1)))],
+    ["UP3", series(80, (i) => (70 + i * 0.6) * (1 + 0.005 * Math.sin(i * 1.24 + 2.2)))],
+    ["UP4", series(80, (i) => (80 + i * 0.65) * (1 + 0.005 * Math.sin(i * 1.61 + 3.3)))],
+    ["DOWN", series(80, (i) => (120 - i * 0.5) * (1 + 0.005 * Math.sin(i * 1.98 + 4.4)))],
     ["FLAT", series(80, () => 40)],
-    ["SPY", series(80, (i) => 400 + i)],
+    ["SPY", series(80, (i) => (400 + i) * (1 + 0.005 * Math.sin(i * 2.72 + 6.6)))],
   ]);
 }
 
