@@ -1,0 +1,149 @@
+name: Grok weekly read
+
+# AI_TEAM.md section 7: every Saturday Grok reads the desk's public weekly results (the same dashboard
+# export the weekly overseer reads) and last week's exchange, and opens an issue labelled grok-weekly
+# with what worked, what didn't, what may be luck and at most 3 ideas, each with how to test it.
+# On Sunday the weekly overseer (Claude) answers each idea on that issue and closes it. Claude leads;
+# Grok advises. Nothing here trades, changes a setting, pushes code or merges anything.
+#
+# Needs the XAI_API_KEY repository secret; without it the run says so and stops, costing nothing.
+# Cost: a few cents a week. It counts toward the $100-a-day cap across all AI workflows
+# (scripts/ai-spend.ts): the run checks the cap first and logs what xAI says it cost.
+
+on:
+  schedule:
+    # Saturdays 16:37 UTC (9:37 AM MT in winter): after the weekly report (09:23) and the lab (03:23),
+    # and the day before the overseer (Sunday 15:41).
+    - cron: "37 16 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grok-weekly
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      # contents: write only to log this run's cost on the ai-spend branch; issues: write for the memo.
+      contents: write
+      issues: write
+    steps:
+      - name: Check for the key
+        id: key
+        env:
+          KEY: ${{ secrets.XAI_API_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::No XAI_API_KEY secret, so no Grok weekly read."
+            echo "have=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key.outputs.have == 'yes'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.key.outputs.have == 'yes'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.key.outputs.have == 'yes'
+        run: npm ci --ignore-scripts
+
+      # The week's public results, built from the desk's saved ledger and never saved back: the same
+      # dashboard files the overseer reads. No taps, notes, fills or chat IDs.
+      - name: Restore the ledger (read only)
+        id: ledger
+        if: steps.key.outputs.have == 'yes'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/vault
+          key: desk-vault-grok-weekly-${{ github.run_id }}
+          restore-keys: desk-vault-
+      - name: Open the cached ledger
+        if: steps.ledger.outputs.cache-matched-key != ''
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: .github/scripts/ledger-vault.sh unpack
+      - name: Build the public results
+        if: steps.key.outputs.have == 'yes'
+        env:
+          TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
+        run: |
+          npm run -s desk -- dashboard --out "$RUNNER_TEMP/site" > /dev/null
+          cp "$RUNNER_TEMP/site/desk.json" "$RUNNER_TEMP/results.json"
+          rm -rf desk/data desk/vault
+
+      # Last week's memo and Claude's answer, so Grok can follow up on its own ideas.
+      - name: Last week's exchange
+        if: steps.key.outputs.have == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Only the workflow's own issue, and only comments from the bot or the repository's owner and
+          # collaborators: anyone can comment on a public repository, and a stranger's text never reaches Grok.
+          n=$(gh api "repos/$REPO/issues?labels=grok-weekly&state=all&per_page=10" \
+            --jq '[.[] | select(.user.login == "github-actions[bot]")][0].number // empty')
+          : > "$RUNNER_TEMP/previous.md"
+          if [ -n "$n" ]; then
+            gh api "repos/$REPO/issues/$n" --jq .body >> "$RUNNER_TEMP/previous.md"
+            echo -e "\n\nCLAUDE'S REPLY AND ANY COMMENTS:" >> "$RUNNER_TEMP/previous.md"
+            gh api "repos/$REPO/issues/$n/comments?per_page=20" \
+              --jq '.[] | select(.user.login == "github-actions[bot]" or (.author_association | IN("OWNER","MEMBER","COLLABORATOR"))) | "[\(.user.login)] \(.body)\n"' \
+              >> "$RUNNER_TEMP/previous.md"
+          fi
+
+      - name: Check the daily AI cap
+        id: cap
+        if: steps.key.outputs.have == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node --disable-warning=ExperimentalWarning scripts/ai-spend.ts check --workflow grok-weekly --need 0.5
+
+      # The only step that sees the key.
+      - name: Ask Grok
+        id: grok
+        if: steps.cap.outputs.allowed == 'yes'
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          GROK_REVIEW_MODEL: ${{ vars.GROK_REVIEW_MODEL }}
+          RESULTS_FILE: ${{ runner.temp }}/results.json
+          PREVIOUS_FILE: ${{ runner.temp }}/previous.md
+          OUT_FILE: ${{ runner.temp }}/grok-weekly.md
+        run: |
+          set -o pipefail
+          node --disable-warning=ExperimentalWarning scripts/grok-weekly.ts | tee "$RUNNER_TEMP/grok.out"
+
+      # Also after a failed or timed-out call: xAI may still have billed it.
+      - name: Record the cost
+        if: always() && (steps.grok.outcome == 'success' || steps.grok.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          usd=$(sed -n 's/^cost_usd=//p' "$RUNNER_TEMP/grok.out" 2>/dev/null || true)
+          kind=actual
+          case "$usd" in ''|unknown) usd=0.5; kind=max ;; esac
+          node --disable-warning=ExperimentalWarning scripts/ai-spend.ts record --workflow grok-weekly --usd "$usd" --kind "$kind"
+
+      - name: Open the weekly issue
+        if: steps.grok.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$REPO/labels/grok-weekly" > /dev/null 2>&1 ||
+            gh api "repos/$REPO/labels" -f name=grok-weekly -f color=6e7781 \
+              -f description="Grok's weekly read of the desk; Claude answers on Sunday" > /dev/null
+          gh api "repos/$REPO/issues" -f "title=Grok weekly read: $(date -u +%Y-%m-%d)" \
+            -F "body=@$RUNNER_TEMP/grok-weekly.md" -f "labels[]=grok-weekly" --jq .html_url
+          cat "$RUNNER_TEMP/grok-weekly.md" >> "$GITHUB_STEP_SUMMARY"
