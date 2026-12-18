@@ -22,11 +22,11 @@ const DAY = recipe("long");
 
 function market(n = 80): Map<string, Bar[]> {
   return new Map([
-    ["UP1", series(n, (i) => 50 + i * 0.5)],
-    ["UP2", series(n, (i) => 60 + i * 0.55)],
-    ["UP3", series(n, (i) => 70 + i * 0.6)],
-    ["UP4", series(n, (i) => 80 + i * 0.65)],
-    ["DOWN", series(n, (i) => 120 - i * 0.5)],
+    ["UP1", series(n, (i) => (50 + i * 0.5) * (1 + 0.005 * Math.sin(i * 0.5 + 0.0)))],
+    ["UP2", series(n, (i) => (60 + i * 0.55) * (1 + 0.005 * Math.sin(i * 0.87 + 1.1)))],
+    ["UP3", series(n, (i) => (70 + i * 0.6) * (1 + 0.005 * Math.sin(i * 1.24 + 2.2)))],
+    ["UP4", series(n, (i) => (80 + i * 0.65) * (1 + 0.005 * Math.sin(i * 1.61 + 3.3)))],
+    ["DOWN", series(n, (i) => (120 - i * 0.5) * (1 + 0.005 * Math.sin(i * 1.98 + 4.4)))],
     ["FLAT", series(n, () => 40)],
   ]);
 }

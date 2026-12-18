@@ -32,12 +32,12 @@ const NOW = new Date("2024-07-15T12:00:00Z");
 
 function market(): Map<string, Bar[]> {
   return new Map([
-    ["UP1", series(80, (i) => 50 + i * 0.5)],
-    ["UP2", series(80, (i) => 60 + i * 0.55)],
-    ["UP3", series(80, (i) => 70 + i * 0.6)],
-    ["UP4", series(80, (i) => 80 + i * 0.65)],
-    ["UP5", series(80, (i) => 90 + i * 0.7)],
-    ["UP6", series(80, (i) => 100 + i * 0.75)],
+    ["UP1", series(80, (i) => (50 + i * 0.5) * (1 + 0.005 * Math.sin(i * 0.5 + 0.0)))],
+    ["UP2", series(80, (i) => (60 + i * 0.55) * (1 + 0.005 * Math.sin(i * 0.87 + 1.1)))],
+    ["UP3", series(80, (i) => (70 + i * 0.6) * (1 + 0.005 * Math.sin(i * 1.24 + 2.2)))],
+    ["UP4", series(80, (i) => (80 + i * 0.65) * (1 + 0.005 * Math.sin(i * 1.61 + 3.3)))],
+    ["UP5", series(80, (i) => (90 + i * 0.7) * (1 + 0.005 * Math.sin(i * 1.98 + 4.4)))],
+    ["UP6", series(80, (i) => (100 + i * 0.75) * (1 + 0.005 * Math.sin(i * 2.35 + 5.5)))],
   ]);
 }
 
