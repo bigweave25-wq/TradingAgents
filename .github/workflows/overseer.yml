@@ -144,6 +144,10 @@ jobs:
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
+          # Scheduled runs are started by GitHub's own bot (github-actions[bot]), and the action refuses
+          # bot-started runs unless the bot is listed here. Only that bot: this workflow has no
+          # issue, comment or pull request triggers, so no outside app can start it.
+          allowed_bots: "github-actions[bot]"
           claude_args: |
             --model claude-opus-5-5
             --effort medium
