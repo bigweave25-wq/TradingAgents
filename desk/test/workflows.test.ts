@@ -576,9 +576,14 @@ test("market-research.yml: by hand only, read-only, the data keys in one step, n
     withSecrets[0]?.env?.SEC_CONTACT_EMAIL,
     gh("secrets.SEC_CONTACT_EMAIL || vars.SEC_CONTACT_EMAIL"),
   );
+  // The gamma task's Unusual Whales key reaches the run only when that task is picked.
+  assert.equal(
+    withSecrets[0]?.env?.UNUSUAL_WHALES_API_KEY,
+    gh("inputs.task == 'gamma' && secrets.UNUSUAL_WHALES_API_KEY || ''"),
+  );
   assert.doesNotMatch(
     text,
-    /secrets\.(?!ALPACA_API_(KEY_ID|SECRET_KEY)\b|SEC_CONTACT_EMAIL\b)[A-Z_]+/,
+    /secrets\.(?!ALPACA_API_(KEY_ID|SECRET_KEY)\b|SEC_CONTACT_EMAIL\b|UNUSUAL_WHALES_API_KEY\b)[A-Z_]+/,
     "no other secret",
   );
   assert.doesNotMatch(
