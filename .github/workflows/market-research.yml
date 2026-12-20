@@ -7,6 +7,8 @@ name: Market research
 #   fundamentals  quality figures from the SEC's XBRL company facts (first filing of each figure), tested as a
 #                 Buffett-style long-hold sleeve and as a filter
 #   survivorship  the same entries and a momentum sleeve with delisted stocks added back
+#   gamma         dealer gamma exposure (index funds) and the options-flow lean (large stocks) from Unusual
+#                 Whales' API history, tested against the next day and the next 5 days, and as a SPY sizing dial
 # It reads daily bars from Alpaca's market data host with the desk's own read-only data keys, and filings from
 # the SEC's own hosts, and prints aggregate results only: counts, averages and ranges. No ticker, no price, no
 # date of a trade.
@@ -20,7 +22,8 @@ name: Market research
 #   tables and nothing else.
 #
 # Repository secrets: ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY (the desk's own); SEC_CONTACT_EMAIL (optional;
-# a repository variable of the same name works too, as for the desk).
+# a repository variable of the same name works too, as for the desk); UNUSUAL_WHALES_API_KEY (gamma only; an
+# Unusual Whales API plan key, used in one request header and never printed; the feed's rows stay in memory).
 
 on:
   workflow_dispatch:
@@ -33,6 +36,7 @@ on:
           - survivorship
           - fundamentals
           - thirteenf
+          - gamma
       start:
         description: First day of daily bars (YYYY-MM-DD)
         default: "2015-12-01"
@@ -61,6 +65,16 @@ on:
       max_dead:
         description: survivorship, most delisted stocks to read
         default: "2500"
+      gamma_timeframe:
+        description: gamma, how much Unusual Whales history to read (2Y needs its Basic API plan or higher)
+        type: choice
+        default: 1Y
+        options:
+          - 1Y
+          - 2Y
+      gamma_names:
+        description: gamma, how many large stocks to read options flow for (10 to 50)
+        default: "50"
 
 permissions:
   contents: read
@@ -100,6 +114,9 @@ jobs:
           RESEARCH_TOP_FUNDS: ${{ inputs.top_funds }}
           RESEARCH_MAX_CUSIPS: ${{ inputs.max_cusips }}
           RESEARCH_MAX_DEAD: ${{ inputs.max_dead }}
+          UNUSUAL_WHALES_API_KEY: ${{ inputs.task == 'gamma' && secrets.UNUSUAL_WHALES_API_KEY || '' }}
+          RESEARCH_GAMMA_TIMEFRAME: ${{ inputs.gamma_timeframe }}
+          RESEARCH_GAMMA_NAMES: ${{ inputs.gamma_names }}
         run: |
           if [ -z "$ALPACA_API_KEY_ID" ] || [ -z "$ALPACA_API_SECRET_KEY" ]; then
             echo "::error::ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY must be set as repository secrets."
