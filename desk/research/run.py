@@ -1,6 +1,7 @@
 """Runs one research task and prints aggregates only. Research only: reads market data and SEC filings.
 
-RESEARCH_TASK is thirteenf, fundamentals or survivorship. Settings come from RESEARCH_* environment variables;
+RESEARCH_TASK is thirteenf, fundamentals, survivorship or gamma (the last reads Unusual Whales with
+UNUSUAL_WHALES_API_KEY). Settings come from RESEARCH_* environment variables;
 the Alpaca keys from ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY, the optional SEC contact from SEC_CONTACT_EMAIL.
 Nothing is written to disk: bars and filings live in memory for the run, and the log shows counts, averages and
 ranges only (no price, no date of a trade, no position).
@@ -20,8 +21,11 @@ from intraday.alpaca import Client as AlpacaClient
 
 def main() -> str:
     task = os.environ.get("RESEARCH_TASK", "")
-    if task not in ("thirteenf", "fundamentals", "survivorship"):
-        raise SystemExit("RESEARCH_TASK must be thirteenf, fundamentals or survivorship")
+    if task not in ("thirteenf", "fundamentals", "survivorship", "gamma"):
+        raise SystemExit("RESEARCH_TASK must be thirteenf, fundamentals, survivorship or gamma")
+    if task == "gamma" and not os.environ.get("UNUSUAL_WHALES_API_KEY", "").strip():
+        # Stop before any slow part: this task reads its history from Unusual Whales' API plan.
+        raise SystemExit("::error::UNUSUAL_WHALES_API_KEY must be set as a repository secret for the gamma task.")
     if task in ("thirteenf", "fundamentals") and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", os.environ.get("SEC_CONTACT_EMAIL", "").strip()):
         # The SEC turns away automated readers that do not name a contact (HTTP 403), as the desk's own SEC
         # reader (src/data/sec.ts) also requires. Stop before the slow part rather than after it.
@@ -31,6 +35,15 @@ def main() -> str:
     split = cm.env_date("RESEARCH_SPLIT", "2022-01-01")
     max_symbols = int(cm.env_num("RESEARCH_MAX_SYMBOLS", 100000, 20, 100000))
     feed = os.environ.get("RESEARCH_FEED", "") or "sip"
+    if task == "gamma":
+        from . import gamma as gm
+
+        timeframe = os.environ.get("RESEARCH_GAMMA_TIMEFRAME", "") or "1Y"
+        if timeframe not in ("1Y", "2Y"):
+            raise SystemExit("RESEARCH_GAMMA_TIMEFRAME must be 1Y or 2Y")
+        names = int(cm.env_num("RESEARCH_GAMMA_NAMES", 50, 10, len(gm.STOCKS)))
+        print(f"task gamma; {timeframe} of feed history; {names} stocks for options flow; bars to {end}", flush=True)
+        return _report(task, gm.run(end, feed, timeframe, names))
     syms = cm.universe(max_symbols)
     if "SPY" not in syms:
         syms = ["SPY"] + syms
@@ -89,6 +102,10 @@ def main() -> str:
         alive = both.subset([s for s in both.C.columns if s in raw])
         lines = sv.compare(alive.subset([s for s in alive.C.columns if s not in cm.SECTOR_ETFS or s == "SPY"]),
                            both.subset([s for s in both.C.columns if s not in cm.SECTOR_ETFS or s == "SPY"]), split)
+    return _report(task, lines)
+
+
+def _report(task: str, lines: list[str]) -> str:
     text = "\n".join(lines)
     print(text)
     summ = os.environ.get("GITHUB_STEP_SUMMARY")

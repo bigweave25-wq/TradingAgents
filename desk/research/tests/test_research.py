@@ -361,3 +361,123 @@ def test_the_sec_tasks_need_a_contact_email_before_anything_slow(monkeypatch):
     monkeypatch.setenv("RESEARCH_START", "not a date")
     with pytest.raises(SystemExit, match="RESEARCH_START"):
         run.main()
+
+
+# ---------------------------------------------------------------- gamma (Unusual Whales)
+
+class _FakeRes(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_gamma_client_one_host_key_in_header_and_quiet_errors():
+    from research import gamma
+
+    seen = []
+
+    def opener(req, timeout=0):
+        seen.append(req)
+        if "options-volume" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 402, "secret body text", {}, io.BytesIO(b"plan says no"))
+        return _FakeRes(json.dumps({"data": [{"date": "2026-01-05", "call_gamma": "10", "put_gamma": "-4"}]}).encode())
+
+    cli = gamma.Client("k-123", opener=opener, sleep=lambda s: None)
+    g = gamma.greek_exposure(cli, "SPY")
+    assert g.gex.tolist() == [6.0]
+    req = seen[0]
+    assert req.get_method() == "GET" and req.host == gamma.HOST
+    assert req.get_header("Authorization") == "Bearer k-123" and "k-123" not in req.full_url
+    with pytest.raises(SystemExit) as e:
+        gamma.options_volume(cli, "AAPL")
+    assert "402" in str(e.value) and "plan says no" not in str(e.value) and "k-123" not in str(e.value)
+    with pytest.raises(SystemExit):
+        gamma.Client("")
+
+
+def test_gamma_client_retries_busy_answers_then_gives_up():
+    from research import gamma
+
+    calls = []
+
+    def opener(req, timeout=0):
+        calls.append(1)
+        raise urllib.error.HTTPError(req.full_url, 429, "busy", {}, io.BytesIO(b""))
+
+    cli = gamma.Client("k", opener=opener, sleep=lambda s: None)
+    with pytest.raises(SystemExit) as e:
+        cli.get("/api/stock/SPY/greek-exposure")
+    assert len(calls) == 5 and "429" in str(e.value)
+
+
+def test_flow_share_picks_the_first_pair_of_fields_present():
+    from research import gamma
+
+    rows = [{"date": "2026-01-05", "bullish_premium": "300", "bearish_premium": "100", "call_premium": "1"},
+            {"date": "2026-01-06", "bullish_premium": "0", "bearish_premium": "0"}]
+    s, label = gamma.flow_share(rows)
+    assert label == "bullish premium share" and s.tolist() == [0.75]
+    s, label = gamma.flow_share([{"date": "2026-01-05", "call_volume": 3, "put_volume": 1}])
+    assert label == "call volume share" and s.tolist() == [0.75]
+    assert gamma.flow_share([{"date": "2026-01-05", "other": 1}])[1] == ""
+
+
+def _bars(n=400, seed=3):
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range("2024-01-01", periods=n)
+    r = rng.normal(0, 0.01, n)
+    c = pd.Series(100 * np.cumprod(1 + r), index=idx)
+    return c, c * 1.005, c * 0.995
+
+
+def test_gamma_frame_has_no_look_ahead_and_finds_a_planted_volatility_link():
+    from research import gamma
+
+    c, h, l = _bars()
+    # Plant: the day after negative gamma has a wide range; after positive, a narrow one.
+    g = pd.Series(np.where(np.arange(len(c)) % 2 == 0, -1.0, 1.0), index=c.index)
+    h = h.copy()
+    l = l.copy()
+    for i in range(1, len(c)):
+        width = 0.03 if g.iloc[i - 1] < 0 else 0.005
+        h.iloc[i], l.iloc[i] = c.iloc[i] * (1 + width), c.iloc[i] * (1 - width)
+    df = gamma.gamma_frame(c, h, l, g)
+    # next_ret on day D is the return from D's close to D+1's close.
+    d0, d1 = c.index[30], c.index[31]
+    assert abs(df.loc[d0, "next_ret"] - (c[d1] / c[d0] - 1) * 100) < 1e-9
+    assert df[df.gex < 0].next_range.mean() > df[df.gex > 0].next_range.mean() * 3
+    text = "\n".join(gamma.gamma_lines("SPY", df, str(c.index[200].date())))
+    assert "negative gamma" in text and "held-out half" in text
+    dial = "\n".join(gamma.dial_lines(df))
+    assert "half size after negative gamma" in dial and "CAGR" in dial
+
+
+def test_flow_frame_quintiles_and_report_on_synthetic_stocks():
+    from research import gamma
+
+    idx = pd.bdate_range("2024-01-01", periods=300)
+    rng = np.random.default_rng(1)
+    C = pd.DataFrame({f"S{k}": 50 * np.cumprod(1 + rng.normal(0, 0.01, len(idx))) for k in range(20)}, index=idx)
+    shares = {s: pd.Series(rng.uniform(0.3, 0.7, len(idx)), index=idx) for s in C.columns}
+    df = gamma.flow_frame(C, shares)
+    assert set(df.q.dropna().unique()) == {0, 1, 2, 3, 4}
+    # dev on day D uses shares up to D only: changing a later share leaves D's dev as it was.
+    d = idx[150]
+    before = df[(df.date == d) & (df.s == "S0")].dev.iloc[0]
+    shares["S0"].iloc[200:] = 0.99
+    after = gamma.flow_frame(C, shares)
+    assert after[(after.date == d) & (after.s == "S0")].dev.iloc[0] == before
+    text = "\n".join(gamma.flow_lines(df, "bullish premium share", str(idx[180].date())))
+    assert "most bullish minus most bearish" in text and "S0" not in text
+
+
+def test_the_gamma_task_needs_its_key_before_anything_slow(monkeypatch):
+    from research import run
+
+    monkeypatch.setenv("RESEARCH_TASK", "gamma")
+    monkeypatch.delenv("UNUSUAL_WHALES_API_KEY", raising=False)
+    with pytest.raises(SystemExit) as e:
+        run.main()
+    assert "UNUSUAL_WHALES_API_KEY" in str(e.value)

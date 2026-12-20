@@ -1,6 +1,6 @@
 # Market research
 
-Research only. Three tests that need data this repository does not keep, started by hand from the Actions tab
+Research only. Four tests that need data this repository does not keep, started by hand from the Actions tab
 (**Market research**, `.github/workflows/market-research.yml`, pick a task). It reads daily bars from Alpaca's
 market data host and filings from the SEC's own hosts, and prints aggregate results. It places no orders,
 talks to no broker, and touches no desk state, ledger or `desk.yml`. Bars and filings stay in memory for the run.
@@ -16,6 +16,7 @@ range that resamples whole months so clustered trades do not look independent.
 | `thirteenf`    | Does what the biggest funds hold and add help a mid or long hold?            | SEC EDGAR 13F-HR filings; OpenFIGI for CUSIP to ticker |
 | `fundamentals` | Does a Buffett-style quality screen help, using figures as they were public? | SEC XBRL company facts                                 |
 | `survivorship` | How much does today's stock list flatter the key tests?                      | Alpaca inactive assets and their daily bars            |
+| `gamma`        | Do dealer gamma and the options-flow lean say anything about the next days?  | Unusual Whales API history (paid API plan)             |
 
 ### thirteenf
 
@@ -44,6 +45,25 @@ key tests on the survivors alone and on survivors plus the dead: the base long e
 sleeve (top 20 by 126-day return, liquid, above the 200-day). A trade or holding whose bars end is closed at the
 last close seen.
 
+### gamma
+
+Needs the repository secret `UNUSUAL_WHALES_API_KEY` from an Unusual Whales **API** plan (the website
+subscription alone has no API key; API Starter gives one year of history, Basic two). Reads daily greek exposure
+for SPY, QQQ and IWM and the daily options-volume history of up to 50 large, liquid stocks, plus Alpaca daily
+bars. Net gamma = call gamma minus the size of put gamma. Every row counts only from that day's close.
+
+- **Gamma:** the next day's absolute move and range and the next 5 days' volatility after negative against
+  positive gamma, split by recent volatility (is gamma only volatility in disguise?), with rank links before and
+  after recent volatility, and the next-day return (does it say anything about direction?).
+- **Sizing dial:** SPY at full size, or half size after negative gamma, after high recent volatility (the free
+  stand-in), or after either, with 5 bps per change of size.
+- **Options flow:** each stock's 5-day lean of the tape (bullish against bearish premium, or call against put
+  premium or volume, whichever the feed gives) against its own 60-day normal, ranked in fifths each day; the next
+  day and next 5 days, most bullish fifth minus most bearish, and the same lean as a filter on the base entries.
+
+The window is one or two years, split at its midpoint into a dev half and a held-out half (the `split` input is
+not used here). The feed's numbers are licensed: they stay in memory and the log shows aggregates only.
+
 ## Limits worth knowing
 
 - The stock list is today's (`../intraday/universe.txt`), so even the "with dead stocks" run only adds back the
@@ -54,6 +74,8 @@ last close seen.
   missing or read as having no debt. Financial companies fit these ratios badly.
 - Short filings gaps, odd fiscal calendars and restated figures are handled by first print and five consecutive
   years, nothing cleverer.
+- The gamma task covers one or two years only, and its stock list is today's large names. Its gamma figure is
+  the feed's own estimate, built on the usual assumption about which side dealers are on.
 - Sleeve returns assume daily equal-weight rebalancing inside each month (a small difference from drifting weights).
 
 ## Settings
