@@ -72,6 +72,12 @@ test("grok-weekly.yml: Saturday after the weekly report, key in one step, cap fi
   assert.equal(keyed.length, 2, "only the key check and the Grok step see the key");
   assert.match(text, /record --workflow grok-weekly/);
   assert.match(text, /labels\[\]=grok-weekly/);
+  const post = steps.find((s) => s.name === "Open the weekly issue")?.run ?? "";
+  assert.ok(
+    post.indexOf("GITHUB_STEP_SUMMARY") < post.indexOf("repos/$REPO/issues\""),
+    "the memo reaches the run summary before the issue is opened",
+  );
+  assert.match(post, /has_issues/, "says plainly when Issues are turned off");
   assert.match(
     text,
     /author_association \| IN\("OWNER","MEMBER","COLLABORATOR"\)/,
