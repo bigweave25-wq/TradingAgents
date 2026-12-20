@@ -141,9 +141,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
+          # Save the memo to the run's summary first, so it's never lost once xAI has been paid for it.
+          cat "$RUNNER_TEMP/grok-weekly.md" >> "$GITHUB_STEP_SUMMARY"
+          # GitHub answers HTTP 410 when Issues are turned off for the repository; say so plainly.
+          if [ "$(gh api "repos/$REPO" --jq .has_issues)" != "true" ]; then
+            echo "::error title=Issues are turned off::Grok's memo is in this run's summary, but it can't be posted because Issues are turned off for this repository. Turn them on in Settings > General > Features > Issues, then re-run this workflow."
+            exit 1
+          fi
           gh api "repos/$REPO/labels/grok-weekly" > /dev/null 2>&1 ||
             gh api "repos/$REPO/labels" -f name=grok-weekly -f color=6e7781 \
               -f description="Grok's weekly read of the desk; Claude answers on Sunday" > /dev/null
           gh api "repos/$REPO/issues" -f "title=Grok weekly read: $(date -u +%Y-%m-%d)" \
             -F "body=@$RUNNER_TEMP/grok-weekly.md" -f "labels[]=grok-weekly" --jq .html_url
-          cat "$RUNNER_TEMP/grok-weekly.md" >> "$GITHUB_STEP_SUMMARY"
