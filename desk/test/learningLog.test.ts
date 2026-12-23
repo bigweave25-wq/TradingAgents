@@ -66,9 +66,15 @@ test("the log keeps each call once, oldest first, and only the newest LOG_MAX", 
   logLearning(ledger, [e, e]);
   logLearning(ledger, [e]);
   assert.equal(learningLog(ledger).length, 1, "the same call on the same day is kept once");
-  logLearning(ledger, [{ ...e, on: "2026-12-22" }, { ...e, text: "   " }]);
+  logLearning(ledger, [
+    { ...e, on: "2026-12-22" },
+    { ...e, text: "   " },
+  ]);
   assert.equal(learningLog(ledger).length, 2, "an empty line is dropped");
-  logLearning(ledger, Array.from({ length: LOG_MAX + 5 }, (_, i) => ({ ...e, text: `call ${i}` })));
+  logLearning(
+    ledger,
+    Array.from({ length: LOG_MAX + 5 }, (_, i) => ({ ...e, text: `call ${i}` })),
+  );
   const all = learningLog(ledger);
   assert.equal(all.length, LOG_MAX);
   assert.equal(all.at(-1)?.text, `call ${LOG_MAX + 4}`);
