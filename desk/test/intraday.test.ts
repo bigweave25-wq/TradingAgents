@@ -869,3 +869,25 @@ test("a champion the mood gate holds back in today's mood plans nothing during t
     held.close();
   }
 });
+
+test("a benched champion's same-day ideas are logged and graded in shadow, never alerted", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    ledger.setState(`benched:${LONG.id}`, "last 20 ideas average below zero");
+    const r = await run(ledger, at("11:00"));
+    assert.equal(r.alerts.length, 0, "benched: no alert");
+    assert.equal(r.tickets.length, 0, "and no paper ticket");
+    assert.equal(r.shadow, 1, "but the idea is logged");
+    const [p] = ledger.proposals();
+    assert.ok(p);
+    assert.equal(p.status, "shadow");
+    assert.ok(p.id.endsWith(INTRADAY_SUFFIX));
+    assert.match(ledger.verdicts(p.id)[0]?.reason ?? "", /benched.*shadow, never alerted/);
+    // The next run sees it as a repeat, not a new idea.
+    const again = await run(ledger, at("11:15"));
+    assert.equal(again.shadow ?? 0, 0);
+    assert.equal(again.repeats, 1);
+  } finally {
+    ledger.close();
+  }
+});

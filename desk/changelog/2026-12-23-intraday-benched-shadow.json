@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-23",
+  "change": "changed",
+  "what": "The 15-minute scan now logs a benched champion's same-day ideas in shadow and grades them, as the morning scan already did. They send no alert, file no paper ticket and use none of the day's budget or day-trade places.",
+  "why": "With both of Rico's champions benched, the 15-minute scan skipped them entirely, so their same-day ideas were never recorded or graded. The bench's own rule says a benched champion is graded in shadow so its record can bring it back."
+}
