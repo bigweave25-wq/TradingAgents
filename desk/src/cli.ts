@@ -125,6 +125,7 @@ import {
   preFor,
   previewPre,
   refitIfDue,
+  refitLine,
   reviewLink,
   reviewNote,
   scoreGraded,
@@ -2130,7 +2131,7 @@ async function scoreAndReview(ledger: Ledger, config: DeskConfig): Promise<Revie
       .catch(() => null);
     const reviews = await scoreGraded(ledger, config, spy, (symbol) => data().provider.dailyBars(symbol));
     const refit = refitIfDue(ledger, today);
-    if (refit) console.log(`Trade score: weights refitted on ${refit.trades} graded trades.`);
+    if (refit) console.log(refitLine(refit));
     for (const r of reviews)
       console.log(`Outlier: ${r.title} (${r.pre.toFixed(2)} before, ${r.post.toFixed(2)} after).`);
     return reviews;

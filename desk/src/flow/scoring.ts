@@ -7,6 +7,7 @@ import type { Bar, DeskConfig } from "../core/types.ts";
 import { insiderLine, loadCatalysts } from "../data/catalysts.ts";
 import {
   calibration,
+  concordance,
   DEFAULT_WEIGHTS,
   FACTORS,
   type Factors,
@@ -26,10 +27,23 @@ import { adoptedBook, liveWeightBook, type WeightBook, weightsIn } from "./score
 
 const WEIGHTS_KEY = "score_weights";
 
-interface StoredWeights {
+/** The last refit's check on trades it was not fitted on (flow/scoring.ts refitIfDue). */
+export interface RefitCheck {
+  on: string;
+  /** The newest trades of the window, held out of the trial fit. */
+  testTrades: number;
+  /** How well the trial weights and the weights in use ranked those trades (tradeScore.ts concordance). */
+  trialScore: number | null;
+  currentScore: number | null;
+  adopted: boolean;
+}
+
+export interface StoredWeights {
   weights: Weights;
   fittedOn: string;
   trades: number;
+  /** The last monthly check, adopted or not; a rejected one leaves the weights and fittedOn as they were. */
+  check?: RefitCheck;
 }
 
 /** The weights in use: the last monthly fit, or the starting ones. */
@@ -134,12 +148,18 @@ export function blendWeights(old: Weights, next: Weights, share: number): Weight
 }
 
 /**
- * Refits the weights when the last fit is SCORE.refitDays old (or there was none) and enough filled trades are
- * graded (SCORE.minFit). Returns the new weights, or null.
+ * Refits the weights when the last refit check is SCORE.refitDays old (or there was none) and enough filled
+ * trades are graded (SCORE.minFit). The refit must earn its place first: a trial fit on the older trades of
+ * the window alone has to rank the newest SCORE.holdoutShare of them, which it never saw, better than the
+ * weights in use do. Only then are the weights refitted on the whole window and blended in; otherwise they
+ * stay as they are and the check is kept, so the next try waits another month. An in-sample fit always looks
+ * better on the trades it was fitted to, so it is never judged on them. Returns the stored record (with its
+ * check) when a check ran, or null.
  */
 export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null {
   const last = currentWeights(ledger);
-  if (last.fittedOn && last.fittedOn > addDays(today, -SCORE.refitDays)) return null;
+  const lastTry = [last.fittedOn, last.check?.on ?? ""].sort().at(-1) ?? "";
+  if (lastTry && lastTry > addDays(today, -SCORE.refitDays)) return null;
   const graded = new Map(ledger.graded({ alertedOnly: true }).map((g) => [g.proposal.id, g]));
   const samples = ledger
     .scores()
@@ -150,13 +170,44 @@ export function refitIfDue(ledger: Ledger, today: string): StoredWeights | null 
   const recent = samples.slice(-SCORE.fitWindow);
   // Too few filled trades to fit: no refit, so nothing claims the weights were refitted.
   if (recent.length < SCORE.minFit) return null;
-  const fitted: StoredWeights = {
-    weights: blendWeights(last.weights, fitWeights(recent), SCORE.blend),
-    fittedOn: today,
-    trades: recent.length,
+  // The held-out check: the newest trades are kept out of the trial fit (samples run oldest first).
+  const cut = Math.min(
+    recent.length - 1,
+    Math.max(SCORE.holdoutMin, Math.round(recent.length * SCORE.holdoutShare)),
+  );
+  const train = recent.slice(0, recent.length - cut);
+  const test = recent.slice(recent.length - cut);
+  const trial = blendWeights(last.weights, fitWeights(train, 1), SCORE.blend);
+  const trialScore = concordance(test, trial);
+  const currentScore = concordance(test, last.weights);
+  const adopted = trialScore !== null && currentScore !== null && trialScore > currentScore;
+  const check: RefitCheck = {
+    on: today,
+    testTrades: test.length,
+    trialScore: trialScore === null ? null : Math.round(trialScore * 1000) / 1000,
+    currentScore: currentScore === null ? null : Math.round(currentScore * 1000) / 1000,
+    adopted,
   };
-  ledger.setState(WEIGHTS_KEY, JSON.stringify(fitted));
-  return fitted;
+  const stored: StoredWeights = adopted
+    ? {
+        weights: blendWeights(last.weights, fitWeights(recent), SCORE.blend),
+        fittedOn: today,
+        trades: recent.length,
+        check,
+      }
+    : { ...last, check };
+  ledger.setState(WEIGHTS_KEY, JSON.stringify(stored));
+  return stored;
+}
+
+/** One plain line on a refit check, for the run log. */
+export function refitLine(r: StoredWeights): string {
+  const c = r.check;
+  if (!c) return `Trade score: weights refitted on ${r.trades} graded trades.`;
+  const pct = (x: number | null) => (x === null ? "n/a" : `${Math.round(x * 100)}%`);
+  return c.adopted
+    ? `Trade score: weights refitted on ${r.trades} graded trades; the trial fit ranked the newest ${c.testTrades}, which it never saw, better than the old weights (${pct(c.trialScore)} against ${pct(c.currentScore)}).`
+    : `Trade score: refit not used; on the newest ${c.testTrades} trades, which it never saw, it ranked ${pct(c.trialScore)} against ${pct(c.currentScore)} for the weights in use, so they stay. Next try in ${SCORE.refitDays} days.`;
 }
 
 /** Score samples for the calibration table: each graded trade's pre score and result. */
