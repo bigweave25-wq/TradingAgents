@@ -158,6 +158,7 @@ import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
 import { councilBoard, councilBoardText, councilWeekly, formCouncil, loadCouncil } from "./lab/council.ts";
 import { dialTest } from "./lab/dialTest.ts";
 import { diagnose, diagnoses, saveDiagnosis } from "./lab/doctor.ts";
+import { forwardRound } from "./lab/experiments.ts";
 import { gapGoText, runGapGo } from "./lab/gapGo.ts";
 import {
   candidateLine,
@@ -1347,6 +1348,15 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
     console.log(`\n${quant}`);
     weekly.add(quant);
   }
+  // The research's filters tested on the desk's own new graded ideas, in shadow (lab/experiments.ts).
+  const forward = await forwardRound({
+    ledger,
+    spy: await spyBars(config),
+    bars: (symbol) => data().provider.dailyBars(symbol, shiftDays(today, -500), today),
+    today,
+  });
+  console.log(`\n${forward.join("\n")}`);
+  weekly.add(forward.join("\n"));
   // What the desk learned this week, in plain words, ahead of the long report (report/learningLog.ts).
   const learned = learnedBlock(ledger, current, today);
   console.log(`\n${learned}`);
