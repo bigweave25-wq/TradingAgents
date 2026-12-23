@@ -1176,7 +1176,7 @@ async function intraday(ledger: Ledger, config: DeskConfig, recipes: Recipe[]): 
     for (const f of v.flips ?? []) console.log(`    would flip it: ${f}`);
   }
   console.log(
-    `Intraday: ${result.ideas} setups on today's prices, ${result.repeats} already logged${result.clones ? `, ${result.clones} left out as copies` : ""}, ${result.alerts.length} new alerts.`,
+    `Intraday: ${result.ideas} setups on today's prices, ${result.repeats} already logged${result.clones ? `, ${result.clones} left out as copies` : ""}, ${result.alerts.length} new alerts${result.shadow ? `, ${result.shadow} from benched champions logged in shadow` : ""}.`,
   );
   await deliver(desk, ledger, config, result.alerts, ai);
 }

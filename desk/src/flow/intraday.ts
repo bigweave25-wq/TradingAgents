@@ -54,6 +54,8 @@ export interface IntradayResult {
   repeats: number;
   /** Ideas left out as clones of a stronger one: same rule, same side, prices moving as one (SPY, VOO). */
   clones?: number;
+  /** A benched champion's same-day ideas, logged and graded in shadow, never alerted. */
+  shadow?: number;
   dataErrors: string[];
   watchOnly: string | null;
   regime: Regime | null;
@@ -120,13 +122,13 @@ export async function intradayScan(opts: {
 
   const adapter = opts.adapter ?? PaperAdapter.fromConfig(config);
   const provider = memoProvider(opts.provider);
-  const champions = opts.recipes.filter(
-    (r) =>
-      r.agent === RICO.name &&
-      r.status === "champion" &&
-      r.genes.anchor !== "open" &&
-      !isBenched(ledger, r.id),
+  const ricoChampions = opts.recipes.filter(
+    (r) => r.agent === RICO.name && r.status === "champion" && r.genes.anchor !== "open",
   );
+  const champions = ricoChampions.filter((r) => !isBenched(ledger, r.id));
+  // A benched champion never alerts, but its same-day ideas are still logged and graded in shadow, so
+  // its record keeps growing and the self-review can reinstate it (flow/selfReview.ts).
+  const benched = ricoChampions.filter((r) => isBenched(ledger, r.id));
   const moonSymbols = opts.moonshot && config.moonshot ? opts.moonshot.symbols : [];
   const symbols = [...new Set([...config.watchlist, ...moonSymbols])];
 
@@ -204,17 +206,24 @@ export async function intradayScan(opts: {
   const runId = ledger.startRun("intraday", `${phase} after ${session}`);
   const spottedAt = wallClock(now, tz);
 
-  const plans: { recipe: Recipe; symbols: readonly string[]; moonshot: boolean }[] = [
+  const plans: { recipe: Recipe; symbols: readonly string[]; moonshot: boolean; shadow?: boolean }[] = [
     // A champion the mood gate holds back in today's mood plans nothing here; the morning grades it in shadow.
     ...champions
       .filter((recipe) => !heldBack(ledger, config, recipe.id, mood?.label))
       .map((recipe) => ({ recipe, symbols: config.watchlist, moonshot: false })),
+    ...benched.map((recipe) => ({ recipe, symbols: config.watchlist, moonshot: false, shadow: true })),
     ...(opts.moonshot && config.moonshot
       ? [{ recipe: opts.moonshot.recipe, symbols: moonSymbols, moonshot: true }]
       : []),
   ];
-  const candidates: { proposal: Proposal; moonshot: boolean; recipe: Recipe; bars: Bar[]; hot: boolean }[] =
-    [];
+  const candidates: {
+    proposal: Proposal;
+    moonshot: boolean;
+    shadow: boolean;
+    recipe: Recipe;
+    bars: Bar[];
+    hot: boolean;
+  }[] = [];
   for (const plan of plans) {
     for (const symbol of plan.symbols) {
       const series = daily.get(symbol);
@@ -255,6 +264,7 @@ export async function intradayScan(opts: {
           runId,
         },
         moonshot: plan.moonshot,
+        shadow: plan.shadow ?? false,
         recipe: plan.recipe,
         bars: withToday,
         hot: play?.inPlay ?? false,
@@ -289,6 +299,18 @@ export async function intradayScan(opts: {
     const { proposal } = c;
     if (ledger.hasProposal(proposal.recipeId, proposal.symbol, session)) continue;
     const ruled = intradayRuling(state, config);
+    if (c.shadow) {
+      // Logged and graded only: no alert, no ticket, and none of the day's budget or places.
+      ledger.addProposal(proposal, rule(proposal, ruled.state, ruled.config).shares, "shadow");
+      ledger.addVerdict({
+        proposalId: proposal.id,
+        by: "desk",
+        kind: "comment",
+        reason: "champion benched by the self-review: graded in shadow, never alerted",
+      });
+      result.shadow = (result.shadow ?? 0) + 1;
+      continue;
+    }
     const ruling = c.moonshot
       ? ruleMoonshot(proposal, state, config)
       : rule(proposal, ruled.state, ruled.config);
@@ -387,7 +409,7 @@ export async function intradayScan(opts: {
     runId,
     result.ideas === 0
       ? `ran (${phase}): no setups on today's prices`
-      : `ran (${phase}): ${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.repeats} repeats`,
+      : `ran (${phase}): ${result.alerts.length} alerts, ${result.vetoed.length} vetoed, ${result.repeats} repeats${result.shadow ? `, ${result.shadow} shadow` : ""}`,
   );
   return result;
 }
