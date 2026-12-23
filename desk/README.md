@@ -817,12 +817,11 @@ Filters the desk's research found promising on old data, checked on the desk's o
 which none of them was chosen from (`src/lab/experiments.ts`, in the Saturday `weekly` job). Each filter
 is written down with the first signal day it counts (Dec 16, 2026, when the ledger started fresh).
 
-| Filter        | Keeps an idea when                                                        |
-| ------------- | ------------------------------------------------------------------------- |
-| `trend-200d`  | the stock closed on the trade's side of its own 200-day average           |
-| `rs-spy-63d`  | the stock beat SPY over the last 63 sessions (a short: lagged it)         |
-| `spy-50d`     | SPY closed on the trade's side of its 50-day average                      |
-| `volume-1p5x` | the signal day traded 1.5x its 50-day volume (research found no edge: a check that the test finds nothing) |
+- `trend-200d`: keeps an idea when the stock closed on the trade's side of its own 200-day average.
+- `rs-spy-63d`: when the stock beat SPY over the last 63 sessions (a short: lagged it).
+- `spy-50d`: when SPY closed on the trade's side of its 50-day average.
+- `volume-1p5x`: when the signal day traded 1.5x its 50-day volume. The research found no edge here, so
+  it is a check that the test finds nothing.
 
 - **Tagging.** Each graded, filled stock idea is tagged once, from that stock's and SPY's daily bars up to
   its signal day, never a bar after it; with too few bars, or none on that day, the tag is "can't tell" and

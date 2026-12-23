@@ -67,7 +67,12 @@ function idea(ledger: Ledger, symbol: string, side: Side, basedOn: string, trade
 test("each filter reads only bars up to the signal day, and says so when they can't tell", () => {
   const day = "2027-03-01";
   // A stock rising steadily, above its 200-day average, beating a flat SPY, with a volume spike that day.
-  const up = series(260, day, (i) => 50 + i * 0.2, (i) => (i === 259 ? 3e6 : 1e6));
+  const up = series(
+    260,
+    day,
+    (i) => 50 + i * 0.2,
+    (i) => (i === 259 ? 3e6 : 1e6),
+  );
   const flat = series(260, day, () => 400);
   const long = tagIdea({ side: "long", basedOn: day }, up, flat);
   assert.deepEqual(long, { "trend-200d": 1, "rs-spy-63d": 1, "spy-50d": 0, "volume-1p5x": 1 });
