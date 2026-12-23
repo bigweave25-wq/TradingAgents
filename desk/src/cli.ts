@@ -104,6 +104,7 @@ import { intradayScan } from "./flow/intraday.ts";
 import { morningScan } from "./flow/morning.ts";
 import { openingCheck } from "./flow/openCheck.ts";
 import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
+import { PROBATION, probations } from "./flow/probation.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { holdsOf, review } from "./flow/review.ts";
 import {
@@ -132,7 +133,7 @@ import {
   scoreIsRough,
   unsentReviews,
 } from "./flow/scoring.ts";
-import { isBenched, selfReviewLine } from "./flow/selfReview.ts";
+import { isBenched, REVIEW_WINDOW, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState, killSwitchOn, phoneStop, resumeDesk } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
@@ -172,6 +173,7 @@ import {
 import { labGroups } from "./lab/labData.ts";
 import {
   type Course,
+  LEAGUE,
   type LeagueChange,
   lastLeagueTable,
   leagueChanges,
@@ -208,7 +210,8 @@ import { journalFeed } from "./report/journal.ts";
 import { leagueHtml, loadChangelog } from "./report/league.ts";
 // The AI stock desk (blueprint.md, part 1): alerts with entry, stop and target, a paper journal, and a
 // lab. The desk itself never places orders; the IBKR bridge (desk/broker) is a separate program.
-import { lessonsHtml } from "./report/lessons.ts";
+import { learnedLines, learningLog, logLearning, waitingLines } from "./report/learningLog.ts";
+import { lessonsHtml, loadLessons } from "./report/lessons.ts";
 import {
   lastMonth,
   type MonthCard,
@@ -493,7 +496,7 @@ async function main(): Promise<number> {
         }
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "index.html"), buildDashboard(ledger, config, spy));
-        writeFileSync(join(dir, "lessons.html"), lessonsHtml());
+        writeFileSync(join(dir, "lessons.html"), lessonsHtml(loadLessons(), learningLog(ledger)));
         writeFileSync(
           join(dir, "league.html"),
           leagueHtml({
@@ -1204,6 +1207,14 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
     saveDiagnosis(ledger, d);
     console.log(`Doctor: ${d.summary}.`);
     weekly.add(`DOCTOR: ${d.summary}.`);
+    logLearning(ledger, [
+      {
+        on: today,
+        kind: "doctor",
+        subject: d.name,
+        text: `${d.summary.startsWith(`${d.name}: `) ? d.summary.slice(d.name.length + 2) : d.summary}.`,
+      },
+    ]);
   }
   // The trade autopsy: how much of each recipe's best price its exits kept.
   for (const a of autopsy(ledger.graded())) {
@@ -1272,6 +1283,15 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   );
   const lines = changes.map(leagueLine);
   console.log(lines.length ? lines.join("\n") : "No changes this round.");
+  logLearning(
+    ledger,
+    changes.map((c) => ({
+      on: c.at.slice(0, 10),
+      kind: "league" as const,
+      subject: c.name,
+      text: `${c.action}: ${c.reason}`,
+    })),
+  );
   weekly.add(lines.join("\n"));
   // Weekly review, monthly upgrades: the same-days comparisons, the mood gate, the mood report and the
   // scorecards, every week; the changes they lead to wait for their monthly date (flow/cadence.ts).
@@ -1299,7 +1319,17 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   console.log(`\n${holds}`);
   weekly.add(holds);
   // The council's weekly check: the kill rule and losers swapped for the next survivor.
-  const seats = councilWeekly(ledger).map((c) => `COUNCIL: ${c.name} ${c.action}: ${c.reason}.`);
+  const councilChanges = councilWeekly(ledger);
+  const seats = councilChanges.map((c) => `COUNCIL: ${c.name} ${c.action}: ${c.reason}.`);
+  logLearning(
+    ledger,
+    councilChanges.map((c) => ({
+      on: c.at.slice(0, 10),
+      kind: "council" as const,
+      subject: c.name,
+      text: `${c.action}: ${c.reason}`,
+    })),
+  );
   const council = [...seats, councilBoardText(councilBoard(ledger, config, await spyBars(config)))].join(
     "\n",
   );
@@ -1318,11 +1348,31 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
     console.log(`\n${quant}`);
     weekly.add(quant);
   }
+  // What the desk learned this week, in plain words, ahead of the long report (report/learningLog.ts).
+  const learned = learnedBlock(ledger, current, today);
+  console.log(`\n${learned}`);
+  if (desk) await phone.send("what the desk learned", () => desk.bot.send(desk.chatId, learned));
   if (desk)
     await phone.send("weekly league report", () =>
       weekly.flush("WEEKLY LEAGUE REPORT", (t) => desk.bot.send(desk.chatId, t)),
     );
   return changes;
+}
+
+/** The weekly WHAT THE DESK LEARNED message: the last seven days of the learning log and what it waits on. */
+function learnedBlock(ledger: Ledger, recipes: readonly Recipe[], today: string): string {
+  const waiting = waitingLines({
+    recipes: recipes.filter((r) => r.status !== "retired"),
+    graded: ledger.graded(),
+    isBenched: (id) => isBenched(ledger, id),
+    probation: probations(ledger),
+    milestones: {
+      reviewWindow: REVIEW_WINDOW,
+      forwardMin: LEAGUE.forwardMin,
+      probationIdeas: PROBATION.ideas,
+    },
+  });
+  return learnedLines(learningLog(ledger), today, waiting).join("\n");
 }
 
 /**

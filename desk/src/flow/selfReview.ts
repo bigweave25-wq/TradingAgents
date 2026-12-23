@@ -2,6 +2,7 @@ import type { Ledger } from "../core/db.ts";
 import type { Recipe } from "../core/types.ts";
 import { retireByReview } from "../lab/league.ts";
 import { bootstrapLowerMean } from "../lab/stats.ts";
+import { type LearningEntry, type LearningKind, logLearning } from "../report/learningLog.ts";
 import { endProbation, PROBATION, probations, startProbation } from "./probation.ts";
 
 /** How many of a recipe's latest graded ideas the self-review looks at. */
@@ -56,9 +57,9 @@ const fmt = (r: number) => `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`;
  * - a challenger with 30+ filled ideas whose cautious floor is above zero and that beats the champion on
  *   the same side is flagged as a promotion candidate. Only the league promotes (lab/league.ts), on
  *   Saturdays, and it checks this same forward record; a recipe file is never edited for it.
- * Each note is sent once, when the state changes.
+ * Each note is sent once, when the state changes, and kept in the learning log (report/learningLog.ts).
  */
-export function selfReview(ledger: Ledger, recipes: readonly Recipe[]): SelfReviewNote[] {
+export function selfReview(ledger: Ledger, recipes: readonly Recipe[], now = new Date()): SelfReviewNote[] {
   const notes: SelfReviewNote[] = [];
   const results = new Map<string, number[]>();
   for (const r of recipes) {
@@ -181,7 +182,26 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[]): SelfRevi
       reason: r.status === "champion" && other ? `${why}; retired` : `${why}; benched again`,
     });
   }
+  logLearning(
+    ledger,
+    notes.map((n) => learningEntry(n, now)),
+  );
   return notes;
+}
+
+const NOTE_KIND: Record<SelfReviewNote["action"], LearningKind> = {
+  benched: "benched",
+  reinstated: "reinstated",
+  drifting: "drifting",
+  "suggest promotion": "candidate",
+  "passed probation": "probation",
+  "failed probation": "probation",
+};
+
+/** A self-review note as a learning-log entry. */
+export function learningEntry(n: SelfReviewNote, now = new Date()): LearningEntry {
+  const text = n.action.endsWith("probation") ? `${n.action.split(" ")[0]}: ${n.reason}` : n.reason;
+  return { on: now.toISOString().slice(0, 10), kind: NOTE_KIND[n.action], subject: n.name, text };
 }
 
 export function selfReviewLine(n: SelfReviewNote): string {

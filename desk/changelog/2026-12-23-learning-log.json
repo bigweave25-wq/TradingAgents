@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-23",
+  "change": "added",
+  "what": "A learning log: every call the desk's learning loop makes (benches and returns, probation, league promotions and retirements, the Doctor's diagnoses, council seats) is kept as one dated line. Each Saturday a short WHAT THE DESK LEARNED message goes out ahead of the weekly report, with what the loop is waiting on, and the lessons page lists the newest 40 calls.",
+  "why": "The loop's calls were sent once and then lost in a long weekly report, so there was no one place to read what the desk had learned from its own record or what it needed before its next decision."
+}

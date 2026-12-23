@@ -218,7 +218,7 @@ export async function morningScan(opts: {
       return result;
     }
   }
-  result.selfReview = selfReview(ledger, recipes);
+  result.selfReview = selfReview(ledger, recipes, now);
 
   if (config.regime) {
     const { symbol, days } = config.regime;
