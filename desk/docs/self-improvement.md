@@ -37,9 +37,11 @@ nightly swarm pauses. Rules you send are still tested, up to 8 per 30 days.
    - The School breeds the best change as a challenger, which has to win on 20 or more new forward
      ideas.
    - Anything that comes back, and every new champion, runs at half size for 10 ideas.
-5. **The Chief.** It checks that every run happened, keeps the record and reports the desk's health.
+5. **The learning log.** Every call in steps 2 and 4 is kept as one dated line, and each Saturday a short
+   WHAT THE DESK LEARNED message says what changed that week and what the loop is waiting on next.
+6. **The Chief.** It checks that every run happened, keeps the record and reports the desk's health.
    Its weekly AI memo says what changed and what needs you.
-6. **The AI specialists.** Six agents each own a book (day longs, day shorts, 2-day, 3-day,
+7. **The AI specialists.** Six agents each own a book (day longs, day shorts, 2-day, 3-day,
    week-long, moonshots). They debate each batch of alerts and vote, with Ivan arguing the case
    against. Their votes are scored against how the ideas did, and the score goes back into their next
    debate, which is self-critique with a real signal to check against. They never change a recipe or a

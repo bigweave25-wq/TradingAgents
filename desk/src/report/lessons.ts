@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { entryLine, type LearningEntry } from "./learningLog.ts";
 import { SITE_NAV_CSS, siteNav } from "./siteNav.ts";
 
 /**
@@ -37,8 +38,23 @@ const LABEL: Record<Lesson["status"], string> = {
   "not fixed": "Not fixed",
 };
 
-/** The lessons page, in the dashboard's look. */
-export function lessonsHtml(lessons: readonly Lesson[] = loadLessons()): string {
+/** Most learning-log entries the page lists, newest first. */
+export const PAGE_ENTRIES = 40;
+
+/**
+ * The lessons page, in the dashboard's look: what went wrong for others, and then, from the learning log,
+ * what the desk has learned from its own graded ideas (strategy names and R only, no tickers).
+ */
+export function lessonsHtml(
+  lessons: readonly Lesson[] = loadLessons(),
+  log: readonly LearningEntry[] = [],
+): string {
+  const own = log.slice(-PAGE_ENTRIES).reverse();
+  const ownCard = `<section class="card" id="own">
+<h2>From its own record</h2>
+<p class="muted">Every call the desk's learning loop made: benches and returns, probation, the league's promotions and retirements, the Doctor's diagnoses and the forward tests. Newest first. Paper only.</p>
+${own.length ? `<ul class="log">${own.map((e) => `<li>${esc(entryLine(e))}</li>`).join("")}</ul>` : '<p class="muted">Nothing yet: the first calls come once strategies have enough graded ideas.</p>'}
+</section>`;
   const cards = lessons
     .map(
       (l) => `<section class="card">
@@ -77,6 +93,8 @@ a { color:var(--entry); }
 .status.in-place { background:rgba(96,165,250,.18); color:var(--entry); }
 .status.not-fixed { background:rgba(245,158,11,.18); color:var(--warn); }
 .src { margin:8px 0 0; padding-left:18px; font-size:14px; }
+.log { margin:8px 0 0; padding-left:18px; font-size:14px; }
+.log li { margin:4px 0; }
 footer { color:var(--muted); font-size:13px; margin-top:28px; }
 ${SITE_NAV_CSS}</style>
 </head>
@@ -85,6 +103,7 @@ ${SITE_NAV_CSS}</style>
 <p class="sub"><a href="index.html">← Paper journal</a></p>
 <h1>Lessons learned</h1>
 <p class="sub">What has gone wrong for other trading bots and backtests, from research papers, GitHub projects and trader forums, and what this desk does about each. Paper only: the desk places no orders.</p>
+${ownCard}
 ${cards}
 <footer><p>"Seen in search" means only the search summary was read, not the full page. Not investment advice.</p></footer>
 </main>
