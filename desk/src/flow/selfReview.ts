@@ -182,7 +182,10 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[], now = new
       reason: r.status === "champion" && other ? `${why}; retired` : `${why}; benched again`,
     });
   }
-  logLearning(ledger, notes.map((n) => learningEntry(n, now)));
+  logLearning(
+    ledger,
+    notes.map((n) => learningEntry(n, now)),
+  );
   return notes;
 }
 
