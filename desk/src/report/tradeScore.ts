@@ -46,6 +46,12 @@ export const SCORE = {
   fitWindow: 250,
   /** ...and moves the weights only this share of the way toward the new fit. */
   blend: 0.25,
+  /**
+   * Before a refit is used, it is fitted on the older trades of the window only and must rank the
+   * newest this-share of them (never fewer than `holdoutMin`) better than the weights in use do.
+   */
+  holdoutShare: 0.25,
+  holdoutMin: 15,
   /** How many graded trades it takes for the fitted weights to count as much as the starting ones. */
   priorWeight: 50,
   /** Graded trades a strategy's or agent's record is shrunk toward even by. */
@@ -163,8 +169,11 @@ export function postScore(o: Outcome): { score: number; parts: PostParts } | nul
  * keeping only checks that point the right way, then blended with the starting weights by how many
  * trades there are. Too few trades and the starting weights stand.
  */
-export function fitWeights(samples: readonly { f: Factors; win: boolean }[]): Weights {
-  if (samples.length < SCORE.minFit) return { ...DEFAULT_WEIGHTS };
+export function fitWeights(
+  samples: readonly { f: Factors; win: boolean }[],
+  minFit: number = SCORE.minFit,
+): Weights {
+  if (samples.length < minFit || samples.length === 0) return { ...DEFAULT_WEIGHTS };
   const beta = Object.fromEntries(FACTORS.map((k) => [k, 0])) as Weights;
   let bias = 0;
   const rate = 0.5;
@@ -192,6 +201,20 @@ export function fitWeights(samples: readonly { f: Factors; win: boolean }[]): We
     out[k] = round2((1 - trust) * DEFAULT_WEIGHTS[k] + trust * fitted);
   });
   return out;
+}
+
+/**
+ * How well a set of weights ranks trades it is shown: the share of (winner, loser) pairs in which the
+ * winner scored higher, ties counting half (0.5 is a coin toss, 1 ranks every winner above every loser).
+ * Null when the trades hold no winner or no loser, so there is nothing to rank.
+ */
+export function concordance(samples: readonly { f: Factors; win: boolean }[], w: Weights): number | null {
+  const wins = samples.filter((s) => s.win).map((s) => preScore(s.f, w));
+  const losses = samples.filter((s) => !s.win).map((s) => preScore(s.f, w));
+  if (wins.length === 0 || losses.length === 0) return null;
+  let total = 0;
+  for (const a of wins) for (const b of losses) total += a > b ? 1 : a === b ? 0.5 : 0;
+  return total / (wins.length * losses.length);
 }
 
 export interface Band {

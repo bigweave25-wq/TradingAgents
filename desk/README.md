@@ -963,7 +963,9 @@ Nothing else is exempt, and the exemption never loosens a limit.
 - **Fewer tests.** At most 8 of your rules and 40 swarm rules are tested per
   30 days; every try counts in the luck filter.
 - **Slower score.** The trade score refits after 60 trades (at most once a month), on the last 250,
-  moving a quarter of the way each time.
+  moving a quarter of the way each time. A refit is used only when a trial fit on the older trades ranks
+  the newest quarter of them, which it never saw, better than the weights in use; otherwise the weights
+  stay and the next try waits a month.
 - **Alpha Vantage budget.** Calls are counted against 25 a day; float lookups
   stop with 5 left for the earnings calendar. Out of calls, the desk keeps
   the last calendar and SEC estimated dates and skips float edges.

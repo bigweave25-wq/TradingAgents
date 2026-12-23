@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-23",
+  "change": "changed",
+  "what": "A monthly trade-score refit is used only if a trial fit on the older trades ranks the newest quarter of them, which it never saw, better than the weights in use. Otherwise the weights stay as they are and the next try waits a month.",
+  "why": "The refit was judged on the same trades it was fitted to, where a new fit always looks better. Checking it on trades it never saw stops the score from learning noise."
+}
