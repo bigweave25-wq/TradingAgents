@@ -1,0 +1,48 @@
+# One-off research run, only on its own branch (never merged): tests the shared edge formula
+# (desk/research/edge_formula_check.py) on the quant desk's saved price history. It reads the encrypted
+# caches and saves nothing. The log shows averages and totals only: no ticker, no price, no date of a trade.
+name: Edge formula check
+
+on:
+  push:
+    branches: [claude/edge-formula-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: edge-formula-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m pip install -q -r desk/quant/requirements.txt
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/quant-vault
+          key: quant-vault-none
+          restore-keys: quant-vault-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/quant-bars-vault
+          key: quant-bars-none
+          restore-keys: quant-bars-
+      - name: Open the saved state and bars
+        env:
+          PASSPHRASE: ${{ secrets.LEDGER_BACKUP_PASSPHRASE }}
+        run: |
+          .github/scripts/ledger-vault.sh unpack desk/quant-state desk/quant-vault
+          .github/scripts/ledger-vault.sh unpack desk/quant-bars desk/quant-bars-vault
+      - name: Test the formula
+        working-directory: desk
+        run: python3 -m research.edge_formula_check quant-bars quant-state
