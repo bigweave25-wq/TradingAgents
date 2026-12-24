@@ -1070,13 +1070,15 @@ All five upgrades use free data the desk already pulls (Alpaca and Alpha Vantage
 
 - **Exit cues.** For each idea you tapped **Paper trade it** on, every intraday run (market hours only)
   checks the live price and sends one Telegram line when:
-  - the trade is +1R: move your stop to breakeven (or the rule's own `breakEvenR`);
-  - it reaches target 1: sell half and move the stop on the rest to the entry;
-  - it reaches the stop: get out (after target 1, the stop is the entry);
+  - it reaches target 1: sell half and keep the plan's stop on the rest;
+  - it reaches the stop: get out;
+  - a multi-day trade whose rule has its own `breakEvenR` gets there: move the stop to the entry from the
+    next session;
   - a day trade is 15 minutes from its out-by time: get out of what's left.
 
-  Each cue goes once. The cues say "if you're in", because the desk doesn't know your fills. Prices are
-  the free IEX feed, so a cue can lag a fast move. Nothing is placed for you.
+  These are the steps the paper engine grades, so following them gives the graded result. Each cue goes
+  once. The cues say "if you're in", because the desk doesn't know your fills. Prices are the free IEX
+  feed, so a cue can lag a fast move. Nothing is placed for you.
 
 - **Pre-market trigger.** The opening check on the top pick names a trigger: buy only above the pre-market
   high (a short: only below the pre-market low).

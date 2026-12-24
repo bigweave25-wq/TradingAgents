@@ -1,4 +1,5 @@
 import { nextTradingDay } from "../core/calendar.ts";
+import { newYorkNow } from "../core/clock.ts";
 import type { Ledger } from "../core/db.ts";
 import type { Alert, Proposal } from "../core/types.ts";
 import { html } from "../notify/fancy.ts";
@@ -8,6 +9,10 @@ import { html } from "../notify/fancy.ts";
  * Telegram line each time the price reaches the next step of the plan, from the live prices of the
  * intraday runs. The desk already plays
  * these steps on paper; this tells you when, so you can do the same by hand. Nothing is placed for you.
+ *
+ * The steps are the ones the paper engine grades (engine/grade.ts, engine/gradeMinutes.ts), so following
+ * them gives the graded result: the stop stays where the plan put it, also after target 1, and moves to
+ * the entry only for a multi-day plan with its own `breakEvenR`, from the session after it got there.
  */
 export type Cue = "breakeven" | "target1" | "stop" | "outby";
 
@@ -24,26 +29,34 @@ export function tradesOn(p: Pick<Proposal, "basedOn">, nyDate: string): boolean 
 }
 
 export interface CueInput {
-  p: Pick<Proposal, "symbol" | "side" | "entryLow" | "entryHigh" | "stop" | "target1" | "breakEvenR">;
+  p: Pick<
+    Proposal,
+    "symbol" | "side" | "entryLow" | "entryHigh" | "stop" | "target1" | "target2" | "breakEvenR" | "exit"
+  >;
   last: number;
   sent: ReadonlySet<Cue>;
   /** A day trade within OUT_BY_WARN_MINUTES of its out-by time (or past it). */
   nearOutBy: boolean;
+  /** A day trade never moves its stop to the entry, whatever its rule says. */
+  dayTrade: boolean;
+  /** The stop already sits at the entry: the breakeven cue went in an earlier session. */
+  atBreakeven?: boolean;
 }
 
 /** The cues due now, in order. Once a stop or out-by cue has gone, none follows. Pure. */
-export function dueCues({ p, last, sent, nearOutBy }: CueInput): Cue[] {
+export function dueCues({ p, last, sent, nearOutBy, dayTrade, atBreakeven }: CueInput): Cue[] {
   if (sent.has("stop") || sent.has("outby") || !(last > 0)) return [];
   const long = p.side === "long";
   const entry = long ? p.entryHigh : p.entryLow;
   const risk = Math.abs(entry - p.stop);
   const gain = long ? last - entry : entry - last;
-  // After the first target, the stop on the rest sits at the entry.
-  const stop = sent.has("target1") ? entry : p.stop;
+  const stop = atBreakeven ? entry : p.stop;
   if (long ? last <= stop : last >= stop) return ["stop"];
   const out: Cue[] = [];
-  if (!sent.has("target1") && (long ? last >= p.target1 : last <= p.target1)) out.push("target1");
-  else if (!sent.has("target1") && !sent.has("breakeven") && risk > 0 && gain >= (p.breakEvenR ?? 1) * risk)
+  const noTargets = p.exit === "time" || p.exit === "trail";
+  if (!noTargets && !sent.has("target1") && (long ? last >= p.target1 : last <= p.target1))
+    out.push("target1");
+  if (!dayTrade && p.breakEvenR && !sent.has("breakeven") && risk > 0 && gain >= p.breakEvenR * risk)
     out.push("breakeven");
   if (nearOutBy) out.push("outby");
   return out;
@@ -51,18 +64,18 @@ export function dueCues({ p, last, sent, nearOutBy }: CueInput): Cue[] {
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-export function cueText(cue: Cue, p: CueInput["p"], last: number, sent: ReadonlySet<Cue>): string {
+export function cueText(cue: Cue, p: CueInput["p"], last: number, atBreakeven = false): string {
   const long = p.side === "long";
   const entry = long ? p.entryHigh : p.entryLow;
   const head = `If you're in <b>${html(p.symbol)}</b> (${long ? "BUY" : "SHORT"}), now ${usd(last)}:`;
   switch (cue) {
     case "breakeven":
-      return `🔒 ${head} move your stop to breakeven, ${usd(entry)}.`;
+      return `🔒 ${head} from the next session, move your stop to breakeven, ${usd(entry)}.`;
     case "target1":
-      return `🎯 ${head} target 1 reached. ${long ? "Sell" : "Buy back"} half at ${usd(p.target1)} and move the stop on the rest to ${usd(entry)}.`;
+      return `🎯 ${head} target 1 reached. ${long ? "Sell" : "Buy back"} half at ${usd(p.target1)}. Keep the stop on the rest at ${usd(atBreakeven ? entry : p.stop)}, with target 2 at ${usd(p.target2)}.`;
     case "stop":
-      return sent.has("target1")
-        ? `🛑 ${head} back to breakeven. Get out of the rest.`
+      return atBreakeven
+        ? `🛑 ${head} back to breakeven. Get out.`
         : `🛑 ${head} the stop ${usd(p.stop)} was hit. Get out.`;
     case "outby":
       return `⏰ ${head} out-by time is close. Get out of what's left.`;
@@ -70,6 +83,8 @@ export function cueText(cue: Cue, p: CueInput["p"], last: number, sent: Readonly
 }
 
 const cueKey = (alertId: string) => `cues:${alertId}`;
+/** The New York date the breakeven cue went: the stop sits at the entry from the session after it. */
+const breakevenKey = (alertId: string) => `cues-breakeven:${alertId}`;
 
 export function cuesSent(ledger: Ledger, alertId: string): Set<Cue> {
   try {
@@ -99,17 +114,20 @@ export async function sendCues(
   now = new Date(),
 ): Promise<number> {
   let n = 0;
+  const today = newYorkNow(now).date;
   for (const t of taken) {
     const last = prices.get(t.p.symbol);
     if (last === undefined) continue;
     const sent = cuesSent(ledger, t.alert.id);
     const nearOutBy =
       t.dayTrade && t.outBy !== null && now.getTime() >= t.outBy.getTime() - OUT_BY_WARN_MINUTES * 60_000;
-    const due = dueCues({ p: t.p, last, sent, nearOutBy });
+    const movedOn = ledger.getState(breakevenKey(t.alert.id));
+    const atBreakeven = Boolean(movedOn && movedOn < today);
+    const due = dueCues({ p: t.p, last, sent, nearOutBy, dayTrade: t.dayTrade, atBreakeven });
     if (due.length === 0) continue;
-    await send(due.map((c) => cueText(c, t.p, last, sent)).join("\n"));
+    await send(due.map((c) => cueText(c, t.p, last, atBreakeven)).join("\n"));
     for (const c of due) sent.add(c);
-    if (due.includes("target1")) sent.add("breakeven");
+    if (due.includes("breakeven")) ledger.setState(breakevenKey(t.alert.id), today);
     ledger.setState(cueKey(t.alert.id), JSON.stringify([...sent]));
     n += due.length;
   }
