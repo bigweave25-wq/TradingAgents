@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-24",
+  "change": "added",
+  "what": "An auto-take switch, off for now: once on, an alert you don't answer counts as one you took on paper, so its exit reminders and its evening card go without a tap. Pass still leaves an alert out, each alert says it was counted, and nothing places an order.",
+  "why": "You asked not to have to press a button. The paper ledger already counts every alert; this makes the reminders and the evening cards follow it. It stays off until the feature freeze ends."
+}

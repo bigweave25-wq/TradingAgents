@@ -187,6 +187,7 @@ import { testRule } from "./lab/ruleTest.ts";
 import { safeScoreboard, scoreboardOn } from "./lab/scoreboardRound.ts";
 import { summarize } from "./lab/stats.ts";
 import { walkForwardReport } from "./lab/walkforward.ts";
+import { AUTO_TAKE_LINE, autoTakeOn, takenOnPaper } from "./notify/autoTake.ts";
 import {
   type ButtonDesk,
   type Fancy,
@@ -916,6 +917,16 @@ function phoneText(ledger: Ledger, proposalId: string, detail: string): string {
   );
 }
 
+/** The alert text with the auto-take line added while auto-take is on. */
+function withTakeLine(config: DeskConfig, text: string): string {
+  return autoTakeOn(config) ? `${text}\n${AUTO_TAKE_LINE}` : text;
+}
+
+/** The dressed-up caption with the auto-take line added while auto-take is on. */
+function fancyTake(config: DeskConfig, fancy: Fancy): Fancy {
+  return autoTakeOn(config) ? { ...fancy, html: `${fancy.html}\n<i>${html(AUTO_TAKE_LINE)}</i>` } : fancy;
+}
+
 /**
  * An idea's 0-10 trade score: the one kept when it was alerted, else (an older idea) where its setup
  * strength ranks among every idea logged.
@@ -996,7 +1007,7 @@ async function sendToPhone(
   }
   const withNotes = debated.map((a) => ({
     ...a,
-    text: phoneText(ledger, a.proposalId, a.text),
+    text: withTakeLine(config, phoneText(ledger, a.proposalId, a.text)),
   }));
   // Your own logged fills, for the wash-sale warning on new buys. Private: Telegram only.
   const fillFacts = ledger
@@ -1031,7 +1042,10 @@ async function sendToPhone(
       const ticket =
         ledger.ticket(`ticket:${proposal.id}`)?.ticket ??
         (alert.shares > 0 ? buildTicket(proposal, alert.shares, config, alert.createdAt) : undefined);
-      return fancyOf(ledger, input, proposal, undefined, wash ? washSaleLine(wash) : undefined, ticket);
+      return fancyTake(
+        config,
+        fancyOf(ledger, input, proposal, undefined, wash ? washSaleLine(wash) : undefined, ticket),
+      );
     },
   );
   for (const e of errors) console.error(`  telegram: ${e}`);
@@ -1088,7 +1102,7 @@ async function runExitCues(
     );
     const taken: Taken[] = [];
     for (const alert of ledger.alertsSince(since)) {
-      if (!open.has(alert.proposalId) || ledger.userAction(alert.id)?.action !== "paper_trade") continue;
+      if (!open.has(alert.proposalId) || !takenOnPaper(ledger, alert.id, config)) continue;
       const p = ledger.proposal(alert.proposalId);
       if (!p) continue;
       const dayTrade = spottedIntraday(p.id) || holdOf(p.recipeId) === 1;
@@ -1838,7 +1852,7 @@ async function weeklyNotes(
     if (desk) await phone.send(`${seat} note`, () => desk.bot.send(desk.chatId, note));
   }
   const since = shiftDays(new Date().toISOString().slice(0, 10), -7);
-  notes.push(`${leads.length} scout leads this week`, ...tapRows(ledger, since));
+  notes.push(`${leads.length} scout leads this week`, ...tapRows(ledger, config, since));
   const health = chiefHealth({
     ledger,
     config,
@@ -1854,13 +1868,19 @@ async function weeklyNotes(
 }
 
 /** Your taps this week against how each idea did. Private: it goes into the Chief's memo, phone only. */
-function tapRows(ledger: Ledger, since: string): string[] {
+function tapRows(ledger: Ledger, config: DeskConfig, since: string): string[] {
   return ledger
     .graded({ alertedOnly: true })
     .filter((g) => g.worst.tradeDate >= since)
     .map((g) => {
       const tap = ledger.userAction(`alert:${g.proposal.id}`);
-      const mine = !tap ? "no tap" : tap.action === "paper_trade" ? "paper traded" : "passed";
+      const mine = !tap
+        ? autoTakeOn(config)
+          ? "no tap (counted as taken)"
+          : "no tap"
+        : tap.action === "paper_trade"
+          ? "paper traded"
+          : "passed";
       return `Tap: ${g.proposal.symbol} ${g.proposal.side}: you ${mine}; the idea ${g.worst.status}, ${g.worst.r.toFixed(2)}R`;
     });
 }
@@ -2201,10 +2221,10 @@ async function scoreAndReview(ledger: Ledger, config: DeskConfig): Promise<Revie
   }
 }
 
-/** True when you tapped Paper trade it on this idea's alert. */
-function tookIt(ledger: Ledger, p: ProposalRow): boolean {
+/** True when this idea's alert counts as taken: Paper trade it, or no tap with auto-take on. */
+function tookIt(ledger: Ledger, config: DeskConfig, p: ProposalRow): boolean {
   const alert = ledger.alertsFor(p.basedOn).find((a) => a.proposalId === p.id);
-  return alert ? ledger.userAction(alert.id)?.action === "paper_trade" : false;
+  return alert ? takenOnPaper(ledger, alert.id, config) : false;
 }
 
 /**
@@ -2375,7 +2395,7 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
   const card = dayScorecard(
     result.graded
       .filter((g) => g.proposal.status === "alerted")
-      .map((g) => ({ p: g.proposal, worst: g.worst, taken: tookIt(ledger, g.proposal) })),
+      .map((g) => ({ p: g.proposal, worst: g.worst, taken: tookIt(ledger, config, g.proposal) })),
   );
   if (card) evening.add(card);
   const report = monthReport(
@@ -2392,7 +2412,7 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
   for (const { g, text } of followUps) {
     console.log(text.split("\n")[0]);
     if (!desk) continue;
-    if (tookIt(ledger, g.proposal)) await sendFollowUp(desk, g.proposal, g.worst, text, base);
+    if (tookIt(ledger, config, g.proposal)) await sendFollowUp(desk, g.proposal, g.worst, text, base);
     else evening.add(followCaption(g.proposal, g.worst) ?? html(text));
   }
   const fresh = await scoreAndReview(ledger, config);
@@ -2565,14 +2585,20 @@ async function afterCloseSwings(
             a.proposal,
             await data().provider.dailyBars(a.proposal.symbol),
           );
-          fancy = fancyOf(ledger, input, a.proposal, `Swing · up to ${a.holdDays} days`);
+          fancy = fancyTake(config, fancyOf(ledger, input, a.proposal, `Swing · up to ${a.holdDays} days`));
         } catch (error) {
           console.error(`  swing: ${a.proposal.symbol}: plain caption (${(error as Error).message})`);
         }
         // Counted in the phone log: a swing alert that fails turns the review red. It is not sent again
         // (the next morning list only takes alerts made since that day's midnight).
         await phone.send("swing alert", () =>
-          sendAlert(desk, `alert:${a.proposal.id}`, phoneText(ledger, a.proposal.id, text), null, fancy),
+          sendAlert(
+            desk,
+            `alert:${a.proposal.id}`,
+            withTakeLine(config, phoneText(ledger, a.proposal.id, text)),
+            null,
+            fancy,
+          ),
         );
       } catch (error) {
         console.error(`  swing: ${a.proposal.symbol}: ${(error as Error).message}`);
@@ -2620,7 +2646,7 @@ function journal(ledger: Ledger, config: DeskConfig, days: number): void {
       g.worst.fill === null ? "" : fmtR(g.worst.r),
       g.best && g.best.fill !== null ? fmtR(g.best.r) : "",
       g.alerted ? fmtMoney(g.worst.pnl) : "",
-      g.alerted ? yourTap(ledger, g.proposal.id) : "",
+      g.alerted ? yourTap(ledger, config, g.proposal.id) : "",
     ]);
   if (rows.length)
     table(
@@ -2638,7 +2664,7 @@ function journal(ledger: Ledger, config: DeskConfig, days: number): void {
     const took = taps.filter((t) => t?.action === "paper_trade").length;
     const passed = taps.filter((t) => t?.action === "pass").length;
     console.log(
-      `\nYour taps: ${took} paper traded, ${passed} passed, ${alerted.length - took - passed} not answered, of ${alerted.length} alerts.`,
+      `\nYour taps: ${took} paper traded, ${passed} passed, ${alerted.length - took - passed} not answered${autoTakeOn(config) ? " (counted as taken)" : ""}, of ${alerted.length} alerts.`,
     );
   }
   console.log("");
@@ -2655,9 +2681,9 @@ function journal(ledger: Ledger, config: DeskConfig, days: number): void {
   console.log(`\nPaper account: ${fmtMoney(st.equity)} (started at ${fmtMoney(config.account.size)})`);
 }
 
-function yourTap(ledger: Ledger, proposalId: string): string {
+function yourTap(ledger: Ledger, config: DeskConfig, proposalId: string): string {
   const tap = ledger.userAction(`alert:${proposalId}`);
-  if (!tap) return "no tap";
+  if (!tap) return autoTakeOn(config) ? "no tap (counted as taken)" : "no tap";
   if (tap.action === "paper_trade") return "paper traded";
   return tap.note ? `passed: ${tap.note}` : "passed";
 }

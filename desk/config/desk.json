@@ -37,6 +37,7 @@
     "borrowPctPerYear": 3
   },
   "freeze": { "since": "2026-12-17", "onTimeDays": 20 },
+  "autoTake": { "enabled": false },
   "protections": { "cooldownDays": 3, "streakPause": 4 },
   "shorts": { "enabled": false, "minAccount": 5000 },
   "quant": { "enabled": true, "picksPath": "quant-state/picks.json", "alerts": false, "maxPerDay": 3 },

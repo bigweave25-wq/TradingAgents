@@ -238,6 +238,11 @@ export interface DeskConfig {
   econGuard?: Partial<Record<"fomc" | "cpi" | "jobs", "halve" | "skip" | "off">>;
   /** Feature freeze (flow/freeze.ts): fixes only until this many on-time trading days since `since`. */
   freeze?: { since: string; onTimeDays?: number };
+  /**
+   * Auto-take (notify/autoTake.ts): an alert you don't answer counts as taken on paper, so its exit
+   * cues and evening card go without a tap. Pass still leaves it out. Places no order. Off by default.
+   */
+  autoTake?: { enabled: boolean };
   /** How alerts name that time zone, e.g. "MT". */
   timezoneLabel: string;
   outBy: string;

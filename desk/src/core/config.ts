@@ -79,6 +79,8 @@ export function loadConfig(path = join(DESK_ROOT, "config", "desk.json")): DeskC
     if (!(Number.isInteger(q.maxPerDay) && q.maxPerDay >= 0 && q.maxPerDay <= 10))
       fail('"quant.maxPerDay" must be a whole number from 0 to 10');
   }
+  if (config.autoTake !== undefined && typeof config.autoTake.enabled !== "boolean")
+    fail('"autoTake.enabled" must be true or false');
   if (config.moodGate !== undefined && typeof config.moodGate.enabled !== "boolean")
     fail('"moodGate.enabled" must be true or false');
   if (config.scoreboard !== undefined) {
