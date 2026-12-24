@@ -27,7 +27,7 @@ def eligible(store: Store, config: dict) -> dict[str, str]:
 
 
 def _load(store: Store, config: dict, first: int) -> dict:
-    row = store.one("SELECT value FROM paper_state WHERE key = 'account'")
+    row = store.one("SELECT value FROM state WHERE key = 'account'")
     if row:
         return json.loads(row[0])
     cash = float(config["paper"]["startingCash"])
@@ -105,6 +105,6 @@ def step(store: Store, config: dict, ideas: dict[str, str] | None = None) -> dic
     for table, rows in (("paper_fills", fills), ("paper_refusals", refusals)):
         if rows:
             store.db.executemany(f"INSERT INTO {table} VALUES ({', '.join('?' * len(rows[0]))})", rows)
-    store.db.execute("INSERT OR REPLACE INTO paper_state VALUES ('account', ?)", [json.dumps(acct)])
+    store.db.execute("INSERT OR REPLACE INTO state VALUES ('account', ?)", [json.dumps(acct)])
     store.db.execute("COMMIT")
     return {"ideas": ideas, **acct, "asOf": str(pd.Timestamp(acct["last"], unit="ms"))}

@@ -76,7 +76,7 @@ def test_paper_trades_match_the_backtest(store, config):
     bars = research.load_bars(store, config)
     b = bars["BTC/USD"]
     begin = int(b.index[24 * 400])
-    store.db.execute("INSERT INTO paper_state VALUES ('account', ?)", [json.dumps({"cash": 1e9, "held": {}, "last": begin, "dayOpen": 1e9, "equity": 1e9})])
+    store.db.execute("INSERT INTO state VALUES ('account', ?)", [json.dumps({"cash": 1e9, "held": {}, "last": begin, "dayOpen": 1e9, "equity": 1e9})])
     out = paper.step(store, config, {"H3": "UNPROVEN"})
     fills = store.db.execute("SELECT ts, side, price FROM paper_fills ORDER BY ts, side DESC").fetchall()
     r = backtest.run(b, strategies.BY_ID["H3"].rule(b, strategies.BY_ID["H3"].params), 0.008, 0.0005).trades
@@ -93,7 +93,7 @@ def test_paper_trades_match_the_backtest(store, config):
 def test_the_paper_account_obeys_the_risk_limits(store, config):
     config["paper"]["orderDollars"] = 600
     begin = START + 24 * 400 * HOUR
-    store.db.execute("INSERT INTO paper_state VALUES ('account', ?)", [json.dumps({"cash": 3000, "held": {}, "last": begin, "dayOpen": 3000, "equity": 3000})])
+    store.db.execute("INSERT INTO state VALUES ('account', ?)", [json.dumps({"cash": 3000, "held": {}, "last": begin, "dayOpen": 3000, "equity": 3000})])
     paper.step(store, config, {"H5": "UNPROVEN"})
     assert store.one("SELECT count(*) FROM paper_fills")[0] == 0
     assert "over the $500 order limit" in store.one("SELECT reason FROM paper_refusals LIMIT 1")[0]

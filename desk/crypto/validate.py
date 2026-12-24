@@ -216,18 +216,18 @@ def beats_random(by_coin: dict[str, list[tuple]], bars: dict[str, Bars], fee: fl
     return float((totals / n < actual).mean() * 100), float(totals.mean() / n)
 
 
-def luck(days: np.ndarray, tries: int, other_sharpes: list[float]) -> float:
-    """The deflated Sharpe ratio: the chance (%) that the result is better than the best of `tries` worthless
-    ideas would look by luck. Bailey and Lopez de Prado, 2014."""
+def luck(days: np.ndarray, tries: int) -> float:
+    """The chance (%) that the result is better than the best of `tries` worthless ideas would look by luck: the
+    deflated Sharpe ratio (Bailey and Lopez de Prado, 2014), with the spread that worthless ideas have by chance
+    alone over this many days. The spread seen among the desk's own tries can't be used: ideas that lose steadily
+    to fees stretch it so far that nothing could ever pass."""
     n, sd = len(days), days.std(ddof=1)
     if n < 30 or sd == 0:
         return 0.0
     z, sr = (days - days.mean()) / sd, days.mean() / sd
-    spread = float(np.std(np.array(other_sharpes) / 365**0.5, ddof=1)) if len(other_sharpes) > 1 else 1 / n**0.5
-    spread = max(spread, 1 / n**0.5)
     nd, g = NormalDist(), 0.5772156649
     tries = max(tries, 2)
-    bar = spread * ((1 - g) * nd.inv_cdf(1 - 1 / tries) + g * nd.inv_cdf(1 - 1 / (tries * math.e)))
+    bar = ((1 - g) * nd.inv_cdf(1 - 1 / tries) + g * nd.inv_cdf(1 - 1 / (tries * math.e))) / n**0.5
     wobble = math.sqrt(max(1e-12, 1 - (z**3).mean() * sr + ((z**4).mean() - 1) / 4 * sr**2))
     return nd.cdf((sr - bar) * math.sqrt(n - 1) / wobble) * 100
 
@@ -256,7 +256,7 @@ def judge(f: dict) -> tuple[str, list[dict]]:
         (
             "Not luck or one coin",
             f["luck"] >= r["luckPct"] and f["oneCoin"] <= r["maxOneCoinSharePct"],
-            f"{f['luck']:.0f}% after counting {f['tries']} tries (needs {r['luckPct']}%); biggest coin's share {f['oneCoin']:.0f}%",
+            f"{f['luck']:.0f}% after counting {f['tries']} tries (needs {r['luckPct']}%); " + (f"biggest coin's share of the gains {f['oneCoin']:.0f}%" if f["anyCoinWon"] else "no coin made money"),
         ),
     ]
     out = [{"check": c, "ok": bool(ok), "detail": d} for c, ok, d in checks]

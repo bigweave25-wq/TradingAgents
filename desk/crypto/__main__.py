@@ -34,12 +34,19 @@ def main() -> None:
     if a.command == "update":
         out["quality"] = {s: market.quality(store, s) for s in config["symbols"]}
         out["crossCheck"] = market.cross_check(store, config, now)
+        store.db.execute("INSERT OR REPLACE INTO state VALUES ('crossCheck', ?)", [json.dumps(out["crossCheck"])])
         print(json.dumps({k: out[k] for k in ("quality", "crossCheck")}, indent=1))
     if a.command == "research":
         out["snippet"] = research.snippet(store)
         out["research"] = research.run_all(store, config)
         out["experiments"] = store.experiments(out["research"]["run"])
-        print(json.dumps(out["snippet"], indent=1))
+        quality = {s: market.quality(store, s) for s in config["symbols"]}
+        check = store.one("SELECT value FROM state WHERE key = 'crossCheck'")
+        page = report.results(store, out["research"], out["snippet"], quality, json.loads(check[0]) if check else {})
+        print(page)
+        if a.out:
+            Path(a.out).mkdir(parents=True, exist_ok=True)
+            (Path(a.out) / "results.md").write_text(page)
     if a.command == "scan":
         out["anomalies"] = anomalies.update(store, config)
         out["news"] = news.update(store, config)

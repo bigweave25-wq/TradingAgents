@@ -146,10 +146,11 @@ def update_funding(store: Store, config: dict, now_ms: int, log=print) -> dict:
     for name in config["fundingExchanges"]:
         for symbol in config["fundingSymbols"]:
             try:
-                rows = fetch_funding(PublicExchange(name), symbol, since, now_ms)
+                last = store.one("SELECT max(ts) FROM funding WHERE exchange = ? AND symbol = ?", [name, symbol])[0]
+                rows = fetch_funding(PublicExchange(name), symbol, since if last is None else last + 1, now_ms)
                 store.save_funding(name, symbol, rows)
                 span = [str(pd.Timestamp(int(t), unit="ms").date()) for t in (rows["ts"].min(), rows["ts"].max())] if len(rows) else []
-                report[f"{name} {symbol}"] = {"rows": len(rows), "span": span}
+                report[f"{name} {symbol}"] = {"newRows": len(rows), "span": span}
             except DataError as e:
                 report[f"{name} {symbol}"] = {"error": str(e)}
             log(f"funding {name} {symbol}: {report[f'{name} {symbol}']}")

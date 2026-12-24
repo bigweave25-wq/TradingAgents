@@ -74,8 +74,8 @@ def stats(days: pd.Series) -> dict:
     peak = np.maximum(curve.cummax(), 1.0)
     sd = days.std()
     return {
-        "totalPct": round((curve.iloc[-1] - 1) * 100, 2),
-        "yearlyPct": round((curve.iloc[-1] ** (365 / len(days)) - 1) * 100, 2),
+        "totalPct": round(float(curve.iloc[-1] - 1) * 100, 2),
+        "yearlyPct": round(float(curve.iloc[-1] ** (365 / len(days)) - 1) * 100, 2),
         "sharpe": round(float(days.mean() / sd * 365**0.5), 3) if sd > 0 else 0.0,
         "maxDrawdownPct": round(float((curve / peak - 1).min() * 100), 2),
         "days": len(days),

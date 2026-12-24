@@ -31,7 +31,7 @@ CREATE SEQUENCE IF NOT EXISTS experiment_ids;
 CREATE TABLE IF NOT EXISTS experiments (
   id BIGINT PRIMARY KEY, run VARCHAR, created_at VARCHAR, idea VARCHAR, variant VARCHAR, params VARCHAR,
   data VARCHAR, code VARCHAR, status VARCHAR, metrics VARCHAR, verdict VARCHAR, reasons VARCHAR);
-CREATE TABLE IF NOT EXISTS paper_state (key VARCHAR PRIMARY KEY, value VARCHAR);
+CREATE TABLE IF NOT EXISTS state (key VARCHAR PRIMARY KEY, value VARCHAR);
 CREATE TABLE IF NOT EXISTS paper_fills (
   idea VARCHAR, symbol VARCHAR, ts BIGINT, side VARCHAR, units DOUBLE, price DOUBLE, fee DOUBLE,
   PRIMARY KEY (idea, symbol, ts, side));

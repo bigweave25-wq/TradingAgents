@@ -47,7 +47,7 @@ def test_a_wrong_fill_is_caught():
 
 GOOD = dict(
     mismatches=0, trades=300, peeks=0, cuts=12, months=60, avg=0.01, floor=0.002, dev=0.01, holdout=0.01,
-    variantsPositive=100, late=0.01, slippery=0.01, placebo=99, sharpe=1.5, holdSharpe=0.8, luck=99, tries=31, oneCoin=30,
+    variantsPositive=100, late=0.01, slippery=0.01, placebo=99, sharpe=1.5, holdSharpe=0.8, luck=99, tries=31, oneCoin=30, anyCoinWon=True,
 )
 
 
@@ -64,7 +64,7 @@ def test_one_bad_answer_is_enough_to_fail():
 
 def test_more_tries_make_the_luck_test_harder():
     days = np.random.default_rng(1).normal(0.0012, 0.02, 1500)
-    scores = [validate.luck(days, n, [0.1, 0.5, -0.3]) for n in (2, 30, 1000)]
+    scores = [validate.luck(days, n) for n in (2, 30, 1000)]
     assert scores[0] > scores[1] > scores[2]
 
 
@@ -73,8 +73,13 @@ def test_worthless_ideas_do_not_pass_the_luck_test():
     for _ in range(40):
         tries = rng.normal(0, 0.02, (30, 1200))
         sharpes = tries.mean(1) / tries.std(1) * 365**0.5
-        passed += validate.luck(tries[sharpes.argmax()], 30, list(sharpes)) >= 95
+        passed += validate.luck(tries[sharpes.argmax()], 30) >= 95
     assert passed <= 4
+
+
+def test_a_real_edge_can_pass_the_luck_test():
+    days = np.random.default_rng(4).normal(0.002, 0.02, 2900)
+    assert validate.luck(days, 31) >= 95
 
 
 def test_every_try_is_logged_even_one_that_cannot_run(store, config):

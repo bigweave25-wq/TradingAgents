@@ -92,7 +92,18 @@ def run_all(store: Store, config: dict, log=print) -> dict:
         done.append({"idea": idea, "params": params, "variant": variant, "exp": exp, "stats": s, "trades": trades, "pooled": pooled, "days": days, "bars": bars})
         log(f"{idea.id} {variant} ({strategies.label(params)}): {s}")
 
-    sharpes = [d["stats"]["sharpe"] for d in done if d["stats"]]
+    def differences(d) -> list[str]:
+        """Every trade of this test that the skeptic's own program did not make in the same way."""
+        rates = {s: list(store.funding(s).itertuples(index=False, name=None)) if d["idea"].symbols == "funding" else [] for s in d["bars"]}
+        return [
+            f"{s}: {x}"
+            for s in d["bars"]
+            for x in validate.compare(as_tuples(d["trades"][s]), validate.replay(raw[s], d["idea"].id, d["params"], rates[s], fee, slips[s]))
+        ]
+
+    def since_split(days: pd.Series) -> dict:
+        return backtest.stats(days[days.index >= split // backtest.DAY])
+
     results = []
     for d in done:
         if d["stats"] is None:
@@ -101,22 +112,19 @@ def run_all(store: Store, config: dict, log=print) -> dict:
             continue
         if d["variant"] != "main" or not d["stats"]["trades"]:
             verdict = "NO TRADES" if not d["stats"]["trades"] else "VARIANT"
-            store.finish(d["exp"], "done", d["stats"], verdict)
+            differ = differences(d)
+            store.finish(d["exp"], "done", {**d["stats"], "mismatches": len(differ), "differences": differ[:20]}, verdict)
             continue
         idea, params, bars, pooled = d["idea"], d["params"], d["bars"], d["pooled"]
-        rates = {s: list(store.funding(s).itertuples(index=False, name=None)) if idea.symbols == "funding" else [] for s in bars}
         ours = {s: as_tuples(t) for s, t in d["trades"].items()}
-        differ = [
-            f"{s}: {x}"
-            for s in bars
-            for x in validate.compare(ours[s], validate.replay(raw[s], idea.id, params, rates[s], fee, slips[s]))
-        ]
+        differ = differences(d)
         everything = [t for ts in ours.values() for t in ts]
         _, late, _ = measure(idea, params, bars, fee, slips, delay=1)
         _, slippery, _ = measure(idea, params, bars, fee, slips, slip_times=2)
-        hold = backtest.stats(backtest.portfolio({
+        hold_days = backtest.portfolio({
             s: backtest.by_day(backtest.run(b, pd.Series(True, index=b.index), fee, slips[s]).hourly) for s, b in bars.items()
-        }))
+        })
+        hold = backtest.stats(hold_days)
         near = [x["stats"]["avgNetPct"] > 0 for x in done if x["idea"].id == idea.id and x["variant"] != "main" and x["stats"] and x["stats"]["trades"]]
         gains = {s: sum(t[2] for t in ts) for s, ts in ours.items()}
         won = sum(g for g in gains.values() if g > 0)
@@ -138,9 +146,10 @@ def run_all(store: Store, config: dict, log=print) -> dict:
             "randomAvg": random_avg,
             "sharpe": d["stats"]["sharpe"],
             "holdSharpe": hold["sharpe"],
-            "luck": validate.luck(d["days"].to_numpy(), tries, sharpes),
+            "luck": validate.luck(d["days"].to_numpy(), tries),
             "tries": tries,
             "oneCoin": 100 * max(gains.values()) / won if won > 0 else 100.0,
+            "anyCoinWon": won > 0,
         }
         verdict, checks = validate.judge(facts)
         cheaper = {
@@ -149,6 +158,8 @@ def run_all(store: Store, config: dict, log=print) -> dict:
         }
         metrics = {
             **d["stats"], "facts": facts, "checks": checks, "hold": hold, "avgNetPctAtOtherFees": cheaper,
+            "sinceSplit": since_split(d["days"]), "holdSinceSplit": since_split(hold_days),
+            "withoutBest10Pct": round(100 * mean(pooled["net"].sort_values().iloc[:-10]), 4),
             "differences": differ[:20], "coins": {s: {"trades": len(ts), "avgNetPct": round(100 * float(np.mean([t[2] for t in ts])), 4) if ts else None} for s, ts in ours.items()},
             "tradesDev": int((pooled["entry_ts"] < split).sum()), "tradesHoldout": int((pooled["entry_ts"] >= split).sum()),
         }

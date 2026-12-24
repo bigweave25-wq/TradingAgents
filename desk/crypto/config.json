@@ -18,11 +18,7 @@
   "risk": { "dailyLossStop": 200, "maxOrder": 500, "maxExposure": 3000 },
   "paper": { "startingCash": 3000, "orderDollars": 500 },
   "news": {
-    "feeds": [
-      "https://www.coindesk.com/arc/outboundfeeds/rss/",
-      "https://cointelegraph.com/rss",
-      "https://decrypt.co/feed"
-    ]
+    "feeds": ["https://cointelegraph.com/rss", "https://decrypt.co/feed"]
   },
   "telegram": { "enabled": false }
 }
