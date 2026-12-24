@@ -7,7 +7,7 @@ import { caseAgainst } from "../src/agents/ivan.ts";
 import { AI_DEFAULTS, AiDesk, type CreateFn, KEEP_ANSWERS_DAYS, monthSpend } from "../src/agents/seats.ts";
 import { draftRules } from "../src/agents/swarm.ts";
 import { Ledger } from "../src/core/db.ts";
-import type { Proposal } from "../src/core/types.ts";
+import type { AiSettings, Proposal } from "../src/core/types.ts";
 
 // What each AI seat was asked and said is kept word for word in the private ledger, and changes nothing
 // else. Every question and answer here is made up.
@@ -25,7 +25,8 @@ const says =
     }) as unknown as Anthropic.Message;
 
 function desk(create: CreateFn, now = NOW, ledger = new Ledger(":memory:"), swarm = false) {
-  const settings = { ...AI_DEFAULTS, ...(swarm ? { swarm: { enabled: true, monthlyBudgetUsd: 50 } } : {}) };
+  const settings: AiSettings = { ...AI_DEFAULTS };
+  if (swarm) settings.swarm = { enabled: true, monthlyBudgetUsd: 50, rulesPerNight: 8 };
   return { ledger, ai: new AiDesk({ ledger, settings, apiKey: undefined, create, now: () => now }) };
 }
 
