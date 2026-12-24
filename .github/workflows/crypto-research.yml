@@ -1,0 +1,75 @@
+name: Crypto research
+
+# Research only, started by hand from the Actions tab ("Run workflow"). It has no schedule. It reads public
+# prices, funding rates and headlines (no exchange account and no key exists for it), tests the desk's crypto
+# ideas (desk/crypto/README.md) and prints aggregate results.
+#
+# - It places no order, talks to no broker and touches no stock desk state: desk.yml is separate.
+# - The DuckDB file is kept between runs in this repository's Actions cache. GitHub deletes a cache nobody has
+#   used for 7 days; the next run then downloads the prices again, but the experiment log and paper account
+#   start over. Results worth keeping are in desk/crypto/RESULTS.md.
+# - Telegram stays off unless config.json switches it on AND the repository variable CRYPTO_DESK_TELEGRAM is "on".
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What to run
+        type: choice
+        default: research
+        options:
+          - research
+          - scan
+          - report
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crypto-research
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A virtual environment, so pip never touches the runner's own Python.
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m pip install -q -r desk/crypto/requirements.txt
+      - name: Last run's DuckDB file
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/crypto/data
+          key: crypto-desk-${{ github.run_id }}
+          restore-keys: crypto-desk-
+      - name: Prices and funding
+        if: inputs.task == 'research'
+        working-directory: desk
+        run: python3 -m crypto update
+      - name: Test every idea
+        if: inputs.task == 'research'
+        working-directory: desk
+        run: python3 -m crypto research
+      - name: Scan once
+        if: inputs.task == 'scan'
+        working-directory: desk
+        run: python3 -m crypto scan --force
+      - name: Report
+        working-directory: desk
+        env:
+          CRYPTO_DESK_TELEGRAM: ${{ vars.CRYPTO_DESK_TELEGRAM }}
+          TELEGRAM_BOT_TOKEN: ${{ vars.CRYPTO_DESK_TELEGRAM == 'on' && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_CHAT_ID: ${{ vars.CRYPTO_DESK_TELEGRAM == 'on' && secrets.TELEGRAM_CHAT_ID || '' }}
+        run: python3 -m crypto report
+      - name: Keep the DuckDB file
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desk/crypto/data
+          key: crypto-desk-${{ github.run_id }}

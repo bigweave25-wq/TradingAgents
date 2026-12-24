@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-23",
+  "change": "added",
+  "what": "A crypto research desk in its own folder (desk/crypto), switched off: public prices into DuckDB, five written ideas plus a buy-the-drop rule, a backtest with fees and slippage, a second program that tries to break every result, risk limits, a paper account, headlines and a daily report. It has no exchange account, no key and no order code, and it changes nothing on the stock desk.",
+  "why": "To test crypto ideas honestly before any is trusted, with every try recorded, the failures included."
+}

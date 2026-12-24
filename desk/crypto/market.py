@@ -15,6 +15,7 @@ from .store import HOUR, Store
 ALLOWED = frozenset({"fetch_ohlcv", "fetch_funding_rate_history", "load_markets"})
 SECRETS = ("apiKey", "secret", "password", "uid", "token", "privateKey", "walletAddress", "login", "twofa")
 PAGE = {"coinbase": 300, "coinbaseexchange": 300, "bitstamp": 1000, "kraken": 720}
+FUNDING_PAGE = {"deribit": 744, "krakenfutures": 10_000}
 
 
 class PaperOnlyError(Exception):
@@ -29,6 +30,8 @@ class PublicExchange:
     """A CCXT exchange with everything but public reads removed."""
 
     def __init__(self, name: str, client=None):
+        if client is None and not hasattr(ccxt, name):
+            raise DataError(f"{name}: not in this version of CCXT")
         self.name = name
         self._client = client or getattr(ccxt, name)({"enableRateLimit": True, "timeout": 30_000})
         for key in SECRETS:
@@ -121,18 +124,17 @@ def update_bars(store: Store, config: dict, now_ms: int, log=print) -> dict:
 
 def funding_market(name: str, symbol: str) -> str:
     base = symbol.split("/")[0]
-    return {"krakenfutures": f"{base}/USD:USD", "bitmex": f"{base}/USD:{base}", "okx": f"{base}/USDT:USDT"}[name]
+    return {"deribit": f"{base}/USD:{base}", "krakenfutures": f"{base}/USD:USD", "okx": f"{base}/USDT:USDT"}[name]
 
 
 def fetch_funding(ex: PublicExchange, symbol: str, since: int, now_ms: int) -> pd.DataFrame:
     market, rows, cursor = funding_market(ex.name, symbol), {}, since
     while cursor < now_ms:
-        got = ex.call("fetch_funding_rate_history", market, since=cursor, limit=500 if ex.name == "bitmex" else 100)
+        got = ex.call("fetch_funding_rate_history", market, since=cursor, limit=FUNDING_PAGE.get(ex.name, 100))
         fresh = {int(r["timestamp"]): r["fundingRate"] for r in got if r["timestamp"] >= cursor}
-        if not fresh:
-            break
         rows |= fresh
-        cursor = max(fresh) + 1
+        # An empty month (before the market opened) moves on a month.
+        cursor = max(fresh) + 1 if fresh else cursor + 30 * 24 * HOUR
     out = pd.DataFrame(sorted(rows.items()), columns=["ts", "rate"]).dropna()
     return out[out["ts"] <= now_ms]
 

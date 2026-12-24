@@ -3,7 +3,7 @@
   "exchange": "coinbase",
   "fallbackExchanges": ["kraken"],
   "crossCheckExchange": "bitstamp",
-  "fundingExchanges": ["krakenfutures", "bitmex", "okx"],
+  "fundingExchanges": ["deribit", "krakenfutures", "okx"],
   "timeframe": "1h",
   "since": "2019-01-01",
   "holdoutFrom": "2024-07-01",

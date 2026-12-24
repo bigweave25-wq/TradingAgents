@@ -123,3 +123,20 @@ def test_funding_counts_only_after_it_is_known():
     s.save_bars("a", "BTC/USD", made_up(48, 1))
     out = with_funding(s.bars("BTC/USD"), pd.DataFrame({"ts": [START + 5 * HOUR], "rate": [0.01]}))
     assert out["funding"].first_valid_index() == START + 6 * HOUR
+
+
+class FakeFunding(FakeClient):
+    def fetch_funding_rate_history(self, market, since, limit):
+        self.calls += 1
+        return [{"timestamp": t, "fundingRate": 0.0001} for t, *_ in self.rows if since <= t < since + 30 * 24 * HOUR][:limit]
+
+
+def test_funding_is_read_page_by_page_from_when_the_market_opened():
+    client = FakeFunding(rows(2000, START + 2000 * HOUR))
+    out = market.fetch_funding(market.PublicExchange("deribit", client), "BTC/USD", START, START + 4000 * HOUR)
+    assert len(out) == 2000 and out["ts"].is_unique
+
+
+def test_an_exchange_ccxt_no_longer_has_is_reported_not_crashed_on():
+    with pytest.raises(market.DataError):
+        market.PublicExchange("no_such_exchange")
