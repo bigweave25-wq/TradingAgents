@@ -18,7 +18,8 @@ import { type DeflatedSharpe, deflatedSharpe, groupBy, summarize } from "./stats
  * the bars before it, the Risk Desk applies its per-trade limits and the daily alert budget, and every
  * idea is graded with the same function as the live journal. Every run goes into the trial ledger.
  *
- * The protections (cooldown after a stop, pause after a losing streak) are replayed as live.
+ * The protections (cooldown after a stop, pause after a losing streak) and the limit on day trades open at
+ * once are replayed as live.
  * Not yet replayed: the daily and weekly stops and the drawdown halt (they depend on the order of
  * trades within a day, which daily bars cannot show). Walk-forward tests and the random-entry
  * baseline are in walkforward.ts; the sealed vault is still to come.
@@ -131,6 +132,9 @@ export function replay(
       ...freshState(config),
       openTrades: carried.length,
       capitalInUse: carried.reduce((t, c) => t + c.value, 0),
+      // The live desk's limit on day trades open at once (risk/riskDesk.ts): the morning's ideas are all
+      // approved before the open, so none has finished to free its place.
+      openDayTrades: new Set<string>(),
       coolingOff: guard.coolingOff,
       pause: guard.pause,
       ...(trend ? { trend } : {}),
@@ -156,6 +160,7 @@ export function replay(
       if (proposal.side === "long") longs++;
       state.alertsToday++;
       (state.symbolsToday as Set<string>).add(proposal.symbol);
+      if (hold <= 1) state.openDayTrades.add(proposal.id);
       const plan = { ...proposal, shares: ruling.shares };
       const costs = opts.costsFor?.(proposal, hold) ?? config.costs;
       const worst = gradeHold(proposal.id, plan, held, costs, "worst", hold);
