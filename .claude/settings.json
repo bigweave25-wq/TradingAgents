@@ -25,7 +25,12 @@
       "mcp__Webull__update_watchlist",
       "mcp__Webull__update_watchlist_instruments",
       "mcp__Webull__add_watchlist_instruments",
-      "mcp__Webull__remove_watchlist_instruments"
+      "mcp__Webull__remove_watchlist_instruments",
+      "mcp__*__create_order_instruction",
+      "mcp__*__delete_order_instruction",
+      "mcp__*__place_*_instruction",
+      "mcp__*__revoke_instruction",
+      "Edit(**/.github/workflows/desk.yml)"
     ]
   }
 }
