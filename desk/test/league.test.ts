@@ -6,6 +6,7 @@ import { Ledger } from "../src/core/db.ts";
 import { checkScoutRequest, GuardError } from "../src/core/guard.ts";
 import type { Bar } from "../src/core/types.ts";
 import { onProbation, PROBATION, probations } from "../src/flow/probation.ts";
+import { shiftDays } from "../src/lab/backtest.ts";
 import {
   beats,
   holdoutDsr,
@@ -30,6 +31,21 @@ function market(): Map<string, Bar[]> {
     ["UP2", series(400, wave(80, 0.25), "2022-01-03")],
   ]);
 }
+
+const IDEA_BASE = {
+  runId: "r",
+  agent: "rico",
+  entryLow: 10,
+  entryHigh: 10.2,
+  stop: 9.5,
+  target1: 11.5,
+  target2: 12,
+  atr: 1,
+  lastClose: 10,
+  avgVolume: 1e7,
+  score: 1,
+  why: "w",
+} as const;
 
 test("a synthetic history keeps the dates and each day's shape, from the real start", () => {
   const bars = market().get("UP1") ?? [];
@@ -109,6 +125,47 @@ test("a challenger is promoted only on a clear hold-out margin, and a file marke
   }
   assert.equal(now.filter((r) => r.status === "champion" && r.genes.side === "long").length, 1);
   assert.equal(now.find((r) => r.id === off.id)?.status, "retired");
+});
+
+test("a forward record retires a challenger only once it covers five days", () => {
+  const forwardCalls = (days: number) => {
+    const ledger = new Ledger(":memory:");
+    const weak = recipe("weak", {}, "challenger");
+    for (let i = 0; i < 30; i++) {
+      const date = shiftDays("2023-07-03", i % days);
+      const symbol = `A${i}`;
+      const id = `${date}:${symbol}:${weak.id}`;
+      ledger.addProposal(
+        { ...IDEA_BASE, id, recipeId: weak.id, symbol, side: weak.genes.side, basedOn: date },
+        10,
+        "shadow",
+      );
+      ledger.saveOutcome({
+        proposalId: id,
+        order: "worst",
+        tradeDate: date,
+        status: "stop",
+        fill: 10,
+        exit: 9.5,
+        r: -0.5,
+        pnl: -5,
+      });
+    }
+    const { changes } = runLeague({
+      base: [recipe("champ"), weak],
+      ledger,
+      series: market(),
+      regimeBars: null,
+      config: CONFIG,
+      from: "2023-01-01",
+      to: "2023-06-30",
+    });
+    return changes.filter((c) => c.recipeId === weak.id && /forward record/.test(c.reason));
+  };
+  assert.deepEqual(forwardCalls(1), [], "thirty losing ideas from one bad day");
+  const [retired] = forwardCalls(5);
+  assert.equal(retired?.action, "retired");
+  assert.match(retired?.reason ?? "", /over 30 ideas on 5 days/);
 });
 
 test("the hold-out luck bar gets harder as more variants are tried on the same months", () => {

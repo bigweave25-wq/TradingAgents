@@ -32,11 +32,13 @@ nightly swarm pauses. Rules you send are still tested, up to 8 per 30 days.
    morning, and how many flagged the other side. It's free, and it's information, not a rule, until
    the record shows that agreement predicts better trades.
 4. **Bench, Doctor, School, probation.**
-   - A champion whose last 20 ideas average below zero is benched, so it stops sending alerts.
+   - A champion whose latest 20 or more ideas, read in whole days over at least 5, average below zero is
+     benched, so it stops sending alerts. So is one that falls 8R below its best. It comes back once
+     neither is true.
    - The Doctor replays its recent trades with one change at a time.
    - The School breeds the best change as a challenger, which has to win on 20 or more new forward
      ideas.
-   - Anything that comes back, and every new champion, runs at half size for 10 ideas.
+   - Anything that comes back, and every new champion, runs at half size for 10 ideas or more, over at least 5 days.
 5. **The learning log.** Every call in steps 2 and 4 is kept as one dated line, and each Saturday a short
    WHAT THE DESK LEARNED message says what changed that week and what the loop is waiting on next.
 6. **The Chief.** It checks that every run happened, keeps the record and reports the desk's health.

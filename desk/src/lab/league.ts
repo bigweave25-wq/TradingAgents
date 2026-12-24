@@ -4,6 +4,7 @@ import type { Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Genes, Recipe, RecipeStatus } from "../core/types.ts";
 import { markUpgrade, nextUpgrade, UPGRADE_DAYS, upgradeDue } from "../flow/cadence.ts";
 import { PROBATION, startProbation } from "../flow/probation.ts";
+import { REVIEW_DAYS } from "../flow/reviewDays.ts";
 import { moodAt, moodSeries } from "../risk/mood.ts";
 import { replay } from "./backtest.ts";
 import { type MonteCarloResult, monteCarlo } from "./montecarlo.ts";
@@ -84,7 +85,13 @@ export interface LeagueRow {
   holdout: { trades: number; avgR: number | null; dsr?: number | null; tooGood?: string | null };
   mc: Pick<MonteCarloResult, "medianAvgR" | "positiveShare" | "p10AvgR">;
   /** floor: a cautious floor for the forward average (lab/stats.ts bootstrapLowerMean), or null. */
-  forward: { graded: number; avgR: number | null; floor?: number | null };
+  forward: {
+    graded: number;
+    avgR: number | null;
+    floor?: number | null;
+    /** The trading days those ideas came from. */
+    days?: number;
+  };
 }
 
 export interface LeagueTable {
@@ -272,10 +279,9 @@ export function runLeague(opts: {
   for (const r of recipes.filter((x) => x.status !== "retired")) {
     const held = replay(r, series, config, holdoutFrom, to, regimeBars).filter((t) => t.worst.fill !== null);
     const mc = monteCarlo(r, series, config, from, to, LEAGUE.mcRuns, 7);
-    const fwd = ledger
-      .graded({ recipeId: r.id })
-      .filter((g) => g.worst.fill !== null)
-      .map((g) => g.worst.r);
+    const filled = ledger.graded({ recipeId: r.id }).filter((g) => g.worst.fill !== null);
+    const fwd = filled.map((g) => g.worst.r);
+    const fwdDays = new Set(filled.map((g) => g.worst.tradeDate)).size;
     const row: LeagueRow = {
       recipeId: r.id,
       name: r.name,
@@ -291,7 +297,7 @@ export function runLeague(opts: {
         ),
       },
       mc: { medianAvgR: mc.medianAvgR, positiveShare: mc.positiveShare, p10AvgR: mc.p10AvgR },
-      forward: { graded: fwd.length, avgR: avg(fwd), floor: bootstrapLowerMean(fwd) },
+      forward: { graded: fwd.length, avgR: avg(fwd), floor: bootstrapLowerMean(fwd), days: fwdDays },
     };
     rows.push(row);
     ledger.addTrial({
@@ -316,7 +322,9 @@ export function runLeague(opts: {
     for (const c of challengers) {
       const weakHoldout = c.holdout.trades >= LEAGUE.minHoldoutTrades && (c.holdout.avgR ?? 0) < 0;
       const weakMc = (c.mc.positiveShare ?? 0) < LEAGUE.retireMcShare;
-      const weakForward = c.forward.graded >= 30 && (c.forward.avgR ?? 0) < -0.1;
+      // Retiring is for good, so one bad day full of ideas is not enough for it.
+      const weakForward =
+        c.forward.graded >= 30 && (c.forward.days ?? 0) >= REVIEW_DAYS && (c.forward.avgR ?? 0) < -0.1;
       if ((weakHoldout && weakMc) || weakForward) {
         status[c.recipeId] = "retired";
         c.status = "retired";
@@ -324,7 +332,7 @@ export function runLeague(opts: {
           byId.get(c.recipeId) as Recipe,
           "retired",
           weakForward
-            ? `forward record ${fmt(c.forward.avgR)} a trade over ${c.forward.graded} ideas`
+            ? `forward record ${fmt(c.forward.avgR)} a trade over ${c.forward.graded} ideas on ${c.forward.days} days`
             : `hold-out ${fmt(c.holdout.avgR)} over ${c.holdout.trades} trades and positive in only ${pct(c.mc.positiveShare)} of synthetic histories`,
         );
       }

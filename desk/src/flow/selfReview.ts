@@ -4,8 +4,12 @@ import { retireByReview } from "../lab/league.ts";
 import { bootstrapLowerMean } from "../lab/stats.ts";
 import { type LearningEntry, type LearningKind, logLearning } from "../report/learningLog.ts";
 import { endProbation, PROBATION, probations, startProbation } from "./probation.ts";
+import { byDay, type DatedR, dayAverage, firstDays, ideasIn, lastDays } from "./reviewDays.ts";
 
-/** How many of a recipe's latest graded ideas the self-review looks at. */
+/**
+ * The fewest of a recipe's latest graded ideas the self-review looks at. It reads whole days, at least
+ * REVIEW_DAYS of them, until it has this many (flow/reviewDays.ts).
+ */
 export const REVIEW_WINDOW = 20;
 /** A champion that falls this many R below its best live total is benched (the kill rule). */
 export const KILL_DRAWDOWN_R = 8;
@@ -25,7 +29,7 @@ export interface SelfReviewNote {
   reason: string;
 }
 
-/** How far the running total of R now sits below its best (0 at a new high). */
+/** How far the running total of R now sits below its best (0 at a new high). Pass one total per day. */
 export function belowBest(rs: readonly number[]): number {
   let total = 0;
   let best = 0;
@@ -51,8 +55,10 @@ const fmt = (r: number) => `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`;
 /**
  * The desk checking its own work after each grading, on forward results only (every graded idea,
  * alerted, turned down or shadow, so a benched recipe keeps a record it can recover on):
- * - a champion whose last 20 filled ideas average below zero is benched; it is reinstated once that
- *   average is back above zero. Benching only ever stops alerts, so it is safe to do automatically.
+ * - a champion whose latest whole days (20 or more filled ideas over 5 or more days, every day counted
+ *   once) average below zero is benched; it is reinstated once that average is back above zero and it is
+ *   less than KILL_DRAWDOWN_R below its best. Benching only ever stops alerts, so it is safe to do
+ *   automatically.
  * - a champion trading well below its own backtest (by more than two standard errors) is flagged.
  * - a challenger with 30+ filled ideas whose cautious floor is above zero and that beats the champion on
  *   the same side is flagged as a promotion candidate. Only the league promotes (lab/league.ts), on
@@ -61,7 +67,7 @@ const fmt = (r: number) => `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`;
  */
 export function selfReview(ledger: Ledger, recipes: readonly Recipe[], now = new Date()): SelfReviewNote[] {
   const notes: SelfReviewNote[] = [];
-  const results = new Map<string, number[]>();
+  const results = new Map<string, DatedR[]>();
   for (const r of recipes) {
     if (r.status === "retired") continue;
     results.set(
@@ -70,26 +76,30 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[], now = new
         .graded({ recipeId: r.id })
         .filter((g) => g.worst.fill !== null)
         .sort((a, b) => a.worst.tradeDate.localeCompare(b.worst.tradeDate))
-        .map((g) => g.worst.r),
+        .map((g) => ({ date: g.worst.tradeDate, r: g.worst.r })),
     );
   }
   for (const r of recipes) {
-    const rs = results.get(r.id);
-    if (!rs) continue;
-    const recent = rs.slice(-REVIEW_WINDOW);
+    const dated = results.get(r.id);
+    if (!dated) continue;
+    const rs = dated.map((x) => x.r);
+    const days = byDay(dated);
+    const recent = lastDays(days, REVIEW_WINDOW);
     // The kill rule: a champion now KILL_DRAWDOWN_R below its best live total is benched at once.
-    const fall = belowBest(rs);
+    // Read at each day's end: within a day the ideas have no order, so no high or low is made of one.
+    const fall = belowBest(days.map((d) => d.rs.reduce((a, b) => a + b, 0)));
     if (r.status === "champion" && !isBenched(ledger, r.id) && fall >= KILL_DRAWDOWN_R) {
       const reason = `it fell ${fall.toFixed(1)}R below its best (the limit is ${KILL_DRAWDOWN_R}R)`;
       ledger.setState(benchKey(r.id), reason);
       notes.push({ recipeId: r.id, name: r.name, action: "benched", reason });
       continue;
     }
-    if (r.status === "champion" && recent.length >= REVIEW_WINDOW) {
-      const rolling = avg(recent);
+    if (r.status === "champion" && recent) {
+      const rolling = dayAverage(recent) as number;
+      const window = `${ideasIn(recent)} graded ideas over ${recent.length} days`;
       const benched = isBenched(ledger, r.id);
       if (!benched && rolling < 0) {
-        const reason = `its last ${REVIEW_WINDOW} graded ideas average ${fmt(rolling)}`;
+        const reason = `its last ${window} average ${fmt(rolling)}`;
         ledger.setState(benchKey(r.id), reason);
         notes.push({ recipeId: r.id, name: r.name, action: "benched", reason });
       } else if (benched && rolling > 0 && fall < KILL_DRAWDOWN_R) {
@@ -101,12 +111,12 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[], now = new
           recipeId: r.id,
           name: r.name,
           action: "reinstated",
-          reason: `its last ${REVIEW_WINDOW} graded ideas are back to ${fmt(rolling)}; on probation at half size for its next ${PROBATION.ideas} graded ideas`,
+          reason: `its last ${window} are back to ${fmt(rolling)}; on probation at half size for its next ${PROBATION.ideas} graded ideas`,
         });
       }
       const trial = ledger.trials(r.id).at(-1);
       if (trial && trial.avgR !== null && trial.trades >= 30) {
-        const sd = Math.sqrt(avg(recent.map((x) => (x - rolling) ** 2)));
+        const sd = Math.sqrt(avg(recent.map((d) => (avg(d.rs) - rolling) ** 2)));
         const drifting = rolling < trial.avgR - (2 * sd) / Math.sqrt(recent.length);
         const flagged = ledger.getState(driftKey(r.id)) === "yes";
         if (drifting && !flagged)
@@ -128,7 +138,7 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[], now = new
       const champs = recipes.filter((c) => c.status === "champion" && c.genes.side === r.genes.side);
       const best = Math.max(
         ...champs.map((c) => {
-          const cr = results.get(c.id) ?? [];
+          const cr = (results.get(c.id) ?? []).map((x) => x.r);
           return cr.length ? avg(cr) : Number.NEGATIVE_INFINITY;
         }),
         Number.NEGATIVE_INFINITY,
@@ -153,16 +163,17 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[], now = new
       endProbation(ledger, id);
       continue;
     }
-    const since = rs.slice(entry.startCount);
-    if (since.length < PROBATION.ideas) continue;
-    const mean = avg(since.slice(0, PROBATION.ideas));
+    const trial = firstDays(byDay(rs.slice(entry.startCount)), PROBATION.ideas);
+    if (!trial) continue;
+    const mean = dayAverage(trial) as number;
+    const over = `${ideasIn(trial)} probation ideas over ${trial.length} days`;
     endProbation(ledger, id);
     if (mean > 0) {
       notes.push({
         recipeId: id,
         name: r.name,
         action: "passed probation",
-        reason: `${fmt(mean)} a trade over its ${PROBATION.ideas} probation ideas; back to full size`,
+        reason: `${fmt(mean)} a trade over its ${over}; back to full size`,
       });
       continue;
     }
@@ -172,7 +183,7 @@ export function selfReview(ledger: Ledger, recipes: readonly Recipe[], now = new
       (c) =>
         c.id !== id && c.status === "champion" && c.genes.side === r.genes.side && !isBenched(ledger, c.id),
     );
-    const why = `${fmt(mean)} a trade over its ${PROBATION.ideas} probation ideas`;
+    const why = `${fmt(mean)} a trade over its ${over}`;
     if (r.status === "champion" && other) retireByReview(ledger, r, `failed probation: ${why}`);
     else ledger.setState(benchKey(id), `failed probation: ${why}`);
     notes.push({

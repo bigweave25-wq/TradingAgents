@@ -1,5 +1,6 @@
 import type { GradedRow, Ledger } from "../core/db.ts";
 import type { Recipe } from "../core/types.ts";
+import { byDay, type DatedR, type DayResults, dayAverage, ideasIn, lastDays } from "../flow/reviewDays.ts";
 
 /**
  * The learning log: one dated, plain-English line for every call the desk's own learning loop makes, so
@@ -100,25 +101,28 @@ export function entryLine(e: LearningEntry): string {
 }
 
 /** Graded ideas that filled, oldest first, per recipe id. */
-function filledByRecipe(graded: readonly GradedRow[]): Map<string, number[]> {
-  const out = new Map<string, number[]>();
+function filledByRecipe(graded: readonly GradedRow[]): Map<string, DatedR[]> {
+  const out = new Map<string, DatedR[]>();
   const sorted = graded
     .filter((g) => g.worst.fill !== null)
     .sort((a, b) => a.worst.tradeDate.localeCompare(b.worst.tradeDate));
   for (const g of sorted) {
     const list = out.get(g.proposal.recipeId) ?? [];
-    list.push(g.worst.r);
+    list.push({ date: g.worst.tradeDate, r: g.worst.r });
     out.set(g.proposal.recipeId, list);
   }
   return out;
 }
 
 const fmtR = (r: number) => `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`;
-const avg = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
 export interface Milestones {
-  /** Ideas a champion's bench check reads (flow/selfReview.ts REVIEW_WINDOW). */
+  /** The fewest ideas a champion's bench check reads (flow/selfReview.ts REVIEW_WINDOW). */
   reviewWindow: number;
+  /** The fewest days those ideas come from (flow/reviewDays.ts REVIEW_DAYS). */
+  reviewDays: number;
+  /** How far below its best a benched champion must no longer be (flow/selfReview.ts KILL_DRAWDOWN_R). */
+  killR: number;
   /** Forward graded ideas a challenger needs before the league weighs it (lab/league.ts forwardMin). */
   forwardMin: number;
   /** Ideas a recipe on probation trades at half size (flow/probation.ts). */
@@ -141,21 +145,22 @@ export function waitingLines(input: {
   const lines: string[] = [];
   for (const r of recipes.filter((x) => x.status === "champion")) {
     const rs = filled.get(r.id) ?? [];
-    const recent = rs.slice(-milestones.reviewWindow);
+    const days = byDay(rs);
+    const recent = lastDays(days, milestones.reviewWindow, milestones.reviewDays);
+    const window = (w: DayResults[]) =>
+      `last ${ideasIn(w)} ideas over ${w.length} days average ${fmtR(dayAverage(w) as number)}`;
     if (isBenched(r.id)) {
       lines.push(
-        recent.length >= milestones.reviewWindow
-          ? `${r.name} (benched): its last ${milestones.reviewWindow} ideas average ${fmtR(avg(recent))}; it comes back once that is above zero. Its ideas are still graded in shadow.`
+        recent
+          ? `${r.name} (benched): its ${window(recent)}; it comes back once that is above zero and it is less than ${milestones.killR}R below its best. Its ideas are still graded in shadow.`
           : `${r.name} (benched): ${rs.length} graded ideas; it is still graded in shadow.`,
       );
-    } else if (rs.length < milestones.reviewWindow) {
+    } else if (!recent) {
       lines.push(
-        `${r.name}: ${rs.length} of ${milestones.reviewWindow} graded ideas before its first bench check.`,
+        `${r.name}: ${Math.min(rs.length, milestones.reviewWindow)} of ${milestones.reviewWindow} graded ideas and ${Math.min(days.length, milestones.reviewDays)} of ${milestones.reviewDays} days before its first bench check.`,
       );
     } else {
-      lines.push(
-        `${r.name}: last ${milestones.reviewWindow} ideas average ${fmtR(avg(recent))} (benched if under zero).`,
-      );
+      lines.push(`${r.name}: ${window(recent)} (benched if under zero).`);
     }
   }
   const challengers = recipes
@@ -178,7 +183,7 @@ export function waitingLines(input: {
     if (!r) continue;
     const done = Math.max(0, (filled.get(id) ?? []).length - p.startCount);
     lines.push(
-      `${r.name} (probation, half size): ${Math.min(done, milestones.probationIdeas)} of ${milestones.probationIdeas} ideas.`,
+      `${r.name} (probation, half size): ${Math.min(done, milestones.probationIdeas)} of ${milestones.probationIdeas} ideas, taken in whole days over at least ${milestones.reviewDays}.`,
     );
   }
   return lines;

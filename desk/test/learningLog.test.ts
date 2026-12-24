@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { Recipe } from "../src/core/types.ts";
 import { probations } from "../src/flow/probation.ts";
-import { isBenched, REVIEW_WINDOW, selfReview } from "../src/flow/selfReview.ts";
+import { REVIEW_DAYS } from "../src/flow/reviewDays.ts";
+import { isBenched, KILL_DRAWDOWN_R, REVIEW_WINDOW, selfReview } from "../src/flow/selfReview.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
 import {
   type LearningEntry,
@@ -58,7 +59,13 @@ function graded(ledger: Ledger, r: Recipe, rs: number[]) {
   }
 }
 
-const MILESTONES = { reviewWindow: REVIEW_WINDOW, forwardMin: 20, probationIdeas: 10 };
+const MILESTONES = {
+  reviewWindow: REVIEW_WINDOW,
+  reviewDays: REVIEW_DAYS,
+  killR: KILL_DRAWDOWN_R,
+  forwardMin: 20,
+  probationIdeas: 10,
+};
 
 test("the log keeps each call once, oldest first, and only the newest LOG_MAX", () => {
   const ledger = new Ledger(":memory:");
@@ -94,7 +101,7 @@ test("a bench and a return from the self-review land in the log with the day the
     ["2026-12-18", "benched", champ.name],
     ["2026-12-22", "reinstated", champ.name],
   ]);
-  assert.match(log[0]?.text ?? "", /last 20 graded ideas average -0\.30R/);
+  assert.match(log[0]?.text ?? "", /last 20 graded ideas over 20 days average -0\.30R/);
   // Running the review again changes nothing and logs nothing twice.
   selfReview(ledger, [champ], new Date("2026-12-22T13:00:00Z"));
   assert.equal(learningLog(ledger).length, 2);
@@ -119,7 +126,10 @@ test("the weekly block lists the week's calls, counts bred challengers and says 
     probation: probations(ledger),
     milestones: MILESTONES,
   });
-  assert.match(waiting.join("\n"), /benched\): its last 20 ideas average -0\.50R; it comes back once/);
+  assert.match(
+    waiting.join("\n"),
+    /benched\): its last 20 ideas over 20 days average -0\.50R; it comes back once that is above zero and it is less than 8R below its best/,
+  );
   assert.match(waiting.join("\n"), /\(challenger\): 7 of 20 graded ideas before the league weighs it/);
   const lines = learnedLines(learningLog(ledger), "2026-12-23", waiting).join("\n");
   assert.match(lines, /^WHAT THE DESK LEARNED/);
@@ -142,7 +152,7 @@ test("a quiet week still says nothing changed, and a new champion's progress to 
   });
   const lines = learnedLines([], "2026-12-23", waiting).join("\n");
   assert.match(lines, /No strategy changed this week/);
-  assert.match(lines, /quietchamp: 5 of 20 graded ideas before its first bench check/);
+  assert.match(lines, /quietchamp: 5 of 20 graded ideas and 5 of 5 days before its first bench check/);
 });
 
 test("the lessons page shows the desk's own calls, newest first, escaped", () => {

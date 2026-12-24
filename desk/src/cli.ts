@@ -107,6 +107,7 @@ import { holdBoard, holdBoardText, panelLine } from "./flow/panel.ts";
 import { PROBATION, probations } from "./flow/probation.ts";
 import { MIN_GRADED, recipeRecord } from "./flow/record.ts";
 import { holdsOf, review } from "./flow/review.ts";
+import { REVIEW_DAYS } from "./flow/reviewDays.ts";
 import {
   nextRuleNum,
   noteSwarmTried,
@@ -133,7 +134,7 @@ import {
   scoreIsRough,
   unsentReviews,
 } from "./flow/scoring.ts";
-import { isBenched, REVIEW_WINDOW, selfReviewLine } from "./flow/selfReview.ts";
+import { isBenched, KILL_DRAWDOWN_R, REVIEW_WINDOW, selfReviewLine } from "./flow/selfReview.ts";
 import { deskState, killSwitchOn, phoneStop, resumeDesk } from "./flow/state.ts";
 import { runStockChecks } from "./flow/stockChecks.ts";
 import { swingAlerted, swingRecord, swingRecordText, swingScan, swingsHeld } from "./flow/swing.ts";
@@ -1392,6 +1393,8 @@ function learnedBlock(ledger: Ledger, recipes: readonly Recipe[], today: string)
     probation: probations(ledger),
     milestones: {
       reviewWindow: REVIEW_WINDOW,
+      reviewDays: REVIEW_DAYS,
+      killR: KILL_DRAWDOWN_R,
       forwardMin: LEAGUE.forwardMin,
       probationIdeas: PROBATION.ideas,
     },
