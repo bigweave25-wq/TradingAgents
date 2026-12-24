@@ -4,13 +4,15 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /**
- * The daily AI cap (AI_TEAM.md section 2): $100 a day, all AI workflows together, by UTC day.
+ * The daily AI cap (AI_TEAM.md section 2): $50 a day for TradingAgents, all its AI workflows together,
+ * by UTC day. It is TradingAgents' half of a $100-a-day combined cap shared 50/50 with betting-desk:
+ * $50 a day here + $50 a day in betting-desk = $100 a day in all.
  *
  * Every AI workflow checks here before it calls an AI and records what it spent after. The log is one
  * small JSON file per run on the `ai-spend` branch (no workflow runs on a push there), so two runs at
  * once never write the same file. The desk's AI seats keep their own $20-a-day cap in the desk's
  * ledger; here the desk always counts as its full $20, so the other workflows can never use the desk's
- * share and the total stays under $100 even on the desk's busiest day.
+ * share and the total stays under $50 even on the desk's busiest day.
  *
  * When a run would pass the cap it skips its AI call, and the first such run of the day sends one
  * Telegram alert. When the log can't be read the run is paused too: not knowing what was spent is never
@@ -24,7 +26,8 @@ import { pathToFileURL } from "node:url";
  * TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID; without them it only warns in the run log.
  */
 
-export const DAILY_CAP_USD = 100;
+/** TradingAgents' half of the $100-a-day cap shared with betting-desk ($50 here + $50 there). */
+export const DAILY_CAP_USD = 50;
 /** The desk's own daily AI cap (desk/src/agents/seats.ts), counted in full every day. */
 export const DESK_RESERVE_USD = 20;
 export const BRANCH = "ai-spend";

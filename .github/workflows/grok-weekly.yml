@@ -7,8 +7,9 @@ name: Grok weekly read
 # Grok advises. Nothing here trades, changes a setting, pushes code or merges anything.
 #
 # Needs the XAI_API_KEY repository secret; without it the run says so and stops, costing nothing.
-# Cost: a few cents a week. It counts toward the $100-a-day cap across all AI workflows
-# (scripts/ai-spend.ts): the run checks the cap first and logs what xAI says it cost.
+# Cost: a few cents a week. It counts toward the $50-a-day TradingAgents cap across all AI workflows
+# (scripts/ai-spend.ts; $50 here + $50 in betting-desk = $100 a day combined): the run checks the
+# cap first and logs what xAI says it cost.
 
 on:
   schedule:

@@ -21,7 +21,8 @@ is a separate program you start yourself, on the computer where TWS runs.
 
 **No computer to leave on?** [CLOUD.md](CLOUD.md) runs IB Gateway and the bridge on a small cloud server
 every weekday by itself: it downloads the morning scan's encrypted ledger from GitHub, trades, and reports
-to a Telegram bot that also takes `/status`, `/stop`, `/resume` and `/flatten` from your phone.
+to a Telegram bot that also takes `/status`, `/stop`, `/resume` and `/flatten` from your phone. The desk's own
+Kill switch button stops it too, within about a minute in market hours.
 
 ## Set up (about 20 minutes, once)
 

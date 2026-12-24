@@ -57,8 +57,11 @@ def _tickets(settings, session):
     return [t for t in tickets if t.alert_id in known], problems
 
 
-def _kill(settings) -> bool:
-    return desk_kill_switch(settings.path("desk_db")) or (settings.root / "STOP").exists()
+def _kill(settings, phone=None) -> bool:
+    """The kill switch, read again on every pass: a Kill tap seen on GitHub (phone_kill.py, asked first so it
+    can turn STOP on), the desk's kill switch or drawdown halt in its ledger, or a file named STOP."""
+    tapped = phone.check() if phone is not None else False
+    return tapped or desk_kill_switch(settings.path("desk_db")) or (settings.root / "STOP").exists()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,6 +200,12 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_REFUSED
     notify = telegram(env) if settings["telegram"] and args.send else (lambda _t: None)
     alert = Alerts(notify, f"[{settings['mode'].upper()} IBKR]")
+    from .phone_kill import from_env as phone_kill_from_env
+
+    def today() -> str:
+        return datetime.now(timezone.utc).astimezone(NY).date().isoformat()
+
+    phone_kill = phone_kill_from_env(env, settings.root, today, lambda t: alert.notify(f"{alert.prefix} {t}"))
     try:
         if args.command == "check":
             print(f"Account {account}: allowed in {settings['mode']} mode.")
@@ -204,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {k}: {v}")
             print("Positions: " + (", ".join(broker.positions_text(account)) or "none"))
             print("Open orders: " + (", ".join(broker.open_orders_text()) or "none"))
-            print(f"Kill switch: {'ON' if _kill(settings) else 'off'}. Tickets for {session}: {len(tickets)}.")
+            print(f"Kill switch: {'ON' if _kill(settings, phone_kill) else 'off'}. Tickets for {session}: {len(tickets)}.")
             return 0
 
         if args.command == "flatten":
@@ -217,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
             return [] if args.manage_only else _tickets(settings, session)[0]
 
         day = Day(broker, state, settings, account, session, tickets, args.send, notify, alert,
-                  kill=lambda: _kill(settings), load_tickets=load, every=args.every)
+                  kill=lambda: _kill(settings, phone_kill), load_tickets=load, every=args.every)
         day.hold = startup_check(broker, state, settings, account, session, tickets, send=args.send, notify=notify)
         if args.manage_only:
             day.hold = day.hold or "no morning ledger today: only trades left from earlier days are managed"

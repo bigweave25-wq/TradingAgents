@@ -76,7 +76,8 @@ for (const [path, limit] of Object.entries(LIMITS)) {
 }
 
 test("the limits kept in code hold too", () => {
-  assert.equal(DAILY_CAP_USD, 100, "all AI workflows together, a day");
+  // TradingAgents' half of the $100-a-day cap: $50 here + $50 in betting-desk = $100 a day combined.
+  assert.equal(DAILY_CAP_USD, 50, "all TradingAgents AI workflows together, a day");
   assert.equal(DEFAULT_EXECUTION.gateTrades, 50, "the money gate when desk.json doesn't say");
   assert.equal(FREEZE_DEFAULT_DAYS, 20);
   // The one alert past the daily 5 needs 20 graded trades averaging +0.3R.

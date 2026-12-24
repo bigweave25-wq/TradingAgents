@@ -91,6 +91,70 @@ test("quick taps: each tap from your chat is answered once, and left in the queu
   assert.equal(types, JSON.stringify(["message", "callback_query"]));
 });
 
+test("quick taps: the first Kill tap from your chat is answered, handed on once, and the loop ends", async () => {
+  const tg = fakeTelegram();
+  tg.push(tap(102, "kill", 999)); // a stranger's Kill: never handed on
+  tg.push(tap(100, "take"));
+  tg.push(tap(101, "kill"));
+  tg.push(tap(103, "pass"));
+  const c = clock(50);
+  let kills = 0;
+  const answered = await answerTapsQuickly({ bot: tg.bot, chatId: ME, ...c, stopAtKill: () => kills++ });
+  assert.equal(kills, 1);
+  assert.equal(answered, 2, "Paper trade it and the Kill are answered; it stops before the Pass");
+  const answers = tg.calls.filter((x) => x.method === "answerCallbackQuery");
+  assert.deepEqual(
+    answers.map((a) => a.params.get("text")),
+    [QUICK_REPLIES.take, QUICK_REPLIES.kill],
+  );
+  assert.equal(
+    tg.calls.filter((x) => x.method === "getUpdates").length,
+    1,
+    "stopped at once, on the first look",
+  );
+  assert.equal(tg.queued(), 4, "still left for the desk, which turns its own kill switch on");
+});
+
+test("quick taps: a typed /kill from your chat is handed on too; a stranger's is not", async () => {
+  const msg = (text: string, chatId = Number(ME)): TgUpdate => ({
+    update_id: updateId++,
+    message: { message_id: updateId, chat: { id: chatId, type: "private" }, text },
+  });
+  const stranger = fakeTelegram();
+  stranger.push(msg("/kill", 999));
+  stranger.push(msg("/killall"));
+  let kills = 0;
+  await answerTapsQuickly({ bot: stranger.bot, chatId: ME, ...clock(3), stopAtKill: () => kills++ });
+  assert.equal(kills, 0);
+  const mine = fakeTelegram();
+  mine.push(msg("/kill@desk_bot"));
+  await answerTapsQuickly({ bot: mine.bot, chatId: ME, ...clock(50), stopAtKill: () => kills++ });
+  assert.equal(kills, 1);
+  assert.equal(mine.calls.filter((x) => x.method === "getUpdates").length, 1);
+});
+
+test("quick taps: a Kill handed on already is only answered; the next new one is handed on", async () => {
+  const tg = fakeTelegram();
+  const first = tap(100, "kill");
+  tg.push(first);
+  const handed = new Set<string>([first.callback_query?.id ?? ""]);
+  const keys: string[] = [];
+  await answerTapsQuickly({ bot: tg.bot, chatId: ME, ...clock(3), handed, stopAtKill: (k) => keys.push(k) });
+  assert.equal(keys.length, 0, "still in the queue, but handed on before");
+  const second = tap(101, "kill");
+  tg.push(second);
+  await answerTapsQuickly({ bot: tg.bot, chatId: ME, ...clock(50), handed, stopAtKill: (k) => keys.push(k) });
+  assert.deepEqual(keys, [second.callback_query?.id]);
+});
+
+test("quick taps: without stopAtKill a Kill tap is only answered, and the loop runs on", async () => {
+  const tg = fakeTelegram();
+  tg.push(tap(100, "kill"));
+  const answered = await answerTapsQuickly({ bot: tg.bot, chatId: ME, ...clock(3) });
+  assert.equal(answered, 1);
+  assert.ok(tg.calls.filter((x) => x.method === "getUpdates").length > 1);
+});
+
 test("quick taps: the replies promise nothing the desk doesn't do and never mention an order placed", () => {
   for (const text of Object.values(QUICK_REPLIES)) {
     assert.ok(text.length <= 200, "Telegram shows at most 200 characters");

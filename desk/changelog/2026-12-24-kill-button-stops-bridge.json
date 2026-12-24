@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-24",
+  "change": "added",
+  "what": "The Telegram Kill switch button (or /kill) now stops the IBKR bridge on its server too, within about a minute in market hours. The tap-answer job uploads a small bridge-kill artifact (up to three Kills a shift; the third holds for the rest of the day), and the bridge checks for one before every pass, turning its own kill switch on (unfilled entries cancelled, nothing new sent, stops and targets stay at IBKR). /resume to the bridge bot restarts it. If GitHub can't be asked for 3 passes in a row, the bridge counts the kill switch as on. Paper only; desk.yml, the paper-only defaults and the order blocks are unchanged.",
+  "why": "The server's bridge only downloads the morning ledger, so a Kill tapped later in the day never reached it, and the reply had to ask for a separate /stop to the bridge bot."
+}

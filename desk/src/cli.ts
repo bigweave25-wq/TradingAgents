@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { chiefHealth, healthLine, noteDataOutage, sendWarnings } from "./agents/chief.ts";
 import { lastMoonshots, moonshotRecipe, scoutMoonshots } from "./agents/moonshot.ts";
@@ -276,6 +276,9 @@ Phone alerts (Telegram):
   telegram check     log the taps waiting now, once (for a schedule instead of listen)
   telegram quick     answer taps within seconds for --minutes (default 350) without logging them;
                      the desk's next run logs them (the "Tap answers" workflow runs this)
+                     --kill-flag <file>: at the first Kill tap or /kill, write <file> and stop, so
+                     the workflow can hand it to the IBKR bridge; --kill-seen <file> lists the Kills
+                     handed on already (one per line), and each new one is added to it
 Dashboard:
   dashboard   write the public dashboard page (--out <dir>, default desk/data/site)
 Safety:
@@ -322,6 +325,8 @@ async function main(): Promise<number> {
       force: { type: "boolean" },
       halt: { type: "boolean" },
       minutes: { type: "string" },
+      "kill-flag": { type: "string" },
+      "kill-seen": { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -332,7 +337,8 @@ async function main(): Promise<number> {
   }
   if (command === "telegram" && positionals[1] === "chat-id")
     return telegramChatIdCommand(values.send ?? false);
-  if (command === "telegram" && positionals[1] === "quick") return quickTaps(values.minutes);
+  if (command === "telegram" && positionals[1] === "quick")
+    return quickTaps(values.minutes, values["kill-flag"], values["kill-seen"]);
   // On GitHub Actions a scan that can't reach the phone must fail, not run green and silent.
   const unset = phoneSetupMissing(command);
   if (unset) {
@@ -2175,7 +2181,7 @@ function botOrExplain(): Telegram {
 }
 
 /** Answers taps fast for a while, with no ledger: see notify/quickTaps.ts. */
-async function quickTaps(minutes: string | undefined): Promise<number> {
+async function quickTaps(minutes: string | undefined, killFlag?: string, killSeen?: string): Promise<number> {
   const bot = botOrExplain();
   const chatId = telegramChatId();
   if (!chatId)
@@ -2185,9 +2191,28 @@ async function quickTaps(minutes: string | undefined): Promise<number> {
     throw new ConfigError("--minutes must be between 1 and 355 (a GitHub job stops at 6 hours).");
   const until = new Date(Date.now() + span * 60_000);
   console.log(`Answering taps within seconds until ${until.toISOString().slice(11, 16)} UTC.`);
-  const answered = await answerTapsQuickly({ bot, chatId, until });
+  let killed = false;
+  const handed = new Set(
+    killSeen && existsSync(killSeen) ? readFileSync(killSeen, "utf8").split("\n").filter(Boolean) : [],
+  );
+  const stopAtKill = killFlag
+    ? (key: string) => {
+        mkdirSync(dirname(killFlag), { recursive: true });
+        writeFileSync(killFlag, `${JSON.stringify({ kill: true, at: new Date().toISOString() })}\n`);
+        if (killSeen) appendFileSync(killSeen, `${key}\n`);
+        killed = true;
+      }
+    : undefined;
+  const answered = await answerTapsQuickly({
+    bot,
+    chatId,
+    until,
+    handed,
+    ...(stopAtKill && { stopAtKill }),
+  });
   // Actions logs are public: a count, nothing about which alerts.
   console.log(`Answered ${answered} taps. The desk's runs log them.`);
+  if (killed) console.log(`Kill switch tapped: wrote ${killFlag} for the IBKR bridge.`);
   return 0;
 }
 
