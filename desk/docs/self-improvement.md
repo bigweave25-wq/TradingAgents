@@ -96,6 +96,15 @@ the stop overnight included. Each Saturday the desk sends a board of forward res
 Swing holds don't send alerts yet: a multi-day ticket also needs overnight risk limits in the Risk Desk.
 That's the next step once a hold length shows a real edge on 30 or more trades.
 
+## Forward tests
+
+The research found a few filters that looked good on old data (trend and relative strength against SPY).
+Old data is where luck is easiest to mistake for an edge, so each filter is written down with the day it
+starts counting and checked only on the desk's own new graded ideas: the ideas it keeps against the ones
+it would drop, month by month, with the same kind of minimums and t as the same-days test. A volume filter
+the research found useless runs beside them as a check that the test doesn't find noise. Nothing is
+switched on by it; a filter that proves itself becomes a change for the owner to approve.
+
 ## What would make it better next
 
 - More trades: the gate and every test get stronger with sample size.

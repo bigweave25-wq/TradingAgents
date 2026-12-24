@@ -811,6 +811,31 @@ toward the overall record, wins must hold out of sample, and every comparison is
   look (enough pairs and months) uses up the window whatever it finds, so a challenger can't win by being
   looked at every week until a lucky one. The new champion still starts on probation.
 
+## Forward tests (in shadow)
+
+Filters the desk's research found promising on old data, checked on the desk's own new graded ideas,
+which none of them was chosen from (`src/lab/experiments.ts`, in the Saturday `weekly` job). Each filter
+is written down with the first signal day it counts (Dec 16, 2026, when the ledger started fresh).
+
+- `trend-200d`: keeps an idea when the stock closed on the trade's side of its own 200-day average.
+- `rs-spy-63d`: when the stock beat SPY over the last 63 sessions (a short: lagged it).
+- `spy-50d`: when SPY closed on the trade's side of its 50-day average.
+- `volume-1p5x`: when the signal day traded 1.5x its 50-day volume. The research found no edge here, so
+  it is a check that the test finds nothing.
+
+- **Tagging.** Each graded, filled stock idea is tagged once, from that stock's and SPY's daily bars up to
+  its signal day, never a bar after it; with too few bars, or none on that day, the tag is "can't tell" and
+  the idea is left out. At most 150 stocks are fetched a run; the rest wait for the next one. Crypto and
+  futures stand-ins are left out.
+- **The verdict.** The ideas a filter keeps are set beside the ones it would drop, month by month (ideas in
+  one month move together, so each month counts once). A filter needs 30 ideas a side over 4+ months, a t
+  on the monthly gaps past Student's t at 5% two-sided split across every filter, and an older and newer
+  half of the months that agree. Short of that it says "too few yet" or "no clear difference".
+- **Shadow, always.** Each Saturday the weekly report has a FORWARD TESTS block, one line a filter, and a
+  changed verdict goes in the learning log. A filter that proves itself is reported as worth switching on;
+  switching it on is a code change for you to approve. A test checks that nothing in the trade paths reads
+  this file. Quality and big-fund (13F) filters need SEC data on every stock and come later.
+
 ## The scoreboard (in shadow)
 
 A ranking of how much **evidence** each strategy has, not how much it made. It runs in the Saturday

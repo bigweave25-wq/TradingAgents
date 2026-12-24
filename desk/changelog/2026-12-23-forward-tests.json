@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-23",
+  "change": "added",
+  "what": "Forward tests, in shadow: four filters from the desk's research (the stock on the trade's side of its 200-day average, beating SPY over 63 sessions, SPY on the trade's side of its 50-day, and a 1.5x volume day as a check that finds nothing) are tagged on every new graded stock idea from its bars up to the signal day, and each Saturday the ideas each filter keeps are set beside the ones it would drop, month by month. A filter gets a verdict only with 30 ideas a side over 4 months, a monthly t past Student's t at 5% split across the four, and halves that agree. Verdict changes go in the learning log. Nothing is switched on by it.",
+  "why": "The research found these filters on old data, where a good-looking result is easy to find by luck. The desk's own new ideas are data none of them was chosen from, so they are the honest test, and the desk had no way to run it."
+}
