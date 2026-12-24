@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-24",
+  "change": "changed",
+  "what": "The daily AI spend cap across all TradingAgents AI workflows goes from $100 to $50 (DAILY_CAP_USD in scripts/ai-spend.ts). The desk's own $20 is still counted in full, and a spend log that can't be read still pauses AI runs.",
+  "why": "The $100-a-day combined cap is now split 50/50 with betting-desk: $50 a day here + $50 a day there = $100 a day in all."
+}

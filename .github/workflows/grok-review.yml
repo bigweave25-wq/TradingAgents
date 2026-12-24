@@ -10,7 +10,8 @@ name: Grok review
 #
 # Cost: at most 120,000 characters of diff and 1,500 output tokens a review, so a few cents each. Every
 # run writes what xAI says it cost to the run summary and to the daily AI spend log. Before asking Grok,
-# the run checks the $100-a-day cap across all AI workflows (scripts/ai-spend.ts, AI_TEAM.md section 2);
+# the run checks the $50-a-day TradingAgents cap across all AI workflows (scripts/ai-spend.ts, AI_TEAM.md
+# section 2; $50 here + $50 in betting-desk = $100 a day combined);
 # once it is reached, reviews pause until midnight UTC and one Telegram alert goes out.
 #
 # Safety: the reviewer always runs from main, never from the pull request's own code, so a pull request
@@ -90,7 +91,7 @@ jobs:
             echo "ready=yes"
           } >> "$GITHUB_OUTPUT"
 
-      # The $100-a-day cap. A review costs a few cents; 0.25 is the most one can cost.
+      # The $50-a-day cap. A review costs a few cents; 0.25 is the most one can cost.
       - name: Check the daily AI cap
         id: cap
         if: steps.pr.outputs.ready == 'yes'

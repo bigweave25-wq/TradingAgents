@@ -21,19 +21,20 @@ const entry = (usd: number, workflow = "grok-review"): Entry => ({
   at: "2026-12-18T00:00:00Z",
 });
 
-test("the cap is $100 a day, with the desk's own $20 always counted", () => {
-  assert.equal(DAILY_CAP_USD, 100);
+// TradingAgents' half of the $100-a-day combined cap: $50 here + $50 in betting-desk = $100 a day.
+test("the cap is $50 a day, with the desk's own $20 always counted", () => {
+  assert.equal(DAILY_CAP_USD, 50);
   assert.equal(DESK_RESERVE_USD, 20);
   const fresh = decide([], 0.25);
   assert.equal(fresh.allowed, true);
   assert.equal(fresh.total, 20.25);
 });
 
-test("a run that would pass $100 is paused; one that lands exactly on it is not", () => {
-  assert.equal(decide([entry(76.75)], 3).allowed, true, "76.75 + 20 + 3 = 99.75");
-  assert.equal(decide([entry(77)], 3).allowed, true, "exactly 100");
-  const over = decide([entry(70), entry(7.5, "overseer")], 3);
-  assert.equal(over.allowed, false, "77.50 + 20 + 3 = 100.50");
+test("a run that would pass $50 is paused; one that lands exactly on it is not", () => {
+  assert.equal(decide([entry(26.75)], 3).allowed, true, "26.75 + 20 + 3 = 49.75");
+  assert.equal(decide([entry(27)], 3).allowed, true, "exactly 50");
+  const over = decide([entry(20), entry(7.5, "overseer")], 3);
+  assert.equal(over.allowed, false, "27.50 + 20 + 3 = 50.50");
   assert.match(over.message, /paused until midnight UTC/);
   assert.match(alertText(over, "overseer"), /^AI CAP: overseer was paused/);
 });
