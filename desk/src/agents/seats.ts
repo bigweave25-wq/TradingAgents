@@ -405,7 +405,8 @@ export class AiDesk {
   async write(seat: SeatName, system: string, prompt: string, maxTokens = 3_000): Promise<string | null> {
     if (!this.allowed(seat)) return null;
     try {
-      const response = await this.keeping(seat, this.client())({
+      const create = this.keeping(seat, this.client());
+      const response = await create({
         model: this.settings.model,
         max_tokens: maxTokens,
         system: `${system}\n\n${HOUSE_RULE}`,
