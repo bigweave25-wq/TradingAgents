@@ -326,7 +326,8 @@ test("every run settles paper tickets at the harsh costs, the morning scan's and
   const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
   assert.doesNotMatch(cli, /paperAdapter\(config\)/, "no paper engine at base costs");
   assert.doesNotMatch(cli, /PaperAdapter\.fromConfig/);
-  assert.equal((cli.match(/paperAdapter\(config, ledger\)/g) ?? []).length, 3, "scan, intraday and review");
+  assert.equal((cli.match(/ paperAdapter\(config, ledger\)/g) ?? []).length, 2, "scan and intraday");
+  assert.equal((cli.match(/harshPaperAdapter\(config, ledger, minutes\)/g) ?? []).length, 1, "review");
 });
 
 test("each alert files a paper ticket, shown on the alert, and the next scan scores it", async () => {

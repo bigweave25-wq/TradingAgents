@@ -44,6 +44,9 @@ import {
   alpacaMinutes,
   alpacaPreMarket,
   alpacaSnapshots,
+  type MinuteBarsProvider,
+  patient,
+  remembered,
 } from "./data/alpaca.ts";
 import { alpacaDaily, type BatchDailyBars, historyStart, withFallback } from "./data/alpacaDaily.ts";
 import { avBudgetNote, budgeted } from "./data/avBudget.ts";
@@ -151,7 +154,16 @@ import {
   type Trigger,
   triggerLine,
 } from "./flow/trigger.ts";
-import { dropTightStops, openR, saveWait, waitLine, waitR, waitRecord } from "./flow/waitOpen.ts";
+import {
+  dropTightStops,
+  missedWaits,
+  openR,
+  saveMissedWaits,
+  saveWait,
+  waitLine,
+  waitR,
+  waitRecord,
+} from "./flow/waitOpen.ts";
 import { washSaleHit, washSaleLine } from "./flow/washSale.ts";
 import { isQuietTime, quietPings, takeQuietPings } from "./flow/watchList.ts";
 import { autopsy, autopsyLine } from "./lab/autopsy.ts";
@@ -2359,16 +2371,10 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
   await logTaps(desk);
   const runId = ledger.startRun("review");
   const keys = alpacaKeys();
-  const result = await review(
-    ledger,
-    config,
-    data().provider,
-    new Date(),
-    keys ? alpacaMinutes(keys) : null,
-    holdsOf(recipes),
-  );
+  const minutes = keys ? remembered(alpacaMinutes(keys, patient())) : null;
+  const result = await review(ledger, config, data().provider, new Date(), minutes, holdsOf(recipes));
   for (const e of result.skipped) console.error(`  data: ${e}`);
-  const execution = await settleTickets(ledger, paperAdapter(config, ledger), data().provider);
+  const execution = await settleTickets(ledger, harshPaperAdapter(config, ledger, minutes), data().provider);
   for (const e of execution.skipped) if (!result.skipped.includes(e)) console.error(`  data: ${e}`);
   if (result.graded.length === 0 && execution.settled.length === 0) console.log("Nothing new to grade.");
   saveGateVerdicts(ledger, config, await spyBars(config));
@@ -2410,7 +2416,7 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
   if (report) evening.add(report.text);
   const freeze = freezeStatus(config, ledger.recentRuns(5000));
   if (freeze) evening.add(freezeLine(freeze));
-  const wait = await waitOpenTest(ledger, config, recipes, result.graded, keys);
+  const wait = await waitOpenTest(ledger, config, recipes, result.graded, minutes);
   if (wait) evening.add(html(wait));
   for (const { g, text } of followUps) {
     console.log(text.split("\n")[0]);
@@ -2458,26 +2464,32 @@ async function runReview(ledger: Ledger, config: DeskConfig, recipes: Recipe[]):
 
 /**
  * The wait-for-8:05 test (flow/waitOpen.ts): each day trade graded today, graded again with no entry
- * before 10:05 New York. Shadow only. Returns the running comparison line, or null.
+ * before 10:05 New York. A trade whose minute prices can't be read is tried again on later evenings.
+ * Shadow only. Returns the running comparison line, or null.
  */
 async function waitOpenTest(
   ledger: Ledger,
   config: DeskConfig,
   recipes: Recipe[],
   graded: readonly { proposal: ProposalRow; worst: Outcome }[],
-  keys: AlpacaKeys | null,
+  minutes: MinuteBarsProvider | null,
 ): Promise<string | null> {
   const dropped = dropTightStops(ledger, config.risk.minStopPct);
   if (dropped) console.log(`Wait test: dropped ${dropped} cash-fund trades with a stop only cents away.`);
-  if (!keys) return null;
+  if (!minutes) return null;
   const holdOf = holdsOf(recipes);
-  const minutes = alpacaMinutes(keys);
-  for (const { proposal: p, worst } of graded) {
+  const owed = missedWaits(ledger);
+  const today = new Set(graded.map((g) => g.proposal.id));
+  const again = Object.keys(owed).length
+    ? ledger.graded().filter((g) => g.proposal.id in owed && !today.has(g.proposal.id))
+    : [];
+  const missed: Record<string, string> = {};
+  for (const { proposal: p, worst } of [...again, ...graded]) {
     if (!(spottedIntraday(p.id) || holdOf(p.recipeId) === 1)) continue;
     // A stop only cents away (a cash-like fund) makes the cost alone several R: it says nothing about waiting.
     if (stopTooTight(p.side === "long" ? p.entryHigh : p.entryLow, p.stop, config.risk.minStopPct)) continue;
+    const session = worst.tradeDate;
     try {
-      const session = worst.tradeDate;
       const from = spottedIntraday(p.id) ? new Date(p.createdAt).getTime() : 0;
       const bars = (await minutes.minuteBars(p.symbol, session)).filter(
         (m) => new Date(m.t).getTime() >= from,
@@ -2488,9 +2500,14 @@ async function waitOpenTest(
       const deskR = spottedIntraday(p.id) ? worst.r : openR(p.id, p, bars, session, outBy, config.costs);
       saveWait(ledger, p.id, deskR, waitR(p.id, p, bars, session, outBy, config.costs));
     } catch (error) {
+      missed[p.id] = session;
       console.error(`  wait test: ${(error as Error).message}`);
     }
   }
+  saveMissedWaits(ledger, missed);
+  const waiting = Object.keys(missed).length;
+  if (waiting)
+    console.log(`Wait test: ${waiting} trades had no prices tonight and are tried again tomorrow.`);
   const line = waitLine(waitRecord(ledger));
   if (line) console.log(line);
   return line;

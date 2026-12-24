@@ -1,5 +1,5 @@
 import { zonedInstant } from "../core/calendar.ts";
-import { dataFetch, GuardError } from "../core/guard.ts";
+import { DataStalledError, dataFetch, GuardError } from "../core/guard.ts";
 import type { MinuteBar } from "../engine/gradeMinutes.ts";
 import { DataError } from "./provider.ts";
 
@@ -30,6 +30,61 @@ async function reach(
     if (error instanceof DataError || error instanceof GuardError) throw error;
     throw new DataError(`Alpaca unreachable for ${what}: ${(error as Error).message}`);
   }
+}
+
+/** How long one `patient` caller waits in all before it takes the next refusal as the answer. */
+const PATIENCE_MS = 5 * 60_000;
+
+/**
+ * `get` that waits out a busy minute instead of giving up. The free plan allows 200 calls a minute and
+ * answers 429 past that, and an evening's grading asks for far more. Only for runs after the close: a live
+ * scan would rather miss a price than wait for one. A guard refusal is never retried.
+ */
+export function patient(
+  get: typeof dataFetch = dataFetch,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): typeof dataFetch {
+  let left = PATIENCE_MS;
+  return async (url, headers) => {
+    for (let attempt = 0; ; attempt++) {
+      let res: Response | null = null;
+      let failure: unknown;
+      try {
+        res = await get(url, headers);
+        if (res.status !== 429 && res.status < 500) return res;
+      } catch (error) {
+        if (error instanceof GuardError || error instanceof DataStalledError) throw error;
+        failure = error;
+      }
+      const asked = Number(res?.headers.get("Retry-After"));
+      const wait = Number.isFinite(asked) && asked > 0 ? asked * 1000 : 4000 * 2 ** attempt;
+      if (attempt >= 4 || wait > left) {
+        if (res) return res;
+        throw failure;
+      }
+      left -= wait;
+      await sleep(wait);
+    }
+  };
+}
+
+/**
+ * Minute bars that are asked for once: grading, the paper tickets and the wait test read the same
+ * finished sessions. An empty answer is asked for again, as the bars may still be on their way.
+ */
+export function remembered(source: MinuteBarsProvider): MinuteBarsProvider {
+  const seen = new Map<string, MinuteBar[]>();
+  return {
+    name: source.name,
+    async minuteBars(symbol, date) {
+      const key = `${symbol} ${date}`;
+      const known = seen.get(key);
+      if (known) return known;
+      const bars = await source.minuteBars(symbol, date);
+      if (bars.length) seen.set(key, bars);
+      return bars;
+    },
+  };
 }
 
 /** The free market-data keys, when both are set. They read prices only; they cannot trade. */

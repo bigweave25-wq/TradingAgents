@@ -93,6 +93,27 @@ export function saveWait(ledger: Ledger, id: string, deskR: number, wait: number
   ledger.setState(KEY, JSON.stringify({ trades: Object.fromEntries(kept) }));
 }
 
+const MISSED_KEY = "waitopen:missed";
+/** How many days a trade without prices is tried again before the test goes on without it. */
+const MISSED_DAYS = 7;
+
+/** Trades still owed to the test because their minute prices couldn't be read: id to session. */
+export function missedWaits(ledger: Ledger): Record<string, string> {
+  try {
+    const raw: unknown = JSON.parse(ledger.getState(MISSED_KEY) ?? "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Keeps the trades to try again next evening, dropping those whose session is over a week back. */
+export function saveMissedWaits(ledger: Ledger, missed: Record<string, string>, now = new Date()): void {
+  const oldest = new Date(now.getTime() - MISSED_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const kept = Object.entries(missed).filter(([, session]) => session >= oldest);
+  ledger.setState(MISSED_KEY, JSON.stringify(Object.fromEntries(kept)));
+}
+
 const r2 = (r: number) => `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`;
 
 /** One line comparing the two, or null before there are 5 trades. */
