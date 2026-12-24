@@ -13,13 +13,13 @@
       "fingerprint": "ad37cc28e9e28b56"
     },
     "rico-breakdown-short (rico-breakdown-short@d98b23a0)": {
-      "ideas": 764,
-      "filled": 430,
-      "avgR": -0.105,
-      "totalR": -45.32,
+      "ideas": 595,
+      "filled": 331,
+      "avgR": -0.133,
+      "totalR": -43.99,
       "first": "2023-06-01",
       "last": "2024-12-31",
-      "fingerprint": "3d12a09e219a428d"
+      "fingerprint": "825c588ea6d99f1b"
     },
     "rico-breakout-long-hold2 (rico-breakout-long-hold2@79c0e519)": {
       "ideas": 337,
@@ -49,40 +49,40 @@
       "fingerprint": "29e685dc5d93face"
     },
     "rico-breakout-long-tight (rico-breakout-long-tight@69060aa5)": {
-      "ideas": 263,
+      "ideas": 262,
       "filled": 158,
       "avgR": -0.484,
       "totalR": -76.5,
       "first": "2023-06-05",
       "last": "2024-12-31",
-      "fingerprint": "731e04de13f35853"
+      "fingerprint": "43e5ca8a1c998322"
     },
     "rico-breakout-long (rico-breakout-long@390334d5)": {
-      "ideas": 320,
-      "filled": 175,
-      "avgR": -0.187,
-      "totalR": -32.8,
+      "ideas": 317,
+      "filled": 174,
+      "avgR": -0.191,
+      "totalR": -33.28,
       "first": "2023-06-05",
       "last": "2024-12-31",
-      "fingerprint": "4fc80a17c3de7216"
+      "fingerprint": "984ca910c5689848"
     },
     "rico-open-atr-long (rico-open-atr-long@2f4f277a)": {
-      "ideas": 343,
-      "filled": 343,
-      "avgR": -0.003,
-      "totalR": -1.15,
+      "ideas": 340,
+      "filled": 340,
+      "avgR": -0.007,
+      "totalR": -2.44,
       "first": "2023-06-05",
       "last": "2024-12-31",
-      "fingerprint": "ab54b744674cad0e"
+      "fingerprint": "a1ec24c3f31bf93f"
     },
     "rico-open-atr-short (rico-open-atr-short@b88978e5)": {
-      "ideas": 829,
-      "filled": 829,
-      "avgR": -0.002,
-      "totalR": -2,
+      "ideas": 620,
+      "filled": 620,
+      "avgR": -0.023,
+      "totalR": -14.2,
       "first": "2023-06-01",
       "last": "2024-12-31",
-      "fingerprint": "a445c016feba6dcb"
+      "fingerprint": "33cad7c983219c21"
     }
   }
 }
