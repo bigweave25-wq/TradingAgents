@@ -98,24 +98,47 @@ export function runHealth(ledger: Ledger, now = new Date()): RunHealth[] {
     }
     out.push({ kind: e.kind, label: e.label, last: run?.startedAt ?? null, note: run?.note ?? "", missed });
   }
-  const today = newYorkNow(now).date;
   const run = last.get("intraday");
-  let missed: string | null = null;
-  const start = zonedInstant(today, INTRADAY_WINDOW.from, NY);
-  const end = zonedInstant(today, INTRADAY_WINDOW.to, NY);
-  if (isTradingDay(today) && now >= start && now <= end && born && born < start.toISOString()) {
-    const quietSince = new Date(now.getTime() - INTRADAY_GAP_MINUTES * 60_000).toISOString();
-    if (!run || run.startedAt < quietSince)
-      missed = `the 15-minute scan has been quiet for over ${INTRADAY_GAP_MINUTES} minutes`;
-  }
   out.push({
     kind: "intraday",
     label: "15-minute scan",
     last: run?.startedAt ?? null,
     note: run?.note ?? "",
-    missed,
+    missed: quietScan(ledger, now, born),
   });
   return out;
+}
+
+/**
+ * Whether the 15-minute scan went quiet today, or null. The Chief mostly speaks right after a scan, when
+ * the latest one is always seconds old, so it looks at the wait before that scan as well as the time since.
+ */
+function quietScan(ledger: Ledger, now: Date, born: string | null): string | null {
+  const today = newYorkNow(now).date;
+  const start = zonedInstant(today, INTRADAY_WINDOW.from, NY);
+  const end = zonedInstant(today, INTRADAY_WINDOW.to, NY);
+  if (!isTradingDay(today) || now < start || now > end || !born || born >= start.toISOString()) return null;
+  // The first scan is due as the window opens, so the count starts one normal gap before it.
+  const open = start.getTime() - INTRADAY_GAP_MINUTES * 60_000;
+  const times = ledger
+    .scansSince("intraday", new Date(open).toISOString())
+    .map((t) => new Date(t).getTime())
+    .filter((t) => t <= now.getTime());
+  const [latest = open, before = open] = times;
+  const minutes = (ms: number) => Math.round(ms / 60_000);
+  const clock = (ms: number) =>
+    new Date(ms).toLocaleTimeString("en-US", {
+      timeZone: "America/Denver",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  if (minutes(now.getTime() - latest) > INTRADAY_GAP_MINUTES)
+    return `the 15-minute scan has been quiet for over ${INTRADAY_GAP_MINUTES} minutes`;
+  if (times.length > 0 && minutes(latest - before) > INTRADAY_GAP_MINUTES)
+    return times.length > 1
+      ? `the 15-minute scan was quiet for ${minutes(latest - before)} minutes, from ${clock(before)} to ${clock(latest)} MT`
+      : `the first 15-minute scan of the day only came at ${clock(latest)} MT`;
+  return null;
 }
 
 /** When the desk should next have run: the coming trading day's morning scan, plus its slack. */

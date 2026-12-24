@@ -410,6 +410,17 @@ export class Ledger {
       }));
   }
 
+  /** When each run of one kind that scanned something started, from `since` on, newest first. */
+  scansSince(kind: string, since: string): string[] {
+    return this.db
+      .prepare(
+        `SELECT started_at FROM runs WHERE kind = ? AND started_at >= ? AND note NOT LIKE 'nothing scanned%'
+         ORDER BY started_at DESC`,
+      )
+      .all(kind, since)
+      .map((row) => String(row.started_at));
+  }
+
   firstRunAt(): string | null {
     const row = this.db.prepare("SELECT MIN(started_at) AS first FROM runs").get() as
       | { first: string | null }
