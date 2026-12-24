@@ -13,7 +13,8 @@ import { pathToFileURL } from "node:url";
  * share and the total stays under $100 even on the desk's busiest day.
  *
  * When a run would pass the cap it skips its AI call, and the first such run of the day sends one
- * Telegram alert. The next UTC day starts at $0. Two runs checking at the same moment could each pass
+ * Telegram alert. When the log can't be read the run is paused too: not knowing what was spent is never
+ * taken as nothing spent. The next UTC day starts at $0. Two runs checking at the same moment could each pass
  * and together go over by at most one run's maximum (a few cents for a Grok review, $3 for the overseer).
  *
  *   node scripts/ai-spend.ts check  --workflow grok-review --need 0.25
@@ -81,7 +82,26 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
-/** A fresh clone of the log branch (or a new empty one), authenticated by header, not in the URL. */
+/** git's own exit code when `ls-remote --exit-code` reached the remote and found no such branch. */
+const NO_SUCH_BRANCH = 2;
+
+/** Whether the log branch exists. Throws when the remote can't be asked, after three tries. */
+function branchExists(dir: string): boolean {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      git(dir, "ls-remote", "--exit-code", "--heads", "origin", BRANCH);
+      return true;
+    } catch (error) {
+      if ((error as { status?: number | null }).status === NO_SUCH_BRANCH) return false;
+      if (attempt >= 3) throw new Error("could not reach the ai-spend log after 3 tries");
+    }
+  }
+}
+
+/**
+ * A fresh clone of the log branch, authenticated by header, not in the URL. A new empty log only when the
+ * branch really doesn't exist yet; a download that fails throws instead of looking like a day at $0.
+ */
 function openLog(): string {
   const token = process.env.GH_TOKEN ?? "";
   const repo = process.env.GITHUB_REPOSITORY ?? "";
@@ -98,12 +118,10 @@ function openLog(): string {
   } catch {
     // Already added by an earlier call in this run.
   }
-  try {
+  if (branchExists(dir)) {
     git(dir, "fetch", "-q", "--depth", "1", "origin", BRANCH);
     git(dir, "checkout", "-q", "-B", BRANCH, "FETCH_HEAD");
-  } catch {
-    git(dir, "checkout", "-q", "--orphan", BRANCH);
-  }
+  } else git(dir, "checkout", "-q", "--orphan", BRANCH);
   return dir;
 }
 
@@ -156,7 +174,18 @@ async function main(): Promise<number> {
   const workflow = arg("workflow") ?? "unknown";
   const run = `${process.env.GITHUB_RUN_ID ?? "local"}-${process.env.GITHUB_RUN_ATTEMPT ?? "1"}`;
   const today = dayOf(new Date());
-  const dir = openLog();
+  let dir: string;
+  try {
+    dir = openLog();
+  } catch (error) {
+    if (command !== "check") throw error;
+    // Unknown spending pauses the AI call; the workflow itself goes on without it.
+    output({ allowed: "no" });
+    console.log(
+      `::warning::The AI spend log could not be read, so ${workflow} skips its AI call this time (${(error as Error).message.split("\n")[0]}).`,
+    );
+    return 0;
+  }
   const dayDir = join(dir, "days", today);
 
   if (command === "check") {
