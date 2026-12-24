@@ -542,21 +542,24 @@ test("tap-answer shifts never cancel each other, and a late night shift stops at
       .replace("$(date -u +%H)", h ?? "")
       .replace("$(date -u +%M)", m ?? "")
       .replace("npm run desk -- telegram quick", "echo quick");
-    const r = spawnSync("bash", ["-c", script], { env: { EVENT: event, MINUTES: "350" }, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", script], {
+      env: { EVENT: event, MINUTES: "350", KILL_FLAG: "k", KILL_SEEN: "s" },
+      encoding: "utf8",
+    });
     return r.stdout.trim();
   };
   assert.match(shift("05:41"), /outside the trading day/);
   assert.match(shift("23:10"), /outside the trading day/);
-  assert.equal(shift("12:03"), "quick --minutes 350 --kill-flag");
-  assert.equal(shift("20:00"), "quick --minutes 150 --kill-flag", "stops by 22:30 UTC");
+  assert.equal(shift("12:03"), "quick --minutes 350 --kill-flag k --kill-seen s");
+  assert.equal(shift("20:00"), "quick --minutes 150 --kill-flag k --kill-seen s", "stops by 22:30 UTC");
   assert.equal(
     shift("05:41", "workflow_dispatch"),
-    "quick --minutes 350 --kill-flag",
+    "quick --minutes 350 --kill-flag k --kill-seen s",
     "a shift by hand runs",
   );
 });
 
-test("a Kill tap is handed to the IBKR bridge as the bridge-kill artifact, and taps are still answered after", () => {
+test("Kill taps are handed to the IBKR bridge as bridge-kill artifacts, and taps are still answered after", () => {
   const taps = workflow("taps.yml") as {
     permissions: Record<string, string>;
     jobs: { answer: Job };
@@ -564,23 +567,37 @@ test("a Kill tap is handed to the IBKR bridge as the bridge-kill artifact, and t
   // Uploading an artifact needs no write permission: the job stays read-only.
   assert.deepEqual(taps.permissions, { contents: "read" });
   const steps = taps.jobs.answer.steps;
-  const answer = stepNamed(steps, "Answer taps");
-  assert.equal(answer.id, "answer");
-  assert.equal(answer.env?.KILL_FLAG, `${gh("runner.temp")}/bridge-kill/kill.json`);
-  assert.match(answer.run ?? "", /telegram quick --minutes "\$MINUTES" --kill-flag "\$KILL_FLAG"/);
-  assert.match(answer.run ?? "", /if \[ -f "\$KILL_FLAG" \]; then echo "killed=yes"/);
-  const hand = stepNamed(steps, "Hand the Kill tap to the IBKR bridge");
-  assert.equal(hand.if, "steps.answer.outputs.killed == 'yes'");
-  assert.match(hand.uses ?? "", /^actions\/upload-artifact@[0-9a-f]{40}$/);
-  // The name the bridge looks for (desk/broker/ibkr_bridge/phone_kill.py, ARTIFACT).
-  assert.equal(hand.with?.name, "bridge-kill");
-  assert.equal(hand.with?.path, `${gh("runner.temp")}/bridge-kill`);
+  const temp = gh("runner.temp");
+  // The names the bridge looks for (desk/broker/ibkr_bridge/phone_kill.py, ARTIFACTS).
   const bridge = readFileSync(new URL("desk/broker/ibkr_bridge/phone_kill.py", root), "utf8");
-  assert.match(bridge, /^ARTIFACT = "bridge-kill"$/m);
-  const more = stepNamed(steps, "Keep answering taps");
-  assert.match(more.if ?? "", /steps\.answer\.outputs\.killed == 'yes'/);
-  assert.match(more.run ?? "", /telegram quick --minutes "\$left"$/m);
-  assert.doesNotMatch(more.run ?? "", /kill-flag/, "one Kill a shift is handed on");
+  assert.match(bridge, /^ARTIFACTS = \("bridge-kill", "bridge-kill-2", "bridge-kill-3"\)$/m);
+  const chain: [string, string, string][] = [
+    ["answer", "Hand the Kill tap to the IBKR bridge", "bridge-kill"],
+    ["answer2", "Hand the second Kill tap to the IBKR bridge", "bridge-kill-2"],
+    ["answer3", "Hand the third Kill tap to the IBKR bridge", "bridge-kill-3"],
+  ];
+  for (const [id, handName, artifact] of chain) {
+    const answer = stepNamed(steps, id);
+    assert.equal(answer.env?.KILL_FLAG, `${temp}/${artifact}/kill.json`, id);
+    // One file of Kills already handed on: a Kill stays in Telegram's queue until the desk's next run.
+    assert.equal(answer.env?.KILL_SEEN, `${temp}/kill-seen`, id);
+    assert.match(answer.run ?? "", /--kill-flag "\$KILL_FLAG" --kill-seen "\$KILL_SEEN"/, id);
+    assert.match(answer.run ?? "", /if \[ -f "\$KILL_FLAG" \]; then echo "killed=yes"/, id);
+    const hand = stepNamed(steps, handName);
+    assert.equal(hand.if, `steps.${id}.outputs.killed == 'yes'`);
+    assert.match(hand.uses ?? "", /^actions\/upload-artifact@[0-9a-f]{40}$/);
+    assert.equal(hand.with?.name, artifact);
+    assert.equal(hand.with?.path, `${temp}/${artifact}`);
+    assert.ok(steps.indexOf(hand) === steps.indexOf(answer) + 1, `${artifact} is uploaded right after`);
+  }
+  for (const id of ["answer2", "answer3", "answer4"])
+    assert.match(
+      stepNamed(steps, id).if ?? "",
+      /^!cancelled\(\) && steps\.answer\d?\.outputs\.killed == 'yes'$/,
+    );
+  const last = stepNamed(steps, "answer4");
+  assert.match(last.run ?? "", /telegram quick --minutes "\$left"$/m);
+  assert.doesNotMatch(last.run ?? "", /kill-flag/, "after three, taps are only answered");
 });
 
 test("intraday-research.yml: by hand only, read-only, the data keys in one step, nothing kept, nothing traded", () => {

@@ -209,8 +209,8 @@ as soon as it sees the tap, and before every pass the bridge asks GitHub for tod
 with the same read-only `GITHUB_TOKEN` it uses for the morning pull (`ibkr_bridge/phone_kill.py`). A new one
 turns the bridge's own kill switch on, exactly like `/stop`; `/resume` to the bridge bot turns it off, and the
 same tap is never applied twice. If GitHub can't be asked for 3 passes in a row, the bridge counts its kill
-switch as on until it can ask again. One Kill a shift is handed on, so after a bridge `/resume`, use `/stop` to
-stop it again that shift. Outside market hours (or with `npm run desk -- kill`), the desk's own kill switch and
+switch as on until it can ask again. Up to three Kills a shift are handed on (`bridge-kill`, `bridge-kill-2`,
+`bridge-kill-3`), so a Kill after a bridge `/resume` stops it again; past three in one shift, use `/stop`. Outside market hours (or with `npm run desk -- kill`), the desk's own kill switch and
 its drawdown halt reach the bridge in the next morning's ledger.
 
 If the morning scan fails or is late past 9:25, the bridge sends no new trades that day and tells you why.

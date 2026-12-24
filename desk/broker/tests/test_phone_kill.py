@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE.parent))
 from fakes import FakeBroker  # noqa: E402
 from ibkr_bridge.__main__ import _kill  # noqa: E402
 from ibkr_bridge.cycle import Alerts  # noqa: E402
-from ibkr_bridge.phone_kill import ARTIFACT, FAIL_CLOSED_AFTER, SEEN_FILE, PhoneKill, from_env  # noqa: E402
+from ibkr_bridge.phone_kill import ARTIFACTS, FAIL_CLOSED_AFTER, SEEN_FILE, PhoneKill, from_env  # noqa: E402
 from ibkr_bridge.pull import PullError  # noqa: E402
 from ibkr_bridge.runner import Day  # noqa: E402
 from ibkr_bridge.state import State  # noqa: E402
@@ -26,8 +26,8 @@ REPO_ID = 7
 
 
 def artifact(id_: int, created: str = "2026-12-16T15:02:00Z", branch: str = "main", head_repo: int = REPO_ID,
-             expired: bool = False) -> dict:
-    return {"id": id_, "name": ARTIFACT, "created_at": created, "expired": expired,
+             expired: bool = False, name: str = ARTIFACTS[0]) -> dict:
+    return {"id": id_, "name": name, "created_at": created, "expired": expired,
             "workflow_run": {"head_branch": branch, "repository_id": REPO_ID, "head_repository_id": head_repo}}
 
 
@@ -43,7 +43,8 @@ class FakeGitHub:
         self.urls.append(url)
         if self.down:
             raise PullError("could not reach GitHub (timed out)")
-        return json.dumps({"artifacts": self.artifacts}).encode()
+        name = url.split("name=")[1].split("&")[0]
+        return json.dumps({"artifacts": [a for a in self.artifacts if a["name"] == name]}).encode()
 
 
 def phone(root: Path, gh: FakeGitHub, sent: list | None = None) -> PhoneKill:
@@ -60,7 +61,23 @@ def test_a_kill_tap_turns_the_bridges_kill_switch_on_and_is_applied_once(tmp_pat
     assert (tmp_path / "STOP").exists()
     assert (tmp_path / SEEN_FILE).read_text().split() == ["11"]
     assert p.check() is False, "the same tap is not news; STOP keeps the switch on"
-    assert gh.urls[0] == f"https://api.github.com/repos/{REPO}/actions/artifacts?name={ARTIFACT}&per_page=30"
+    assert gh.urls[:3] == [f"https://api.github.com/repos/{REPO}/actions/artifacts?name={n}&per_page=30"
+                           for n in ("bridge-kill", "bridge-kill-2", "bridge-kill-3")]
+
+
+def test_a_second_and_third_kill_in_one_shift_stop_it_again_after_each_resume(settings):
+    gh = FakeGitHub()
+    p = phone(settings.root, gh)
+    gh.artifacts = [artifact(11)]
+    assert _kill(settings, p) is True
+    (settings.root / "STOP").unlink()
+    assert _kill(settings, p) is False
+    gh.artifacts.append(artifact(12, "2026-12-16T16:00:00Z", name="bridge-kill-2"))
+    assert _kill(settings, p) is True
+    (settings.root / "STOP").unlink()
+    assert _kill(settings, p) is False
+    gh.artifacts.append(artifact(13, "2026-12-16T17:00:00Z", name="bridge-kill-3"))
+    assert _kill(settings, p) is True
 
 
 def test_resume_on_the_bridge_bot_is_not_undone_by_the_same_tap_but_a_new_tap_stops_it_again(settings):

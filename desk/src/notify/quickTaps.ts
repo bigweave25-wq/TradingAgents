@@ -4,9 +4,9 @@
 // each one and logs it as before (handleUpdates in buttons.ts). Nothing here can trade.
 //
 // It is also how a Kill switch tap reaches the IBKR bridge on a server, which only downloads the morning
-// ledger: with `stopAtKill`, the first Kill tap (or /kill) from your chat ends the loop, and the workflow
-// uploads the `bridge-kill` artifact that the bridge checks before every pass (desk/broker/ibkr_bridge/
-// phone_kill.py). It has no ledger, so a Kill tap on the test alert stops the bridge too: the safe side.
+// ledger: with `stopAtKill`, the first Kill tap (or /kill) from your chat not handed on before ends the
+// loop, and the workflow uploads a `bridge-kill` artifact that the bridge checks before every pass
+// (desk/broker/ibkr_bridge/phone_kill.py). It has no ledger, so a Kill tap on the test alert stops the bridge too: the safe side.
 
 import { isFatal, type Telegram, TelegramError, type TgUpdate } from "./telegram.ts";
 
@@ -34,8 +34,12 @@ export interface QuickTapOptions {
   every?: number;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
-  /** Called on the first Kill tap or /kill from your chat; the loop then ends so it can be handed on. */
-  stopAtKill?: () => void;
+  /**
+   * Called with its key on the first Kill tap or /kill from your chat; the loop then ends so it can be
+   * handed on. A Kill whose key is in `handed` was handed on already and is only answered.
+   */
+  stopAtKill?: (key: string) => void;
+  handed?: ReadonlySet<string>;
 }
 
 const KILL_COMMAND = /^\/kill(@\w+)?$/i;
@@ -92,8 +96,8 @@ export async function answerTapsQuickly(opts: QuickTapOptions): Promise<number> 
           // Too old to answer (it was waiting before this started): the desk logs it all the same.
         }
       }
-      if (opts.stopAtKill && isKill(u, chatId)) {
-        opts.stopAtKill();
+      if (opts.stopAtKill && isKill(u, chatId) && !opts.handed?.has(key)) {
+        opts.stopAtKill(key);
         return answered;
       }
     }

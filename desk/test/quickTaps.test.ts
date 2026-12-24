@@ -133,6 +133,20 @@ test("quick taps: a typed /kill from your chat is handed on too; a stranger's is
   assert.equal(mine.calls.filter((x) => x.method === "getUpdates").length, 1);
 });
 
+test("quick taps: a Kill handed on already is only answered; the next new one is handed on", async () => {
+  const tg = fakeTelegram();
+  const first = tap(100, "kill");
+  tg.push(first);
+  const handed = new Set<string>([first.callback_query?.id ?? ""]);
+  const keys: string[] = [];
+  await answerTapsQuickly({ bot: tg.bot, chatId: ME, ...clock(3), handed, stopAtKill: (k) => keys.push(k) });
+  assert.equal(keys.length, 0, "still in the queue, but handed on before");
+  const second = tap(101, "kill");
+  tg.push(second);
+  await answerTapsQuickly({ bot: tg.bot, chatId: ME, ...clock(50), handed, stopAtKill: (k) => keys.push(k) });
+  assert.deepEqual(keys, [second.callback_query?.id]);
+});
+
 test("quick taps: without stopAtKill a Kill tap is only answered, and the loop runs on", async () => {
   const tg = fakeTelegram();
   tg.push(tap(100, "kill"));

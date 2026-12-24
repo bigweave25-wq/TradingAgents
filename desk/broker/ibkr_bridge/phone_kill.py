@@ -2,8 +2,8 @@
 
 A Kill switch tap (or /kill) reaches the desk's ledger at the desk's next run, but a bridge on a server only
 downloads the morning ledger (pull.py), so a Kill tapped later in the day never reached it. Now the tap-answer
-job (.github/workflows/taps.yml) uploads a tiny artifact named `bridge-kill` as soon as it sees a Kill tap
-from your chat. Before each pass the bridge asks GitHub for today's `bridge-kill` artifacts, with the same
+job (.github/workflows/taps.yml) uploads a tiny artifact named `bridge-kill` (`bridge-kill-2` and `-3` for a
+second and third Kill that shift) as soon as it sees a Kill tap from your chat. Before each pass the bridge asks GitHub for today's `bridge-kill` artifacts, with the same
 read-only GITHUB_TOKEN that `pull` uses. For one it has not seen before, it turns its own kill switch on (the
 STOP file next to settings.json): unfilled entries are cancelled and nothing new is sent; stops and targets
 stay at IBKR. /resume to the bridge bot turns it off again. Each tap is applied once: its artifact id is
@@ -22,7 +22,8 @@ from typing import Callable
 
 from .pull import API, PullError, _get, made_on
 
-ARTIFACT = "bridge-kill"
+# The tap job hands on up to three Kills a shift, one artifact name each (.github/workflows/taps.yml).
+ARTIFACTS = ("bridge-kill", "bridge-kill-2", "bridge-kill-3")
 SEEN_FILE = "PHONE_KILL.seen"
 # About three minutes at the bridge's usual one pass a minute.
 FAIL_CLOSED_AFTER = 3
@@ -56,10 +57,11 @@ class PhoneKill:
 
     def taps_today(self) -> list[dict]:
         """Today's (New York date) Kill taps: `bridge-kill` artifacts from this repository's main branch."""
-        url = f"{API}/repos/{self.repo}/actions/artifacts?name={ARTIFACT}&per_page=30"
-        data = json.loads(self.fetch(url))
-        day = self.today()
-        return [a for a in data.get("artifacts", []) if _ours(a) and made_on(a) == day]
+        day, found = self.today(), []
+        for name in ARTIFACTS:
+            data = json.loads(self.fetch(f"{API}/repos/{self.repo}/actions/artifacts?name={name}&per_page=30"))
+            found += [a for a in data.get("artifacts", []) if _ours(a) and made_on(a) == day]
+        return found
 
     def seen(self) -> set[str]:
         if not self.seen_file.exists():
