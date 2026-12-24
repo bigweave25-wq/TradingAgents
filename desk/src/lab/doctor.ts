@@ -1,5 +1,6 @@
-import type { Ledger } from "../core/db.ts";
+import type { GradedRow, Ledger } from "../core/db.ts";
 import type { Bar, DeskConfig, Genes, Recipe } from "../core/types.ts";
+import { byDay, lastDays } from "../flow/reviewDays.ts";
 import { replay } from "./backtest.ts";
 
 /**
@@ -13,8 +14,10 @@ import { replay } from "./backtest.ts";
  */
 
 export const DOCTOR = {
-  /** The recipe's latest graded ideas the diagnosis looks at. */
+  /** The recipe's latest graded ideas the diagnosis looks at, taken in whole days (flow/reviewDays.ts). */
   window: 40,
+  /** The most symbols one diagnosis replays, taken evenly from the list of those that traded. */
+  maxSymbols: 60,
   /** Fewer replayed trades than this and the Doctor says too little to go on. */
   minTrades: 10,
   /** A change must beat the recipe as it is by this much R a trade to be named. */
@@ -104,7 +107,27 @@ export interface Diagnosis {
 const avg = (xs: readonly number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const fmt = (r: number | null) => (r === null ? "n/a" : `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`);
 
-/** Diagnoses one recipe on the dates of its latest graded ideas. Null when it has too few to judge. */
+/** The recipe's filled ideas from its latest whole days, or null when there are too few to judge. */
+function stretch(ledger: Ledger, recipeId: string): GradedRow[] | null {
+  const filled = ledger.graded({ recipeId }).filter((g) => g.worst.fill !== null);
+  const days = lastDays(byDay(filled.map((g) => ({ date: g.worst.tradeDate, r: g.worst.r }))), DOCTOR.window);
+  if (!days) return null;
+  const dates = new Set(days.map((d) => d.date));
+  return filled.filter((g) => dates.has(g.worst.tradeDate));
+}
+
+/**
+ * The symbols a diagnosis should replay: those the benched ideas came from. A recipe benched on the wide
+ * scan's stocks was replayed on the watch list, which it may never have traded. Empty without enough days.
+ */
+export function doctorSymbols(ledger: Ledger, recipeId: string): string[] {
+  const all = [...new Set((stretch(ledger, recipeId) ?? []).map((g) => g.proposal.symbol))].sort();
+  if (all.length <= DOCTOR.maxSymbols) return all;
+  const step = all.length / DOCTOR.maxSymbols;
+  return Array.from({ length: DOCTOR.maxSymbols }, (_, i) => all[Math.floor(i * step)] as string);
+}
+
+/** Diagnoses one recipe on the dates of its latest whole days. Null when it has too few to judge. */
 export function diagnose(opts: {
   recipe: Recipe;
   ledger: Ledger;
@@ -114,11 +137,8 @@ export function diagnose(opts: {
   now?: Date;
 }): Diagnosis | null {
   const { recipe, ledger, series, regimeBars, config } = opts;
-  const recent = ledger
-    .graded({ recipeId: recipe.id })
-    .filter((g) => g.worst.fill !== null)
-    .slice(-DOCTOR.window);
-  if (recent.length < DOCTOR.minTrades) return null;
+  const recent = stretch(ledger, recipe.id);
+  if (!recent) return null;
   const dates = recent.map((g) => g.worst.tradeDate).sort();
   const from = dates[0] as string;
   const to = dates.at(-1) as string;
