@@ -126,8 +126,9 @@ export async function intradayScan(opts: {
     (r) => r.agent === RICO.name && r.status === "champion" && r.genes.anchor !== "open",
   );
   const champions = ricoChampions.filter((r) => !isBenched(ledger, r.id));
-  // A benched champion never alerts, but its same-day ideas are still logged and graded in shadow, so
-  // its record keeps growing and the self-review can reinstate it (flow/selfReview.ts).
+  // A benched champion never alerts, but its same-day ideas are still logged and graded in shadow.
+  // They keep a record of their own, under the recipe's intraday id: the self-review reinstates it on its
+  // morning ideas alone (flow/selfReview.ts).
   const benched = ricoChampions.filter((r) => isBenched(ledger, r.id));
   const moonSymbols = opts.moonshot && config.moonshot ? opts.moonshot.symbols : [];
   const symbols = [...new Set([...config.watchlist, ...moonSymbols])];

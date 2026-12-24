@@ -2,22 +2,29 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ledger } from "../src/core/db.ts";
 import type { Recipe } from "../src/core/types.ts";
+import { byDay, dayAverage, firstDays, lastDays } from "../src/flow/reviewDays.ts";
 import { belowBest, isBenched, selfReview } from "../src/flow/selfReview.ts";
 import { shiftDays } from "../src/lab/backtest.ts";
 import { recipe } from "./helpers.ts";
 
 let n = 0;
 function graded(ledger: Ledger, r: Recipe, rs: number[]) {
-  for (const value of rs) {
-    const day = shiftDays("2024-01-01", n++);
-    const id = `${day}:ABC:${r.id}`;
+  for (const value of rs) gradedDay(ledger, r, [value]);
+}
+
+/** One day's ideas, on symbols A0, A1, ... in the order given. */
+function gradedDay(ledger: Ledger, r: Recipe, rs: number[]) {
+  const day = shiftDays("2024-01-01", n++);
+  for (const [i, value] of rs.entries()) {
+    const symbol = `A${String(i).padStart(2, "0")}`;
+    const id = `${day}:${symbol}:${r.id}`;
     ledger.addProposal(
       {
         id,
         runId: "r",
         recipeId: r.id,
         agent: "rico",
-        symbol: "ABC",
+        symbol,
         side: r.genes.side,
         basedOn: day,
         entryLow: 10,
@@ -137,4 +144,65 @@ test("a champion benched by the kill rule isn't reinstated while it's still 8R d
   // Out of the hole: back on probation.
   graded(ledger, champ, Array(20).fill(0.4));
   assert.equal(selfReview(ledger, [champ])[0]?.action, "reinstated");
+});
+
+test("a busy day is judged whole, never by whichever symbols sort last", () => {
+  // Five days of 30 ideas. Each day the early letters win 1R and the last 20 lose 0.2R: +0.2R a trade.
+  const busy = [...Array(10).fill(1), ...Array(20).fill(-0.2)];
+  const ledger = new Ledger(":memory:");
+  const champ = recipe("champ-busy");
+  for (let d = 0; d < 5; d++) gradedDay(ledger, champ, busy);
+  assert.deepEqual(selfReview(ledger, [champ]), [], "the last 20 by the alphabet lose, the record does not");
+  assert.equal(isBenched(ledger, champ.id), false);
+});
+
+test("no bench, reinstatement or probation verdict comes from fewer than five days", () => {
+  const ledger = new Ledger(":memory:");
+  const champ = recipe("champ-days");
+  for (let d = 0; d < 4; d++) gradedDay(ledger, champ, Array(10).fill(-0.05));
+  assert.deepEqual(selfReview(ledger, [champ]), [], "40 ideas, but only four days");
+  gradedDay(ledger, champ, Array(10).fill(-0.05));
+  const [note] = selfReview(ledger, [champ]);
+  assert.equal(note?.action, "benched");
+  assert.match(note?.reason ?? "", /last 50 graded ideas over 5 days average -0\.05R/);
+  for (let d = 0; d < 3; d++) gradedDay(ledger, champ, Array(20).fill(0.1));
+  assert.equal(selfReview(ledger, [champ])[0]?.action, "reinstated", "three of the last five days won");
+  gradedDay(ledger, champ, Array(20).fill(0.1));
+  assert.deepEqual(selfReview(ledger, [champ]), [], "twenty ideas from one day end no probation");
+});
+
+test("the kill rule reads the record at each day's end, not in the alphabet's order", () => {
+  const ledger = new Ledger(":memory:");
+  const champ = recipe("champ-order");
+  // +10R then -9R within one day is a +1R day, not a 9R fall.
+  gradedDay(ledger, champ, [10, -9]);
+  assert.deepEqual(selfReview(ledger, [champ]), []);
+  gradedDay(ledger, champ, [-4, -4.5]);
+  assert.equal(selfReview(ledger, [champ])[0]?.action, "benched", "8.5R down over whole days");
+});
+
+test("review days: whole days, each counted once, with a floor on ideas and on days", () => {
+  const days = byDay([
+    { date: "2024-01-03", r: 1 },
+    { date: "2024-01-01", r: -1 },
+    { date: "2024-01-02", r: 0 },
+    { date: "2024-01-03", r: 3 },
+  ]);
+  assert.deepEqual(
+    days.map((d) => [d.date, d.rs.length]),
+    [
+      ["2024-01-01", 1],
+      ["2024-01-02", 1],
+      ["2024-01-03", 2],
+    ],
+  );
+  assert.ok(Math.abs((dayAverage(days) ?? 0) - 1 / 3) < 1e-9, "(-1 + 0 + 2) / 3");
+  assert.equal(dayAverage([]), null);
+  assert.deepEqual(
+    lastDays(days, 1, 2)?.map((d) => d.date),
+    ["2024-01-02", "2024-01-03"],
+  );
+  assert.equal(lastDays(days, 5, 2), null, "too few ideas");
+  assert.equal(lastDays(days, 1, 4), null, "too few days");
+  assert.equal(firstDays(days, 3, 1)?.length, 3, "a day is never cut to land on the number");
 });

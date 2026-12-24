@@ -2,8 +2,8 @@ import type { Ledger } from "../core/db.ts";
 
 /**
  * Probation, borrowed from Life City: a recipe coming back (reinstated after a bench, or a School
- * graduate promoted to champion) trades at half size for its next `ideas` graded ideas. If those average
- * above zero it is off probation; if not, it failed. What happens then is selfReview's call.
+ * graduate promoted to champion) trades at half size for its next `ideas` graded ideas, taken in whole days
+ * and over at least REVIEW_DAYS of them (flow/reviewDays.ts). If those average above zero it is off probation; if not, it failed. What happens then is selfReview's call.
  */
 export const PROBATION = { ideas: 10, sizeFactor: 0.5 } as const;
 
