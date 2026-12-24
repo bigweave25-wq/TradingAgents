@@ -49,6 +49,11 @@ export function isBenched(ledger: Ledger, recipeId: string): boolean {
   return ledger.getState(benchKey(recipeId)) !== null && ledger.getState(benchKey(recipeId)) !== "";
 }
 
+/** Why a recipe is benched, or "" when it isn't. */
+export function benchReason(ledger: Ledger, recipeId: string): string {
+  return ledger.getState(benchKey(recipeId)) ?? "";
+}
+
 const avg = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const fmt = (r: number) => `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`;
 

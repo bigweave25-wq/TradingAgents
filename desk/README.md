@@ -664,7 +664,8 @@ can place, change or approve a trade, and every one is off until you add a key.
 - **Helm, the Captain** (code, always on; called "the Chief" in the code). After every run it checks that the morning scan (by 9:00 New York)
   and the after-close review (by 6:30 PM) ran, and that the 15-minute scan hasn't gone quiet for 45
   minutes in the session. Each missed run is sent to your phone once. Its health report (runs, gate,
-  benched and probation recipes, kill switch, AI spend) goes into `desk.json` beside the dashboard, with
+  the win rate and average result of graded ideas, benched recipes with their own win rate, average
+  result and reason, probation recipes, kill switch, AI spend) goes into `desk.json` beside the dashboard, with
   `nextUpdateBy`: a reader such as Claude Duet who finds the feed older than that knows the desk itself
   stopped. `status` prints the same check.
 - **The trade autopsy.** Every grade records how far price went the trade's way (MFE) and against it
