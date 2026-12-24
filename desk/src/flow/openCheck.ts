@@ -78,7 +78,17 @@ export function openVerdict({ p, pre, avgVolume, spyPct }: OpenInput): OpenVerdi
       `pre-market volume ${(share * 100).toFixed(1)}% of a normal day${share < OPEN_CHECK.thinVolume ? " (thin)" : ""}`,
     );
   }
+  // The message says to wait for the pre-market high to break (a short: the low), so the trade has to be
+  // worth taking from there, not only from the plan's own entry.
   const trigger = long ? pre.today.high : pre.today.low;
+  if (!skip.length && trigger > 0 && (long ? trigger > entry : trigger < entry)) {
+    const risk = Math.abs(trigger - p.stop);
+    const reward = long ? p.target1 - trigger : trigger - p.target1;
+    const where = `the pre-market ${long ? "high" : "low"} ${usd(trigger)}`;
+    if (reward < risk)
+      skip.push(`from ${where} the trade risks ${usd(risk)} to make ${usd(Math.max(0, reward))}`);
+    else notes.push(`${where} is past the plan's entry ${usd(entry)}`);
+  }
   return skip.length
     ? { verdict: "skip", reasons: [...skip, ...notes] }
     : { verdict: "still good", reasons: notes, ...(trigger > 0 ? { trigger } : {}) };

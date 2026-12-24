@@ -272,6 +272,30 @@ test("the opening check names the pre-market high as the trigger", () => {
   assert.equal(skip.trigger, undefined, "no trigger on a skip");
 });
 
+test("the opening check skips when waiting for the trigger risks more than it can make", () => {
+  const at = (high: number, low: number, last: number) => ({
+    symbol: "ABC",
+    today: { date: "2027-01-12", open: 100, high, low, close: last, volume: 1e5 },
+    last,
+    at: "2027-01-12T14:10:00Z",
+  });
+  const ask = (p: Proposal, pre: ReturnType<typeof at>) =>
+    openVerdict({ p, pre, avgVolume: null, spyPct: null });
+  // Entry up to 100, stop 95, target 110: from 103 it risks 8 to make 7.
+  const high = ask(P, at(103, 99.5, 100.4));
+  assert.equal(high.verdict, "skip");
+  assert.match(high.reasons[0] ?? "", /pre-market high \$103\.00 the trade risks \$8\.00 to make \$7\.00/);
+  assert.equal(high.trigger, undefined);
+  // From 102 it risks 7 to make 8: still good, and it says the price is past the plan.
+  const near = ask(P, at(102, 99.5, 100.4));
+  assert.equal(near.verdict, "still good");
+  assert.ok(near.reasons.some((r) => /past the plan's entry \$100\.00/.test(r)));
+  // Inside the plan nothing changes.
+  assert.deepEqual(ask(P, at(99.8, 99.1, 99.5)).reasons, ["price $99.50 vs entry $100.00"]);
+  const short = { ...P, side: "short" as const, stop: 104, target1: 92 };
+  assert.equal(ask(short, at(101, 97, 98.8)).verdict, "skip");
+});
+
 // --- 4. Wait-for-the-open test ---
 
 test("the wait copy ignores minutes before 10:05 New York and keeps a running record", () => {
