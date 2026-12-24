@@ -105,3 +105,20 @@ jobs:
       # Made-up bars, filings and figures only: no market data, no SEC, no keys.
       - run: python3 -m pytest -q research/tests
         working-directory: desk
+
+  crypto:
+    name: Crypto research tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: python3 -m pip install -q -r desk/crypto/requirements.txt
+      # Made-up prices only: no exchange, no keys.
+      - run: python3 -m pytest -q crypto/tests
+        working-directory: desk

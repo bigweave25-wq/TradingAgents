@@ -26,3 +26,7 @@ __pycache__/
 
 # IBKR bridge cloud secrets
 desk/broker/cloud/tws_password.txt
+
+# The crypto research desk's DuckDB file and run output: exchange data stays out of this public repo
+desk/crypto/data/
+desk/crypto/out/
