@@ -12,6 +12,13 @@ name: Tap answers
 # Actions tab starts one by hand. A new shift waits for one still running; it never cancels it. A shift
 # GitHub starts so late that it falls outside the trading day (11:30 to 22:30 UTC) stops at once, so a
 # night shift can't take the place of the day's own, and a late shift in the window stops by 22:30 UTC.
+#
+# It also hands a Kill switch tap to the IBKR bridge, which on a server only downloads the morning ledger
+# and so would never see a Kill tapped later in the day. At the first Kill tap or /kill from your chat the
+# shift writes a small flag, uploads it as the `bridge-kill` artifact (kept 1 day), and goes on answering
+# taps. The bridge checks for that artifact before every pass with its read-only Actions token and turns its
+# own kill switch on (desk/broker/ibkr_bridge/phone_kill.py); /resume to the bridge bot turns it off. One
+# Kill a shift is handed on: after a bridge /resume, send /stop to the bridge bot to stop it again that shift.
 
 on:
   schedule:
@@ -47,6 +54,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Answer taps
+        id: answer
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -54,6 +62,7 @@ jobs:
             ${{ github.event_name == 'workflow_dispatch' && inputs.minutes ||
             (github.event.schedule == '47 17 * * 1-5' && '285' || '350') }}
           EVENT: ${{ github.event_name }}
+          KILL_FLAG: ${{ runner.temp }}/bridge-kill/kill.json
         run: |
           now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
           if [ "$EVENT" = "schedule" ]; then
@@ -64,4 +73,27 @@ jobs:
             left=$((1350 - now))
             if [ "$left" -lt "$MINUTES" ]; then MINUTES=$left; fi
           fi
-          npm run desk -- telegram quick --minutes "$MINUTES"
+          echo "until=$(($(date -u +%s) + MINUTES * 60))" >> "${GITHUB_OUTPUT:-/dev/null}"
+          npm run desk -- telegram quick --minutes "$MINUTES" --kill-flag "$KILL_FLAG"
+          if [ -f "$KILL_FLAG" ]; then echo "killed=yes" >> "${GITHUB_OUTPUT:-/dev/null}"; fi
+      - name: Hand the Kill tap to the IBKR bridge
+        if: steps.answer.outputs.killed == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bridge-kill
+          path: ${{ runner.temp }}/bridge-kill
+          if-no-files-found: error
+          retention-days: 1
+      - name: Keep answering taps
+        if: "!cancelled() && steps.answer.outputs.killed == 'yes'"
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          UNTIL: ${{ steps.answer.outputs.until }}
+        run: |
+          left=$(((UNTIL - $(date -u +%s)) / 60))
+          if [ "$left" -lt 1 ]; then
+            echo "The shift is over."
+            exit 0
+          fi
+          npm run desk -- telegram quick --minutes "$left"

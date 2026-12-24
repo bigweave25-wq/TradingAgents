@@ -132,14 +132,17 @@ test("Kill switch turns the kill switch on", async () => {
   queue.push(tap(100, "kill"));
   const log = await handleUpdates(desk);
   assert.match(log[0] ?? "", /KILL SWITCH ON/);
-  // The desk's switch does not reach the IBKR bridge: the reply says how to stop it.
+  // The Kill reaches the IBKR bridge too (the bridge-kill artifact): the reply says so, and how to restart it.
   const sent =
     calls
       .filter((c) => c.method === "sendMessage")
       .at(-1)
       ?.params.get("text") ?? "";
   assert.ok(sent.endsWith(`\n${BRIDGE_KILL_LINE}`), sent);
-  assert.equal(BRIDGE_KILL_LINE, "IBKR orders: send /stop to the bridge bot.");
+  assert.match(BRIDGE_KILL_LINE, /^IBKR bridge: it stops too, within about a minute in market hours/);
+  assert.match(BRIDGE_KILL_LINE, /no new orders, unfilled entries cancelled, stops and targets stay at IBKR/);
+  assert.match(BRIDGE_KILL_LINE, /send \/resume to the bridge bot\.$/);
+  assert.doesNotMatch(BRIDGE_KILL_LINE, /send \/stop/, "no extra step: the tap itself stops the bridge");
   assert.equal(ledger.getState("kill_switch"), "on");
   // A kill is not an answer to the alert itself.
   assert.equal(ledger.userAction(ALERT.id), null);
@@ -191,8 +194,9 @@ test("/kill typed in your chat also turns it on", async () => {
       .filter((c) => c.method === "sendMessage")
       .at(-1)
       ?.params.get("text") ?? "";
-  assert.match(sent, /IBKR orders: send \/stop to the bridge bot\./);
-  assert.match(QUICK_REPLIES.kill ?? "", /IBKR orders: send \/stop to the bridge bot\./);
+  assert.ok(sent.endsWith(`\n${BRIDGE_KILL_LINE}`), sent);
+  assert.match(QUICK_REPLIES.kill ?? "", /The IBKR bridge stops within about a minute/);
+  assert.doesNotMatch(QUICK_REPLIES.kill ?? "", /send \/stop/);
   assert.ok((QUICK_REPLIES.kill ?? "").length <= 200, "a tap answer holds 200 characters");
 });
 

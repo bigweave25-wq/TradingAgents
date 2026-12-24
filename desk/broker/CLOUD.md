@@ -8,6 +8,7 @@ Mobile for positions.
 GitHub Actions (the desk, as today)          the server (new)                          IBKR
 scan, Risk Desk, Ivan, Telegram alerts  -->  pull today's ledger  --> bridge  -->  IB Gateway (Docker)  -->  paper account
 uploads an encrypted ledger backup           systemd timer, heartbeat, /stop from your phone
+Kill switch tap -> bridge-kill artifact -->  checked before every pass
 ```
 
 The desk keeps running on GitHub, and stays the only thing that sends alerts. The server also keeps the
@@ -202,9 +203,15 @@ On the server itself, `python -m ibkr_bridge flatten --send` does the same as `/
 is running it asks the bridge to do it (within a minute), because IBKR lets only the program that placed an
 order cancel it. `check` works at any time, even while the bridge runs.
 
-The desk's own kill switch (`npm run desk -- kill`, or the Telegram button) and the desk's drawdown halt
-also stop the bridge, from the next morning's ledger. A tap during the day reaches the server only through
-`/stop`.
+The desk's **Kill switch** button (or `/kill` to the desk bot) stops the bridge too, within about a minute in
+market hours: the "Tap answers" workflow (`.github/workflows/taps.yml`) uploads a tiny `bridge-kill` artifact
+as soon as it sees the tap, and before every pass the bridge asks GitHub for today's `bridge-kill` artifacts
+with the same read-only `GITHUB_TOKEN` it uses for the morning pull (`ibkr_bridge/phone_kill.py`). A new one
+turns the bridge's own kill switch on, exactly like `/stop`; `/resume` to the bridge bot turns it off, and the
+same tap is never applied twice. If GitHub can't be asked for 3 passes in a row, the bridge counts its kill
+switch as on until it can ask again. One Kill a shift is handed on, so after a bridge `/resume`, use `/stop` to
+stop it again that shift. Outside market hours (or with `npm run desk -- kill`), the desk's own kill switch and
+its drawdown halt reach the bridge in the next morning's ledger.
 
 If the morning scan fails or is late past 9:25, the bridge sends no new trades that day and tells you why.
 A trade left open from an earlier day is still closed after the open that day, and the message names it. Only a

@@ -5,8 +5,8 @@ Run it every few minutes through the session (`python -m ibkr_bridge run`), or o
 ticket id as their IBKR order reference.
 
 What it does, in order:
-1. Kill switch (the desk's `npm run desk -- kill`, or a file named STOP next to settings.json): cancels every
-   unfilled entry and sends nothing new. Stops and targets on filled shares stay at the broker.
+1. Kill switch (the desk's `npm run desk -- kill`, a file named STOP next to settings.json, or a Kill switch tap
+   on your phone seen on GitHub, see phone_kill.py): cancels every unfilled entry and sends nothing new. Stops and targets on filled shares stay at the broker.
 2. Sends today's tickets that pass every check in safety.py and guards.py, from `place_from_ny` until
    `no_new_entries_after` (earlier on an early-close day; nothing on a market holiday, see calendar.py).
 3. For each ticket already sent:
