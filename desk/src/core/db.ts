@@ -425,6 +425,18 @@ export class Ledger {
     );
   }
 
+  /** Whether that idea went out as an alert, not only into the record. */
+  hasAlerted(recipeId: string, symbol: string, basedOn: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM proposals p JOIN alerts a ON a.proposal_id = p.id
+           WHERE p.recipe_id = ? AND p.symbol = ? AND p.based_on = ?`,
+        )
+        .get(recipeId, symbol, basedOn) !== undefined
+    );
+  }
+
   addProposal(p: Proposal, shares: number, status: ProposalRow["status"]): void {
     this.db
       .prepare(
