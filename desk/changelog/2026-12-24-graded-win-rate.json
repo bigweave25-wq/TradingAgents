@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-24",
+  "change": "added",
+  "what": "The health report in desk.json now gives the win rate and average result (in R) of every graded idea, and the same for each benched strategy, with why it was benched. Reporting only: no rule, limit or alert changes.",
+  "why": "Grok's weekly read (issue #73) could not tell skill from luck because the export counted graded ideas but not how they did, and named the benched Rico strategies without their results."
+}

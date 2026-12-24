@@ -1,11 +1,12 @@
 import { isTradingDay, zonedInstant } from "../core/calendar.ts";
 import { newYorkNow } from "../core/clock.ts";
-import type { Ledger, TicketRow } from "../core/db.ts";
+import type { GradedRow, Ledger, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig, Recipe } from "../core/types.ts";
 import { earningsStatus } from "../data/earnings.ts";
 import { gateScore } from "../exec/engine.ts";
 import { probations } from "../flow/probation.ts";
-import { isBenched } from "../flow/selfReview.ts";
+import { benchReason, isBenched } from "../flow/selfReview.ts";
+import { summarize } from "../lab/stats.ts";
 import { AI_ERROR_KEY, type AiDesk, monthSpend, SEAT_NAMES } from "./seats.ts";
 
 /**
@@ -45,8 +46,10 @@ export interface Health {
   problems: string[];
   runs: RunHealth[];
   gate: { done: number; target: number };
-  graded: { total: number; lastTradeDate: string | null };
+  graded: { total: number; lastTradeDate: string | null } & ResultStats;
   benched: string[];
+  /** Each benched champion's forward record, with why it was benched. */
+  benchedStats: ({ name: string; why: string } & ResultStats)[];
   probation: string[];
   killSwitch: boolean;
   halted: boolean;
@@ -54,6 +57,29 @@ export interface Health {
   ai: { key: boolean; seats: number; spentThisMonthUsd: number; budgetUsd: number };
   /** If the feed is older than this, the desk itself has stopped running. */
   nextUpdateBy: string;
+}
+
+/**
+ * Win rate and average result of graded ideas, on the worst-case grade. Only filled ideas count: a win is
+ * a result above 0R. Both are null with no filled idea, so a reader never mistakes "none yet" for 0%.
+ */
+export interface ResultStats {
+  ideas: number;
+  filled: number;
+  wins: number;
+  winRatePct: number | null;
+  avgR: number | null;
+}
+
+export function resultStats(graded: readonly GradedRow[]): ResultStats {
+  const s = summarize(graded.map((g) => g.worst));
+  return {
+    ideas: s.ideas,
+    filled: s.filled,
+    wins: s.wins,
+    winRatePct: s.winRate === null ? null : Math.round(s.winRate * 1000) / 10,
+    avgR: s.avgR === null ? null : Math.round(s.avgR * 100) / 100,
+  };
 }
 
 function shiftDate(date: string, days: number): string {
@@ -167,9 +193,13 @@ export function chiefHealth(opts: {
   const runs = runHealth(ledger, now);
   const gate = gateScore(opts.tickets, config, opts.spy);
   const graded = ledger.graded({});
-  const benched = recipes
-    .filter((r) => r.status === "champion" && isBenched(ledger, r.id))
-    .map((r) => r.name);
+  const benchedRecipes = recipes.filter((r) => r.status === "champion" && isBenched(ledger, r.id));
+  const benched = benchedRecipes.map((r) => r.name);
+  const benchedStats = benchedRecipes.map((r) => ({
+    name: r.name,
+    why: benchReason(ledger, r.id),
+    ...resultStats(graded.filter((g) => g.proposal.recipeId === r.id)),
+  }));
   const onProbation = Object.keys(probations(ledger)).map(
     (id) => recipes.find((r) => r.id === id)?.name ?? id,
   );
@@ -195,8 +225,13 @@ export function chiefHealth(opts: {
     problems,
     runs,
     gate: { done: gate.trades, target: gate.needed },
-    graded: { total: graded.length, lastTradeDate: graded.at(-1)?.worst.tradeDate ?? null },
+    graded: {
+      total: graded.length,
+      lastTradeDate: graded.at(-1)?.worst.tradeDate ?? null,
+      ...resultStats(graded),
+    },
     benched,
+    benchedStats,
     probation: onProbation,
     killSwitch,
     halted,
