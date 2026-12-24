@@ -266,7 +266,7 @@ The desk cannot place an order:
   FINRA's short-interest files (`moonshotFetch`), with `GET`. The all-stocks scan reads one file,
   Nasdaq Trader's symbol directory (`universeFetch`, `GET`). No broker trading host is on any list.
 - Order tickets go only to the paper adapter; see above.
-- `test/guard.test.ts` (part of `npm run test:desk`; GitHub's build does not run it yet) fails if any
+- `test/guard.test.ts` (part of `npm run test:desk`; GitHub runs it on every pull request) fails if any
   desk code calls `fetch` directly or mentions an order endpoint, Alpaca's trading API or Webull, or if
   any execution adapter other than paper exists.
 
@@ -961,7 +961,7 @@ last five days (at most 60) and keeps `data/catalysts.json`:
 ## Feature freeze and the gap-review fixes
 
 **Feature freeze.** From 2026-12-17, only fixes merge until the morning scan
-has run on time (finished before 9:30 New York) on 20 trading days. The
+has run on time (started before 9:30 New York, and finished) on 20 trading days. The
 evening review shows the count; `freeze` in `config/desk.json` sets the start
 and the number of days. While it is on, the nightly swarm pauses and the
 weekly overseer sends fixes only.
@@ -969,7 +969,7 @@ weekly overseer sends fixes only.
 **Exempt from the freeze** (the owner's decision, 2026-12-16, to get to real
 money sooner): the broker bridge under `desk/broker` and the work that takes
 it to real money: the account rules (10% of the account per trade, the 20%
-half-size step and the 50% pause, the day-trade and intraday-margin checks),
+half-size step and the 25% pause, the day-trade and intraday-margin checks),
 wash-sale tracking across brokers, and the Webull adapter with split routing.
 Nothing else is exempt, and the exemption never loosens a limit.
 
