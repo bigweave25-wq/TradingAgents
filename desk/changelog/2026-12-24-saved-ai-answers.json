@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-24",
+  "change": "added",
+  "what": "Every AI seat's exact question and answer are now kept in the private ledger for 180 days, also when the seat declined, was cut off or the call failed. Reporting only: the calls, the AI budget, the votes, the picks and the alerts are unchanged, nothing reads the saved answers to decide anything, and they never go on the dashboard, the phone or GitHub's public logs. \"npm run desk -- answers\" prints them on a computer that has the ledger.",
+  "why": "The desk kept each vote and verdict but not what the AI was shown or its full answer, so there was no way to check later whether an agent's reasoning held up."
+}

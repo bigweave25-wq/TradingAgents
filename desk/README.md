@@ -705,6 +705,12 @@ through the Doctor, School and probation loop above.
 | The rule writer         | (no book)                       | turns each /rule you send into the form the lab tests          |
 | The strategy swarm      | (no book)                       | drafts rules nightly for the lab; off until you switch it on   |
 
+**Saved answers.** Each call's exact question and answer are kept in the ledger for 180 days, also when the
+seat declined, was cut off or the call failed, so what an agent said can be checked against how the ideas did.
+It is a record only: nothing reads it to pick, size, vote or alert, and it never goes on the dashboard, the
+phone or GitHub's logs, which are public. On a computer that has the ledger, `npm run desk -- answers --days 5`
+prints them.
+
 **The debate.** Before a batch of alerts goes to your phone (at most one debate in each of four windows, New
 York time: the pre-market list, after the open to noon, the afternoon and after the close; up to
 `ai.debatesPerDay`, default 4, a day), every specialist sees every idea, with Ivan's case against already on it, and votes take or pass

@@ -257,6 +257,8 @@ Paper journal:
   journal     every alert and idea with its outcome, and the scoreboard
   status      the paper account, today's limits and the kill switch
   team        the ten AI seats: on or off, this month's spend and the cost estimate
+  answers     what each AI seat was asked and said (--days, default 10); only on your own computer,
+              because GitHub's logs for this repo are public
   tickets     every paper ticket, its fill and P&L, and the money gate's score
 Lab:
   recipes     the playbooks: champions (send alerts), challengers (shadow), retired
@@ -406,6 +408,9 @@ async function main(): Promise<number> {
         return 0;
       case "team":
         team(ledger, config);
+        return 0;
+      case "answers":
+        answers(ledger, Number(values.days ?? 10));
         return 0;
       case "recipes":
         listRecipes(ledger, recipes);
@@ -2002,6 +2007,21 @@ async function chief(ledger: Ledger, config: DeskConfig, recipes: Recipe[], warn
     }
   } catch (error) {
     console.error(`  chief: ${(error as Error).message}`);
+  }
+}
+
+/** The saved AI questions and answers, newest first. Refused on GitHub: its logs for this repo are public. */
+function answers(ledger: Ledger, days: number): void {
+  if (process.env.GITHUB_ACTIONS)
+    throw new ConfigError("answers only runs on your own computer: GitHub's logs for this repo are public");
+  if (!(days > 0)) throw new ConfigError("--days must be a number above 0");
+  const saved = ledger.aiAnswers(new Date(Date.now() - days * 86_400_000).toISOString());
+  console.log(`Saved AI answers, last ${days} days: ${saved.length}`);
+  for (const a of saved) {
+    const title = SEATS[a.seat as keyof typeof SEATS]?.title ?? a.seat;
+    console.log(`\n=== ${a.at.slice(0, 16).replace("T", " ")} UTC, ${title} (${a.model})`);
+    if (a.problem) console.log(`PROBLEM: ${a.problem}`);
+    console.log(`ASKED:\n${a.question}\nANSWERED:\n${a.answer || "(nothing came back)"}`);
   }
 }
 
