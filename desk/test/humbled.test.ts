@@ -4,8 +4,9 @@ import { test } from "node:test";
 import { zonedInstant } from "../src/core/calendar.ts";
 import { Ledger } from "../src/core/db.ts";
 import type { Alert, Bar, Proposal } from "../src/core/types.ts";
+import { gradeMinutes } from "../src/engine/gradeMinutes.ts";
 import { dayScorecard } from "../src/flow/dayScore.ts";
-import { cueText, dueCues, sendCues, type Taken, tradesOn } from "../src/flow/exitCues.ts";
+import { type Cue, cueText, dueCues, sendCues, type Taken, tradesOn } from "../src/flow/exitCues.ts";
 import { openCheckText, openVerdict } from "../src/flow/openCheck.ts";
 import { dropTightStops, openR, saveWait, waitLine, waitR, waitRecord } from "../src/flow/waitOpen.ts";
 import {
@@ -41,29 +42,82 @@ const P: Proposal = {
 
 // --- 1. Exit cues ---
 
-test("exit cues: breakeven at +1R, half off at target 1, then out at breakeven", () => {
+test("exit cues: half off at target 1, the plan's stop kept on the rest, as paper grading plays it", () => {
   const none = new Set<never>();
-  assert.deepEqual(dueCues({ p: P, last: 102, sent: none, nearOutBy: false }), []);
-  assert.deepEqual(dueCues({ p: P, last: 105, sent: none, nearOutBy: false }), ["breakeven"]);
-  assert.deepEqual(dueCues({ p: P, last: 105, sent: new Set(["breakeven"]), nearOutBy: false }), []);
-  assert.deepEqual(dueCues({ p: P, last: 110.5, sent: new Set(["breakeven"]), nearOutBy: false }), [
-    "target1",
-  ]);
-  const after = new Set(["breakeven", "target1"] as const);
-  assert.deepEqual(dueCues({ p: P, last: 104, sent: after, nearOutBy: false }), []);
-  assert.deepEqual(dueCues({ p: P, last: 99.9, sent: after, nearOutBy: false }), ["stop"]);
-  assert.match(cueText("stop", P, 99.9, after), /back to breakeven/);
-  assert.deepEqual(dueCues({ p: P, last: 94, sent: none, nearOutBy: false }), ["stop"]);
-  assert.match(cueText("stop", P, 94, none), /stop \$95\.00 was hit/);
-  assert.deepEqual(dueCues({ p: P, last: 103, sent: none, nearOutBy: true }), ["outby"]);
+  const day = { nearOutBy: false, dayTrade: true };
+  assert.deepEqual(dueCues({ p: P, last: 102, sent: none, ...day }), []);
+  assert.deepEqual(dueCues({ p: P, last: 105, sent: none, ...day }), [], "+1R moves no stop on a day trade");
+  assert.deepEqual(dueCues({ p: P, last: 110.5, sent: none, ...day }), ["target1"]);
+  assert.match(
+    cueText("target1", P, 110.5),
+    /Keep the stop on the rest at \$95\.00, with target 2 at \$120\.00/,
+  );
+  const after = new Set(["target1"] as const);
+  assert.deepEqual(dueCues({ p: P, last: 99.9, sent: after, ...day }), [], "below the entry, above the stop");
+  assert.deepEqual(dueCues({ p: P, last: 95, sent: after, ...day }), ["stop"]);
+  assert.match(cueText("stop", P, 94), /stop \$95\.00 was hit/);
+  assert.deepEqual(dueCues({ p: P, last: 103, sent: none, ...day, nearOutBy: true }), ["outby"]);
   assert.deepEqual(
-    dueCues({ p: P, last: 90, sent: new Set(["stop"]), nearOutBy: true }),
+    dueCues({ p: P, last: 90, sent: new Set(["stop"]), ...day, nearOutBy: true }),
     [],
     "done after a stop",
   );
-  const short = { ...P, side: "short" as const, stop: 104, target1: 90 };
-  assert.deepEqual(dueCues({ p: short, last: 94, sent: none, nearOutBy: false }), ["breakeven"]);
-  assert.match(cueText("target1", short, 89, none), /Buy back half at \$90\.00/);
+  const short = { ...P, side: "short" as const, entryLow: 99, stop: 104, target1: 90, target2: 85 };
+  assert.deepEqual(dueCues({ p: short, last: 89, sent: none, ...day }), ["target1"]);
+  assert.match(cueText("target1", short, 89), /Buy back half at \$90\.00/);
+  const timed = { ...P, exit: "time" as const };
+  assert.deepEqual(dueCues({ p: timed, last: 111, sent: none, ...day }), [], "a time exit has no targets");
+});
+
+test("a minute-graded day trade ends where the exit cues say it does", () => {
+  // Up to target 1, back below the entry, then up again: paper keeps the second half to the close.
+  const closes = [100, 111, 98, 104];
+  const minutes = closes.map((c, i) => ({
+    t: new Date(Date.parse("2027-01-12T15:00:00Z") + i * 60_000).toISOString(),
+    open: closes[i - 1] ?? 99.5,
+    high: Math.max(c, closes[i - 1] ?? 99.5),
+    low: Math.min(c, closes[i - 1] ?? 99.5),
+    close: c,
+  }));
+  const costs = { slippageBps: 0, commissionPerShare: 0 };
+  const graded = gradeMinutes("p1", { ...P, shares: 10 }, minutes, new Date("2027-01-12T20:45:00Z"), costs);
+  assert.equal(graded?.status, "target1");
+  assert.equal(graded?.exit, (110 + 104) / 2);
+  const sent = new Set<Cue>();
+  const cues = closes.map((last) => {
+    const due = dueCues({ p: P, last, sent, nearOutBy: false, dayTrade: true });
+    for (const c of due) sent.add(c);
+    return due;
+  });
+  assert.deepEqual(cues, [[], ["target1"], [], []], "no cue sends you out before paper gets out");
+});
+
+test("breakeven is only for a multi-day plan that has it, from the next session", async () => {
+  const swing = { ...P, breakEvenR: 1 };
+  const at = { sent: new Set<never>(), nearOutBy: false, dayTrade: false };
+  assert.deepEqual(dueCues({ p: P, last: 105, ...at }), [], "no breakEvenR, no move");
+  assert.deepEqual(dueCues({ p: swing, last: 105, ...at }), ["breakeven"]);
+  assert.deepEqual(dueCues({ p: swing, last: 105, ...at, dayTrade: true }), []);
+  const ledger = new Ledger(":memory:");
+  const alert = {
+    id: "a2",
+    proposalId: "p1",
+    shares: 10,
+    riskDollars: 50,
+    outBy: "",
+    text: "",
+    createdAt: "",
+  };
+  const taken: Taken[] = [{ alert, p: swing, dayTrade: false, outBy: null }];
+  const sent: string[] = [];
+  const run = (last: number, when: string) =>
+    sendCues(ledger, taken, new Map([["ABC", last]]), async (t) => void sent.push(t), new Date(when));
+  assert.equal(await run(105, "2027-01-12T16:00:00Z"), 1);
+  assert.match(sent[0] ?? "", /from the next session, move your stop to breakeven, \$100\.00/);
+  assert.equal(await run(99, "2027-01-12T18:00:00Z"), 0, "the same session still has the plan's stop");
+  assert.equal(await run(99, "2027-01-13T16:00:00Z"), 1);
+  assert.match(sent[1] ?? "", /back to breakeven\. Get out/);
+  ledger.close();
 });
 
 test("the out-by cue follows the session a plan trades in, also one sent the evening before", () => {
@@ -94,13 +148,13 @@ test("exit cues go once each and are remembered in the ledger", async () => {
     sent.push(t);
   };
   const at = new Date("2027-01-12T16:00:00Z");
-  assert.equal(await sendCues(ledger, taken, new Map([["ABC", 105]]), send, at), 1);
-  assert.equal(await sendCues(ledger, taken, new Map([["ABC", 106]]), send, at), 0);
+  assert.equal(await sendCues(ledger, taken, new Map([["ABC", 105]]), send, at), 0);
   assert.equal(await sendCues(ledger, taken, new Map([["ABC", 111]]), send, at), 1);
-  assert.match(sent[1] ?? "", /target 1 reached/);
+  assert.equal(await sendCues(ledger, taken, new Map([["ABC", 112]]), send, at), 0);
+  assert.match(sent[0] ?? "", /target 1 reached/);
   const late = new Date("2027-01-12T20:35:00Z");
   assert.equal(await sendCues(ledger, taken, new Map([["ABC", 108]]), send, late), 1);
-  assert.match(sent[2] ?? "", /out-by time is close/);
+  assert.match(sent[1] ?? "", /out-by time is close/);
   assert.equal(await sendCues(ledger, taken, new Map([["ABC", 90]]), send, late), 0, "nothing after out-by");
   ledger.close();
 });
@@ -310,7 +364,7 @@ test("the scorecard counts fills, wins, total R, and what you took", () => {
 
 test("a symbol with < or & can't break the HTML of an exit cue or an opening check", () => {
   const odd = { ...P, symbol: "AT&T<B>" };
-  assert.match(cueText("stop", odd, 94, new Set()), /<b>AT&amp;T&lt;B&gt;<\/b>/);
+  assert.match(cueText("stop", odd, 94), /<b>AT&amp;T&lt;B&gt;<\/b>/);
   const text = openCheckText("AT&T<B>", "long", { verdict: "skip", reasons: ["gap < 1%"] }, null);
   assert.match(text, /skip AT&amp;T&lt;B&gt;<\/b>/);
   assert.match(text, /gap &lt; 1%/);
