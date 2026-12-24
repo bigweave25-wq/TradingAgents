@@ -66,7 +66,7 @@ Grok's signals are one input, never a trigger on their own.
 
 ## 5. Data double-checks (mostly free)
 
-- Every price the desk acts on is checked against a second data source by script. If they differ by more than a set amount, the trade is held.
+- **Not built yet:** a script that checks every price the desk acts on against a second data source, and holds the trade if they differ by more than a set amount. Until it is built, no price is compared with a second source.
 - Any claim from X or the news that drives a trade needs a source link. Grok rates it `CONFIRMED`, `UNCONFIRMED`, or `LIKELY HYPE`.
 - Claude never invents numbers. If data is missing, it says so and holds.
 
@@ -112,6 +112,7 @@ The `State checked` line and the NEXT STEP block are required. Ryan should never
 - Paper trading only until Ryan says otherwise in writing in this file.
 - No AI moves money, changes brokerage settings, or merges code to the live desk.
 - API keys live only in GitHub Secrets, never in code, chats, or handoff notes.
+- Only Ryan changes a limit (risk, alerts, AI spending, the 50-trade gate, the freeze, the off switches). Tests hold each one at its number: `desk/test/limits.test.ts` and `desk/broker/tests/test_limits.py`. When he changes one, change the number there in the same PR.
 - No AI edits `.github/workflows/desk.yml`. Ryan changes it from his own account, because GitHub's timers for the desk depend on it.
 - `.claude/settings.json` blocks both in Claude Code: the order tools of Alpaca, Webull and Interactive Brokers, and edits to `desk.yml`. A test (`desk/test/workflows.test.ts`) fails if a block is removed.
 
