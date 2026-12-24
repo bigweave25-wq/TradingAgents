@@ -22,7 +22,8 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "desk": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning desk/src/cli.ts",
-    "test:desk": "node --disable-warning=ExperimentalWarning --test desk/test/*.test.ts"
+    "test:desk": "node --disable-warning=ExperimentalWarning --test desk/test/*.test.ts",
+    "gate": "node --disable-warning=ExperimentalWarning scripts/gate.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

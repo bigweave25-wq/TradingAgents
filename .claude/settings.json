@@ -1,6 +1,13 @@
 {
   "permissions": {
     "deny": [
+      "Bash(git push *)",
+      "Bash(git -C * push)",
+      "Bash(git -C * push *)",
+      "Bash(git -c * push)",
+      "Bash(git -c * push *)",
+      "mcp__*__push_files",
+      "mcp__*__create_or_update_file",
       "mcp__alpaca__place_stock_order",
       "mcp__alpaca__place_crypto_order",
       "mcp__alpaca__place_option_order",
