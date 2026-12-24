@@ -33,10 +33,11 @@ const KILL: [string, string] = ["Kill switch", "kill"];
  * What a kill means for the IBKR bridge (a separate program with its own Telegram bot). In market hours the
  * tap-answer job hands the Kill on as the `bridge-kill` artifact, which the bridge checks before every pass
  * (desk/broker/ibkr_bridge/phone_kill.py); otherwise the desk's kill switch reaches it in the next morning's
- * ledger. Only the bridge bot's /resume restarts it. Every kill reply says so.
+ * ledger. Only the bridge bot's /resume restarts it, and not after a third Kill in one shift (the tap job
+ * hands on no fourth, so the third holds for the day). Every kill reply says so.
  */
 export const BRIDGE_KILL_LINE =
-  "IBKR bridge: it stops too, within about a minute in market hours (else before it next trades): no new orders, unfilled entries cancelled, stops and targets stay at IBKR. To restart it, send /resume to the bridge bot.";
+  "IBKR bridge: it stops too, within about a minute in market hours (else before it next trades): no new orders, unfilled entries cancelled, stops and targets stay at IBKR. To restart it, send /resume to the bridge bot (after a third Kill in one shift it stays stopped until tomorrow).";
 const KILLED: [string, string] = ["Kill switch is ON", "done"];
 /**
  * What the kill switch stops, in plain words: new trade ideas, watch pings and the opening check. Exit

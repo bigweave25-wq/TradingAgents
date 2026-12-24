@@ -7,7 +7,9 @@ second and third Kill that shift) as soon as it sees a Kill tap from your chat. 
 read-only GITHUB_TOKEN that `pull` uses. For one it has not seen before, it turns its own kill switch on (the
 STOP file next to settings.json): unfilled entries are cancelled and nothing new is sent; stops and targets
 stay at IBKR. /resume to the bridge bot turns it off again. Each tap is applied once: its artifact id is
-noted in PHONE_KILL.seen beside STOP, so a /resume is never undone by the same tap.
+noted in PHONE_KILL.seen beside STOP, so a /resume is never undone by the same tap. The third Kill handed on
+in a shift (`bridge-kill-3`) holds for the rest of the day: the tap job hands on no fourth, so /resume can't
+lift it, and every Kill tap stops the bridge.
 
 When GitHub can't be asked FAIL_CLOSED_AFTER passes in a row, the switch counts as on until it can be asked
 again: not knowing whether Kill was tapped is never taken as not tapped. A Kill tapped outside the tap job's
@@ -24,6 +26,7 @@ from .pull import API, PullError, _get, made_on
 
 # The tap job hands on up to three Kills a shift, one artifact name each (.github/workflows/taps.yml).
 ARTIFACTS = ("bridge-kill", "bridge-kill-2", "bridge-kill-3")
+LAST = ARTIFACTS[-1]
 SEEN_FILE = "PHONE_KILL.seen"
 # About three minutes at the bridge's usual one pass a minute.
 FAIL_CLOSED_AFTER = 3
@@ -84,6 +87,10 @@ class PhoneKill:
         if self.failures >= self.fail_closed_after:
             self.notify("can check GitHub for a Kill switch tap again.")
         self.failures = 0
+        if any(a.get("name") == LAST for a in taps):
+            # The tap job hands on no Kill after this one, so /resume can't lift it until tomorrow.
+            self.stop_file.touch()
+            return True
         seen = self.seen()
         new = [a for a in taps if str(a.get("id")) not in seen]
         if not new:

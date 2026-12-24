@@ -19,8 +19,8 @@ name: Tap answers
 # taps. The bridge checks for that artifact before every pass with its read-only Actions token and turns its
 # own kill switch on (desk/broker/ibkr_bridge/phone_kill.py); /resume to the bridge bot turns it off. A Kill
 # stays in Telegram's queue until the desk's next run, so the Kills already handed on are kept in a file and
-# never handed on twice. Up to three a shift (bridge-kill, bridge-kill-2, bridge-kill-3): a fourth Kill after
-# a third bridge /resume in one shift needs /stop to the bridge bot.
+# never handed on twice. Up to three a shift (bridge-kill, bridge-kill-2, bridge-kill-3); the bridge holds the
+# third for the rest of the day (/resume can't lift it), so no Kill tap ever goes unheeded.
 
 on:
   schedule:

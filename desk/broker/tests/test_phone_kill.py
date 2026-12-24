@@ -78,6 +78,16 @@ def test_a_second_and_third_kill_in_one_shift_stop_it_again_after_each_resume(se
     assert _kill(settings, p) is False
     gh.artifacts.append(artifact(13, "2026-12-16T17:00:00Z", name="bridge-kill-3"))
     assert _kill(settings, p) is True
+    # No fourth Kill is handed on, so the third holds for the day: /resume can't lift it.
+    (settings.root / "STOP").unlink()
+    assert _kill(settings, p) is True
+    assert (settings.root / "STOP").exists()
+
+
+def test_a_third_kill_from_yesterday_does_not_hold_today(tmp_path):
+    gh = FakeGitHub()
+    gh.artifacts = [artifact(13, "2026-12-15T17:00:00Z", name="bridge-kill-3")]
+    assert phone(tmp_path, gh).check() is False
 
 
 def test_resume_on_the_bridge_bot_is_not_undone_by_the_same_tap_but_a_new_tap_stops_it_again(settings):

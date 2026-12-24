@@ -189,7 +189,8 @@ class Day:
                 self.phone.reply("Kill switch ON: unfilled entries will be cancelled; stops stay at IBKR. /resume to undo.")
             elif cmd == "/resume":
                 stop_file.unlink(missing_ok=True)
-                still = " (The desk's own kill switch is still on.)" if self.kill() else ""
+                still = (" (Still ON: the desk's own kill switch, or a third Kill switch tap today, holds it.)"
+                         if self.kill() else "")
                 self.phone.reply("Kill switch off." + still)
             elif cmd == "/flatten":
                 stop_file.touch()

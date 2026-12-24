@@ -141,7 +141,10 @@ test("Kill switch turns the kill switch on", async () => {
   assert.ok(sent.endsWith(`\n${BRIDGE_KILL_LINE}`), sent);
   assert.match(BRIDGE_KILL_LINE, /^IBKR bridge: it stops too, within about a minute in market hours/);
   assert.match(BRIDGE_KILL_LINE, /no new orders, unfilled entries cancelled, stops and targets stay at IBKR/);
-  assert.match(BRIDGE_KILL_LINE, /send \/resume to the bridge bot\.$/);
+  assert.match(
+    BRIDGE_KILL_LINE,
+    /send \/resume to the bridge bot \(after a third Kill in one shift it stays stopped until tomorrow\)\.$/,
+  );
   assert.doesNotMatch(BRIDGE_KILL_LINE, /send \/stop/, "no extra step: the tap itself stops the bridge");
   assert.equal(ledger.getState("kill_switch"), "on");
   // A kill is not an answer to the alert itself.
