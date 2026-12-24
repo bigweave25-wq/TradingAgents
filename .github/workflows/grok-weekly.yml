@@ -100,6 +100,10 @@ jobs:
               --jq '.[] | select(.user.login == "github-actions[bot]" or (.author_association | IN("OWNER","MEMBER","COLLABORATOR"))) | "[\(.user.login)] \(.body)\n"' \
               >> "$RUNNER_TEMP/previous.md"
           fi
+          # The scorecard of who was right (scripts/scorecard.ts): for Grok to read, and for the issue.
+          node --disable-warning=ExperimentalWarning scripts/scorecard.ts > "$RUNNER_TEMP/scorecard.md" ||
+            echo "The scorecard could not be read this week." > "$RUNNER_TEMP/scorecard.md"
+          { echo; echo "TEAM SCORECARD:"; cat "$RUNNER_TEMP/scorecard.md"; } >> "$RUNNER_TEMP/previous.md"
 
       - name: Check the daily AI cap
         id: cap
@@ -141,6 +145,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
+          if [ -s "$RUNNER_TEMP/scorecard.md" ]; then
+            { echo; echo "---"; echo; cat "$RUNNER_TEMP/scorecard.md"; } >> "$RUNNER_TEMP/grok-weekly.md"
+          fi
           # Save the memo to the run's summary first, so it's never lost once xAI has been paid for it.
           cat "$RUNNER_TEMP/grok-weekly.md" >> "$GITHUB_STEP_SUMMARY"
           # GitHub answers HTTP 410 when Issues are turned off for the repository; say so plainly.
