@@ -4,8 +4,9 @@ import type { Alert, Proposal } from "../core/types.ts";
 import { html } from "../notify/fancy.ts";
 
 /**
- * Exit cues for the ideas you marked as taken (Paper trade it): one Telegram line each time the price
- * reaches the next step of the plan, from the live prices of the intraday runs. The desk already plays
+ * Exit cues for the ideas that count as taken (Paper trade it, or no tap with auto-take on): one
+ * Telegram line each time the price reaches the next step of the plan, from the live prices of the
+ * intraday runs. The desk already plays
  * these steps on paper; this tells you when, so you can do the same by hand. Nothing is placed for you.
  */
 export type Cue = "breakeven" | "target1" | "stop" | "outby";
