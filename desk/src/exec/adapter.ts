@@ -1,4 +1,5 @@
 import type { Bar, OutcomeStatus } from "../core/types.ts";
+import type { Costs } from "../engine/grade.ts";
 import type { OrderTicket } from "./ticket.ts";
 
 /** What became of a ticket once its session is over. */
@@ -15,6 +16,8 @@ export interface TicketResult {
   pnl: number;
   /** What it was played out on: minute bars (the real order of the day) or the daily bar. */
   basis?: "minute" | "daily";
+  /** The costs it was charged, so the money gate can charge them again. Missing on older tickets. */
+  costs?: Costs;
 }
 
 /**

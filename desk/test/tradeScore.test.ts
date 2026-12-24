@@ -99,8 +99,8 @@ test("the checks use nothing from after the idea's day", () => {
 test("the post score rewards the result, how much of the move was kept, and a calm path", () => {
   assert.equal(postScore(outcome({ fill: null, r: 0 })), null);
   const clean = postScore(outcome({ r: 2, mfeR: 2, maeR: 0 }));
-  const messy = postScore(outcome({ r: 2, mfeR: 4, maeR: -0.9 }));
-  const loss = postScore(outcome({ r: -1, exit: 97, mfeR: 0.2, maeR: -1 }));
+  const messy = postScore(outcome({ r: 2, mfeR: 4, maeR: 0.9 }));
+  const loss = postScore(outcome({ r: -1, exit: 97, mfeR: 0.2, maeR: 1 }));
   assert.ok(clean && messy && loss);
   assert.equal(clean.score, 10);
   assert.ok(messy.score < clean.score);
@@ -185,7 +185,7 @@ test("a miss review explains the gap, the market and the checks, and suggests a 
       fill: 100,
       status: "stop" as Outcome["status"],
       mfeR: 0,
-      maeR: -2.5,
+      maeR: 2.5,
     }),
     verdicts: [{ proposalId: "p1", by: "skeptic", kind: "veto", reason: "Late in the move" }],
     bars,
@@ -195,6 +195,7 @@ test("a miss review explains the gap, the market and the checks, and suggests a 
   });
   assert.match(r.title, /missed/);
   assert.ok(r.path.some((l) => /ATR from the entry/.test(l)));
+  assert.ok(r.path.some((l) => /worst -2\.50R/.test(l)));
   assert.ok(r.market && /SPY/.test(r.market));
   assert.deepEqual(r.news, ["Earnings on 2026-03-11"]);
   assert.ok(r.wrong.length > 0);
@@ -213,7 +214,7 @@ test("a beat review asks whether it could have been held longer", () => {
     pre: 3,
     post: 9.8,
     factors: { ...half, setup: 0.1, trend: 1 },
-    outcome: outcome({ r: 2, mfeR: 5, maeR: -0.1 }),
+    outcome: outcome({ r: 2, mfeR: 5, maeR: 0.1 }),
     verdicts: [],
   });
   assert.match(r.title, /worked/);

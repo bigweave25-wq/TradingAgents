@@ -7,7 +7,12 @@ import { ConfigError, loadConfig } from "../src/core/config.ts";
 import { Ledger, type TicketRow } from "../src/core/db.ts";
 import type { Bar, DeskConfig, ExecutionSettings, Proposal } from "../src/core/types.ts";
 import { gradeDay } from "../src/engine/grade.ts";
-import { type ExecutionAdapter, NotPaperError, requirePaper } from "../src/exec/adapter.ts";
+import {
+  type ExecutionAdapter,
+  NotPaperError,
+  requirePaper,
+  type TicketResult,
+} from "../src/exec/adapter.ts";
 import {
   fileTicket,
   gateKey,
@@ -227,6 +232,7 @@ function settledRow(i: number, r: number, pnl: number, fill: number | null = 100
       exit: fill,
       r,
       pnl,
+      costs: { slippageBps: 5, commissionPerShare: 0 },
     },
   };
 }
@@ -311,6 +317,11 @@ test("every run settles paper tickets at the harsh costs, the morning scan's and
   assert.ok(base && harsh);
   assert.ok((harsh?.fill ?? 0) > (base?.fill ?? 0), "a worse fill than the base guess");
   assert.ok((harsh?.pnl ?? 0) < (base?.pnl ?? 0));
+  // The ledger keeps what it was charged, for the money gate's doubled-cost test.
+  ledger.addTicket(t, "paper");
+  ledger.settleTicket(harsh);
+  assert.deepEqual(ledger.ticket(t.id)?.result?.costs, harsh.costs);
+  assert.ok((harsh.costs?.slippageBps ?? 0) >= 10);
   // The CLI builds every run's paper engine through the one harsh path, with the ledger.
   const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
   assert.doesNotMatch(cli, /paperAdapter\(config\)/, "no paper engine at base costs");
@@ -410,6 +421,17 @@ test("the gate wants an edge that is not luck and survives doubled costs", () =>
   const t = gateScore(thin, { ...CONFIG, costs: { slippageBps: 5, commissionPerShare: 0 } }, flatSpy);
   assert.ok(Math.abs((t.avgRDoubleCost ?? 0) - -0.02) < 1e-9);
   assert.ok(t.missing.includes("a positive average R even with costs doubled"));
+  // What the ticket paid is charged again, whatever the base guess says: 15 bps a side is 0.15R here.
+  const base = { ...CONFIG, costs: { slippageBps: 5, commissionPerShare: 0 } };
+  const paid = (costs?: { slippageBps: number; commissionPerShare: number }) =>
+    thin.map((row) => {
+      const { costs: _, ...result } = row.result as TicketResult;
+      return { ...row, result: costs ? { ...result, costs } : result };
+    });
+  const harsh = gateScore(paid({ slippageBps: 15, commissionPerShare: 0 }), base, flatSpy);
+  assert.ok(Math.abs((harsh.avgRDoubleCost ?? 0) - -0.12) < 1e-9);
+  // A ticket from before its costs were kept pays the least any paper trade pays, also 15 bps.
+  assert.equal(gateScore(paid(), base, flatSpy).avgRDoubleCost, harsh.avgRDoubleCost);
 });
 
 test("the app's equity curve ends where the money gate's return against SPY does", () => {
