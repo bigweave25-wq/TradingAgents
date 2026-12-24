@@ -112,6 +112,8 @@ The `State checked` line and the NEXT STEP block are required. Ryan should never
 - Paper trading only until Ryan says otherwise in writing in this file.
 - No AI moves money, changes brokerage settings, or merges code to the live desk.
 - API keys live only in GitHub Secrets, never in code, chats, or handoff notes.
+- No AI edits `.github/workflows/desk.yml`. Ryan changes it from his own account, because GitHub's timers for the desk depend on it.
+- `.claude/settings.json` blocks both in Claude Code: the order tools of Alpaca, Webull and Interactive Brokers, and edits to `desk.yml`. A test (`desk/test/workflows.test.ts`) fails if a block is removed.
 
 ---
 

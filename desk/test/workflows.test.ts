@@ -127,6 +127,34 @@ test("Claude sessions in this repo are denied every broker order, cancel and wri
     assert.ok(deny.has(`mcp__Webull__${tool}`), `Webull ${tool}`);
 });
 
+test("broker order tools are denied under any connector name, and look-up tools are not", () => {
+  const settings = JSON.parse(readFileSync(new URL(".claude/settings.json", root), "utf8")) as {
+    permissions: { deny: string[] };
+  };
+  // In a deny rule, * stands for any text, and the pattern must match the tool's whole name.
+  const patterns = settings.permissions.deny.filter((rule) => /^[\w*]+$/.test(rule));
+  const denied = (tool: string) =>
+    patterns.some((rule) => new RegExp(`^${rule.replaceAll("*", ".*")}$`).test(tool));
+  // The same connector has a different prefix depending on how a session loads it.
+  for (const prefix of ["", "claude_ai_"]) {
+    for (const tool of ["create_order_instruction", "delete_order_instruction"])
+      assert.ok(denied(`mcp__${prefix}Interactive_Brokers_IBKR__${tool}`), `${prefix}IBKR ${tool}`);
+    for (const tool of ["place_stock_instruction", "place_option_strategy_instruction", "revoke_instruction"])
+      assert.ok(denied(`mcp__${prefix}Webull__${tool}`), `${prefix}Webull ${tool}`);
+    for (const tool of ["Interactive_Brokers_IBKR__get_account_positions", "Webull__get_open_orders"])
+      assert.ok(!denied(`mcp__${prefix}${tool}`), `${prefix}${tool} only reads`);
+  }
+});
+
+test("Claude sessions in this repo are denied edits to desk.yml, which only Ryan changes", () => {
+  const settings = JSON.parse(readFileSync(new URL(".claude/settings.json", root), "utf8")) as {
+    permissions: { deny: string[] };
+  };
+  // An Edit rule covers every built-in tool that writes files.
+  assert.ok(settings.permissions.deny.includes("Edit(**/.github/workflows/desk.yml)"));
+  assert.ok(existsSync(new URL(".github/workflows/desk.yml", root)), "the rule names a file that exists");
+});
+
 interface Step {
   id?: string;
   name?: string;
