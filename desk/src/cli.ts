@@ -335,7 +335,8 @@ async function main(): Promise<number> {
   }
   if (command === "telegram" && positionals[1] === "chat-id")
     return telegramChatIdCommand(values.send ?? false);
-  if (command === "telegram" && positionals[1] === "quick") return quickTaps(values.minutes, values["kill-flag"]);
+  if (command === "telegram" && positionals[1] === "quick")
+    return quickTaps(values.minutes, values["kill-flag"]);
   // On GitHub Actions a scan that can't reach the phone must fail, not run green and silent.
   const unset = phoneSetupMissing(command);
   if (unset) {
@@ -2196,7 +2197,7 @@ async function quickTaps(minutes: string | undefined, killFlag?: string): Promis
         killed = true;
       }
     : undefined;
-  const answered = await answerTapsQuickly({ bot, chatId, until, stopAtKill });
+  const answered = await answerTapsQuickly({ bot, chatId, until, ...(stopAtKill && { stopAtKill }) });
   // Actions logs are public: a count, nothing about which alerts.
   console.log(`Answered ${answered} taps. The desk's runs log them.`);
   if (killed) console.log(`Kill switch tapped: wrote ${killFlag} for the IBKR bridge.`);

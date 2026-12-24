@@ -549,7 +549,11 @@ test("tap-answer shifts never cancel each other, and a late night shift stops at
   assert.match(shift("23:10"), /outside the trading day/);
   assert.equal(shift("12:03"), "quick --minutes 350 --kill-flag");
   assert.equal(shift("20:00"), "quick --minutes 150 --kill-flag", "stops by 22:30 UTC");
-  assert.equal(shift("05:41", "workflow_dispatch"), "quick --minutes 350 --kill-flag", "a shift by hand runs");
+  assert.equal(
+    shift("05:41", "workflow_dispatch"),
+    "quick --minutes 350 --kill-flag",
+    "a shift by hand runs",
+  );
 });
 
 test("a Kill tap is handed to the IBKR bridge as the bridge-kill artifact, and taps are still answered after", () => {
@@ -562,7 +566,7 @@ test("a Kill tap is handed to the IBKR bridge as the bridge-kill artifact, and t
   const steps = taps.jobs.answer.steps;
   const answer = stepNamed(steps, "Answer taps");
   assert.equal(answer.id, "answer");
-  assert.equal(answer.env?.KILL_FLAG, gh("runner.temp") + "/bridge-kill/kill.json");
+  assert.equal(answer.env?.KILL_FLAG, `${gh("runner.temp")}/bridge-kill/kill.json`);
   assert.match(answer.run ?? "", /telegram quick --minutes "\$MINUTES" --kill-flag "\$KILL_FLAG"/);
   assert.match(answer.run ?? "", /if \[ -f "\$KILL_FLAG" \]; then echo "killed=yes"/);
   const hand = stepNamed(steps, "Hand the Kill tap to the IBKR bridge");
@@ -570,7 +574,7 @@ test("a Kill tap is handed to the IBKR bridge as the bridge-kill artifact, and t
   assert.match(hand.uses ?? "", /^actions\/upload-artifact@[0-9a-f]{40}$/);
   // The name the bridge looks for (desk/broker/ibkr_bridge/phone_kill.py, ARTIFACT).
   assert.equal(hand.with?.name, "bridge-kill");
-  assert.equal(hand.with?.path, gh("runner.temp") + "/bridge-kill");
+  assert.equal(hand.with?.path, `${gh("runner.temp")}/bridge-kill`);
   const bridge = readFileSync(new URL("desk/broker/ibkr_bridge/phone_kill.py", root), "utf8");
   assert.match(bridge, /^ARTIFACT = "bridge-kill"$/m);
   const more = stepNamed(steps, "Keep answering taps");

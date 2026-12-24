@@ -107,7 +107,11 @@ test("quick taps: the first Kill tap from your chat is answered, handed on once,
     answers.map((a) => a.params.get("text")),
     [QUICK_REPLIES.take, QUICK_REPLIES.kill],
   );
-  assert.equal(tg.calls.filter((x) => x.method === "getUpdates").length, 1, "stopped at once, on the first look");
+  assert.equal(
+    tg.calls.filter((x) => x.method === "getUpdates").length,
+    1,
+    "stopped at once, on the first look",
+  );
   assert.equal(tg.queued(), 4, "still left for the desk, which turns its own kill switch on");
 });
 
