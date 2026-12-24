@@ -28,7 +28,7 @@ import {
 } from "../src/flow/rules.ts";
 import { replay } from "../src/lab/backtest.ts";
 import { councilVote, councilWeekly, formCouncil, loadCouncil, type Member } from "../src/lab/council.ts";
-import { diagnose } from "../src/lab/doctor.ts";
+import { DOCTOR, diagnose, doctorSymbols } from "../src/lab/doctor.ts";
 import {
   type Candidate,
   harshCosts,
@@ -317,7 +317,13 @@ test("every Doctor replay is logged as a try", () => {
   const r = libraryRecipe(strategy("donchian-20") as (typeof STRATEGIES)[number], "long");
   const g = group();
   const dates = g.calendar.filter((d) => d >= g.testFrom).slice(0, 12);
-  const graded = dates.map((d) => ({ worst: { fill: 1, tradeDate: d, r: 0 } }));
+  // Four ideas a day: the window's 40 ideas are the ten newest whole days.
+  const graded = dates.flatMap((d) =>
+    ["AAA", "BBB", "CCC", "DDD"].map((symbol) => ({
+      proposal: { symbol },
+      worst: { fill: 1, tradeDate: d, r: 0 },
+    })),
+  );
   const fake = Object.assign(Object.create(Ledger.prototype), {
     graded: () => graded,
     addTrial: (t: Parameters<Ledger["addTrial"]>[0]) => ledger.addTrial(t),
@@ -327,6 +333,34 @@ test("every Doctor replay is logged as a try", () => {
   const trials = ledger.trials();
   assert.ok(trials.length >= 2, "the recipe as it is plus its one-change variants");
   assert.ok(trials.every((t) => t.kind === "doctor"));
+  assert.equal(d.from, dates[2]);
+});
+
+test("the Doctor reads whole days and replays the stocks the recipe traded, not one busy day", () => {
+  const ledgerOf = (rows: { date: string; symbol: string; fill?: number | null }[]) =>
+    Object.assign(Object.create(Ledger.prototype), {
+      graded: () =>
+        rows.map((r) => ({
+          proposal: { symbol: r.symbol },
+          worst: { fill: r.fill === undefined ? 1 : r.fill, tradeDate: r.date, r: 0 },
+        })),
+    }) as Ledger;
+  const day = (date: string, n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => ({ date, symbol: `S${String(from + i).padStart(3, "0")}` }));
+  // Fifty ideas from one afternoon are one day's evidence: too little to diagnose.
+  assert.deepEqual(doctorSymbols(ledgerOf(day("2027-01-11", 50)), "r"), []);
+  const week = [
+    ...day("2027-01-04", 30, 900),
+    ...["2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08"].flatMap((d) => day(d, 2)),
+    ...day("2027-01-11", 90, 100),
+    { date: "2027-01-11", symbol: "NOFILL", fill: null },
+  ];
+  const symbols = doctorSymbols(ledgerOf(week), "r");
+  assert.equal(symbols.length, DOCTOR.maxSymbols);
+  assert.equal(new Set(symbols).size, symbols.length);
+  assert.ok(symbols.includes("S000") && symbols.some((s) => s >= "S185"), "spread over the whole list");
+  assert.ok(!symbols.some((s) => s >= "S900"), "five whole days are enough, so the older one is left out");
+  assert.ok(!symbols.includes("NOFILL"));
 });
 
 // --- The council ---

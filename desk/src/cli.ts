@@ -171,7 +171,7 @@ import { backtest, loadSeries, shiftDays } from "./lab/backtest.ts";
 import { benchmarkGraded, benchmarks, benchText } from "./lab/benchmarks.ts";
 import { councilBoard, councilBoardText, councilWeekly, formCouncil, loadCouncil } from "./lab/council.ts";
 import { dialTest } from "./lab/dialTest.ts";
-import { diagnose, diagnoses, saveDiagnosis } from "./lab/doctor.ts";
+import { diagnose, diagnoses, doctorSymbols, saveDiagnosis } from "./lab/doctor.ts";
 import { forwardRound } from "./lab/experiments.ts";
 import { gapGoText, runGapGo } from "./lab/gapGo.ts";
 import {
@@ -1230,7 +1230,11 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   const weekly = new Outbox();
   // The Doctor: each benched champion's recent trades replayed as they were and one change at a time.
   for (const recipe of active.filter((r) => r.status === "champion" && isBenched(ledger, r.id))) {
-    const d = diagnose({ recipe, ledger, series, regimeBars, config });
+    const traded = doctorSymbols(ledger, recipe.id);
+    if (!traded.length) continue;
+    const own = await loadSeries(tauric, traded, [recipe], config, shiftDays(today, -180), today);
+    if (!own.series.size) continue;
+    const d = diagnose({ recipe, ledger, series: own.series, regimeBars: own.regimeBars, config });
     if (!d) continue;
     saveDiagnosis(ledger, d);
     console.log(`Doctor: ${d.summary}.`);
