@@ -128,6 +128,30 @@ CREATE TABLE IF NOT EXISTS scoreboard (
 );
 `;
 
+/**
+ * What each AI seat was asked and what it said, word for word (agents/seats.ts). A record only: nothing
+ * reads it to pick, size, vote or alert, and it stays in the ledger, never on the dashboard or the phone.
+ * Created in migrate().
+ */
+const AI_ANSWERS = `
+CREATE TABLE IF NOT EXISTS ai_answers (
+  at TEXT NOT NULL, seat TEXT NOT NULL, model TEXT NOT NULL,
+  instructions TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL, problem TEXT
+);
+CREATE INDEX IF NOT EXISTS ai_answers_at ON ai_answers (at);
+`;
+
+/** One saved AI call. The problem is null when the seat answered in full. */
+export interface AiAnswer {
+  at: string;
+  seat: string;
+  model: string;
+  instructions: string;
+  question: string;
+  answer: string;
+  problem: string | null;
+}
+
 /** One cell of the scoreboard as saved. avgR, score and the rest are null where the cell has too few trades. */
 export interface ScoreboardRow {
   asOf: string;
@@ -281,6 +305,7 @@ export class Ledger {
     // New table, nothing to rewrite: ideas from before it are tagged by backfillMoods (risk/mood.ts).
     this.db.exec(MOODS);
     this.db.exec(SCOREBOARD);
+    this.db.exec(AI_ANSWERS);
   }
 
   /** The market's bars for this run (SPY's), and the trend dial's length. Null switches tagging off. */
@@ -1002,6 +1027,32 @@ export class Ledger {
 
   markReviewSent(proposalId: string): void {
     this.db.prepare("UPDATE reviews SET sent = 1 WHERE proposal_id = ?").run(proposalId);
+  }
+
+  /** Saves one AI call and drops those from before `keepSince` (ISO time), so the ledger stays small. */
+  saveAiAnswer(a: AiAnswer, keepSince: string): void {
+    this.db
+      .prepare(
+        "INSERT INTO ai_answers (at, seat, model, instructions, question, answer, problem) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(a.at, a.seat, a.model, a.instructions, a.question, a.answer, a.problem);
+    this.db.prepare("DELETE FROM ai_answers WHERE at < ?").run(keepSince);
+  }
+
+  /** The saved AI calls since `since` (ISO time), newest first. */
+  aiAnswers(since: string): AiAnswer[] {
+    return this.db
+      .prepare("SELECT * FROM ai_answers WHERE at >= ? ORDER BY at DESC, rowid DESC")
+      .all(since)
+      .map((row) => ({
+        at: String(row.at),
+        seat: String(row.seat),
+        model: String(row.model),
+        instructions: String(row.instructions),
+        question: String(row.question),
+        answer: String(row.answer),
+        problem: row.problem == null ? null : String(row.problem),
+      }));
   }
 
   getState(key: string): string | null {

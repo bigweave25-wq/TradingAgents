@@ -68,12 +68,14 @@ export async function caseAgainst(
 ): Promise<CaseAgainst | null> {
   if (!opts.apiKey && !opts.create) return null;
   if (opts.budget && !opts.budget.allowed()) return null;
-  const create =
+  const call =
     opts.create ??
     ((params: Anthropic.MessageCreateParamsNonStreaming) =>
       new Anthropic({ apiKey: opts.apiKey, fetch: aiFetch, maxRetries: 1, timeout: 60_000 }).messages.create(
         params,
       ));
+  // His question and answer are kept in the ledger, as every other seat's are.
+  const create = opts.budget?.keeping?.(call) ?? call;
   try {
     const response = await create({
       model: opts.model,

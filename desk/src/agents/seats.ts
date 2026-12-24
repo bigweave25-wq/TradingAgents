@@ -17,6 +17,9 @@ import type { AiSettings } from "../core/types.ts";
  * month reaches `monthlyBudgetUsd` they stay quiet until the next month, and once a day reaches
  * `dailyBudgetUsd` (default $20) they stay quiet until the next day (UTC). The phone gets one warning
  * when the month passes 50% of its budget and one when it passes 80%.
+ *
+ * Each call's exact question and answer are kept in the ledger for KEEP_ANSWERS_DAYS, so what a seat said
+ * can be checked against results later. That is a record only: nothing on the desk reads it to decide.
  */
 export type SeatName =
   | "chief"
@@ -196,7 +199,14 @@ export interface SeatBudget {
   record(usage: Usage): void;
   /** A call that failed (bad key, model name, outage): saved so the Chief can say so. */
   failed?(error: unknown): void;
+  /** The same call, with its question and answer kept in the ledger. For a seat that brings its own call. */
+  keeping?(create: CreateFn): CreateFn;
 }
+
+/** How long a saved AI answer is kept: past the four months or so a strategy needs for a verdict. */
+export const KEEP_ANSWERS_DAYS = 180;
+
+const asText = (x: unknown): string => (typeof x === "string" ? x : x == null ? "" : JSON.stringify(x));
 
 /** Ledger key of the last failed AI call: { at, seat, what }. Never the key or the prompt. */
 export const AI_ERROR_KEY = "ai:lastError";
@@ -318,7 +328,54 @@ export class AiDesk {
       allowed: () => this.allowed(seat),
       record: (u) => this.record(seat, u),
       failed: (e) => this.failed(seat, e),
+      keeping: (create) => this.keeping(seat, create),
     };
+  }
+
+  /** Passes a call through untouched and keeps its question and answer, or what went wrong, in the ledger. */
+  keeping(seat: SeatName, create: CreateFn): CreateFn {
+    return async (params) => {
+      let response: Anthropic.Message;
+      try {
+        response = await create(params);
+      } catch (error) {
+        this.keep(seat, params, "", aiErrorWhat(error));
+        throw error;
+      }
+      const content = Array.isArray(response?.content) ? response.content : [];
+      const text = content.map((b) => (b.type === "text" ? b.text : "")).join("");
+      const stop = response?.stop_reason;
+      const problem = stop === "refusal" ? "declined to answer" : stop === "max_tokens" ? "cut off" : null;
+      this.keep(seat, params, text, problem ?? (text.trim() ? null : "empty answer"));
+      return response;
+    };
+  }
+
+  /** Saves one call. A save that fails is logged and never stops the run. */
+  private keep(
+    seat: SeatName,
+    params: Anthropic.MessageCreateParamsNonStreaming,
+    answer: string,
+    problem: string | null,
+  ): void {
+    try {
+      const now = this.now();
+      this.ledger.saveAiAnswer(
+        {
+          at: now.toISOString(),
+          seat,
+          model: String(params.model),
+          instructions: asText(params.system),
+          question: params.messages.map((m) => asText(m.content)).join("\n\n"),
+          answer,
+          problem,
+        },
+        new Date(now.getTime() - KEEP_ANSWERS_DAYS * 86_400_000).toISOString(),
+      );
+    } catch (error) {
+      // The error's name only: the desk's logs are public.
+      console.warn(`  An AI answer (${seat}) wasn't saved: ${(error as Error)?.name ?? "error"}`);
+    }
   }
 
   /** Saves the last failed call, so a wrong key or model shows up in the Chief's health check. */
@@ -331,7 +388,7 @@ export class AiDesk {
 
   /** The raw call for a seat that needs its own structured answer, or null when that seat is off. */
   caller(seat: SeatName): CreateFn | null {
-    return this.seatOn(seat) ? this.client() : null;
+    return this.seatOn(seat) ? this.keeping(seat, this.client()) : null;
   }
 
   /** The SDK call, through the paper-only guard's AI fetch. */
@@ -348,7 +405,8 @@ export class AiDesk {
   async write(seat: SeatName, system: string, prompt: string, maxTokens = 3_000): Promise<string | null> {
     if (!this.allowed(seat)) return null;
     try {
-      const response = await this.client()({
+      const create = this.keeping(seat, this.client());
+      const response = await create({
         model: this.settings.model,
         max_tokens: maxTokens,
         system: `${system}\n\n${HOUSE_RULE}`,
