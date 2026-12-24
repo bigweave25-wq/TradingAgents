@@ -21,6 +21,50 @@ export function holdsOf(
     map.get(id) ?? (QUANT_RECIPE.test(id) ? QUANT_HOLD_DAYS : Number(/^council-h(\d+)$/.exec(id)?.[1] ?? 1));
 }
 
+/** A daily close can differ this much between two readings of the same day without any adjustment. */
+const SAME_PRICE = 0.0015;
+/** A move this big in an old close is a split, not a dividend. */
+const SPLIT_LIKE = 0.2;
+
+/**
+ * How the price history was rescaled since a plan was drawn: today's close for the plan's own day over the
+ * close it was drawn from. Every dividend or split rewrites the older prices, while the plan keeps the
+ * levels it was saved with, so a trade held through one was graded against prices on another scale.
+ *
+ * 1 when nothing changed. A one-session trade follows only a split: a dividend on its own day moves the
+ * open for real, and an order placed the evening before isn't moved with it.
+ */
+export function rescaled(
+  p: Pick<ProposalRow, "symbol" | "basedOn" | "lastClose">,
+  bars: readonly Bar[],
+  hold: number,
+): number {
+  if (p.symbol.includes("/") || !(p.lastClose > 0)) return 1;
+  const then = bars.find((b) => b.date === p.basedOn)?.close;
+  if (!then || !(then > 0)) return 1;
+  const ratio = then / p.lastClose;
+  const moved = Math.abs(ratio - 1);
+  if (moved < SAME_PRICE) return 1;
+  return hold > 1 || moved > SPLIT_LIKE ? ratio : 1;
+}
+
+/** Grades a plan on rescaled prices, and gives the fill and exit back on the plan's own scale. */
+function gradeOn(p: ProposalRow, ratio: number, grade: (plan: ProposalRow) => Outcome): Outcome {
+  if (ratio === 1) return grade(p);
+  const o = grade({
+    ...p,
+    entryLow: p.entryLow * ratio,
+    entryHigh: p.entryHigh * ratio,
+    stop: p.stop * ratio,
+    target1: p.target1 * ratio,
+    target2: p.target2 * ratio,
+    // The same money in the trade: a 2-for-1 split doubles the shares.
+    shares: Math.round(p.shares / ratio),
+  });
+  const back = (x: number | null) => (x === null ? null : Math.round((x / ratio) * 10_000) / 10_000);
+  return { ...o, fill: back(o.fill), exit: back(o.exit) };
+}
+
 export interface ReviewResult {
   graded: { proposal: ProposalRow; worst: Outcome; best: Outcome }[];
   skipped: string[];
@@ -77,8 +121,9 @@ export async function review(
       best = { ...graded, order: "best" };
     } else {
       const costs = gradingCosts(p.symbol, config);
-      worst = gradeHold(p.id, p, after, costs, "worst", hold);
-      best = gradeHold(p.id, p, after, costs, "best", hold);
+      const ratio = rescaled(p, bars.get(p.symbol) ?? [], hold);
+      worst = gradeOn(p, ratio, (plan) => gradeHold(p.id, plan, after, costs, "worst", hold));
+      best = gradeOn(p, ratio, (plan) => gradeHold(p.id, plan, after, costs, "best", hold));
     }
     ledger.saveOutcome(worst);
     ledger.saveOutcome(best);
