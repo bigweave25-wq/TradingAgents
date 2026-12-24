@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { INTRADAY_SUFFIX } from "../src/core/buckets.ts";
 import { nextTradingDay } from "../src/core/calendar.ts";
 import { Ledger } from "../src/core/db.ts";
 import type { Bar } from "../src/core/types.ts";
@@ -172,6 +173,42 @@ test("the replay plans only from earlier bars and keeps to the daily budget", ()
   }
   assert.ok([...perDay.values()].every((n) => n <= CONFIG.risk.maxAlertsPerDay));
 });
+
+test(
+  "a same-day idea holds back the morning plan only if it was alerted",
+  withDesk(async (ledger, dir) => {
+    const top = (await scan(ledger, market(), dir)).alerts[0];
+    const plan = ledger.proposal(top?.proposalId ?? "");
+    assert.ok(plan);
+    const sameDay = {
+      ...plan,
+      id: `${plan.basedOn}:${plan.symbol}:${plan.recipeId}${INTRADAY_SUFFIX}`,
+      recipeId: `${plan.recipeId}${INTRADAY_SUFFIX}`,
+    };
+    const later = async (alerted: boolean) => {
+      const fresh = new Ledger(":memory:");
+      try {
+        fresh.addProposal(sameDay, 10, alerted ? "alerted" : "shadow");
+        if (alerted)
+          fresh.addAlert({
+            id: "same-day",
+            proposalId: sameDay.id,
+            shares: 10,
+            riskDollars: 50,
+            outBy: "13:45",
+            text: "",
+            createdAt: NOW.toISOString(),
+          });
+        const result = await scan(fresh, market(), dir);
+        return { planned: fresh.proposal(plan.id) !== null, repeats: result.repeats };
+      } finally {
+        fresh.close();
+      }
+    };
+    assert.deepEqual(await later(false), { planned: true, repeats: 0 }, "logged only: nobody saw it");
+    assert.deepEqual(await later(true), { planned: false, repeats: 1 }, "sent already: not twice");
+  }),
+);
 
 test(
   "a scan that GitHub starts late plans nothing for a session that is nearly over",

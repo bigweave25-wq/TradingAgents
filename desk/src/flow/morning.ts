@@ -102,14 +102,18 @@ export interface ScanResult {
  * The morning run: grade what finished, then Rico proposes, the Risk Desk rules, and approved champion
  * ideas become alerts. Every idea is logged, whatever happens to it. Nothing is ever ordered.
  */
-/** Planned already for this session: by an earlier scan, or by a pre-market run of the intraday scan. */
+/**
+ * Planned already for this session: by an earlier morning scan, or by a pre-market or same-day run that
+ * alerted it. A same-day idea that was only logged (its strategy was benched, or the Risk Desk turned it
+ * down) reached nobody, so it doesn't stand in the way of the morning plan.
+ */
 function alreadyPlanned(
   ledger: Ledger,
   idea: { recipeId: string; symbol: string; basedOn: string },
 ): boolean {
   return (
     ledger.hasProposal(idea.recipeId, idea.symbol, idea.basedOn) ||
-    ledger.hasProposal(`${idea.recipeId}${INTRADAY_SUFFIX}`, idea.symbol, idea.basedOn)
+    ledger.hasAlerted(`${idea.recipeId}${INTRADAY_SUFFIX}`, idea.symbol, idea.basedOn)
   );
 }
 
