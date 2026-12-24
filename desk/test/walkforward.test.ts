@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bar } from "../src/core/types.ts";
+import { gradeHold } from "../src/engine/grade.ts";
+import { atr } from "../src/engine/indicators.ts";
+import { levels } from "../src/engine/setups.ts";
 import { replay } from "../src/lab/backtest.ts";
+import { summarize } from "../src/lab/stats.ts";
 import { addMonths, randomBaseline, seeded, walkForward } from "../src/lab/walkforward.ts";
 import { CONFIG, recipe, series } from "./helpers.ts";
 
@@ -69,6 +73,30 @@ test("the random-entry baseline is repeatable for a seed and says how often chan
   const r = seeded(3);
   const draws = Array.from({ length: 1000 }, r);
   assert.ok(draws.every((x) => x >= 0 && x < 1));
+});
+
+test("random entries are held as many sessions as the strategy, from the same entry day", () => {
+  const swing = recipe("swing", { holdDays: 3 });
+  const bars = market().get("UP2") as Bar[];
+  const one = new Map([["UP2", bars]]);
+  const trades = replay(swing, one, CONFIG, "2023-01-01", "2023-12-29");
+  assert.ok(trades.length > 5);
+  assert.ok(
+    trades.some(
+      (t) => t.worst.tradeDate > (bars[bars.findIndex((b) => b.date === t.proposal.basedOn) + 1]?.date ?? ""),
+    ),
+    "some trades ended after their entry day",
+  );
+  // With one stock to draw from, chance has no choice: its result can be worked out by hand.
+  const byHand = trades.map((t) => {
+    const i = bars.findIndex((b) => b.date === t.proposal.basedOn) + 1;
+    const before = bars.slice(0, i);
+    const range = atr(before, swing.genes.atrPeriod) as number;
+    const plan = levels("UP2", swing, before.at(-1) as Bar, range, 0, 0, { why: "random" });
+    return gradeHold("x", { ...plan, shares: t.shares }, bars.slice(i, i + 3), CONFIG.costs, "worst", 3);
+  });
+  const base = randomBaseline(trades, new Map([[swing.id, swing]]), one, CONFIG, 0, 2);
+  assert.deepEqual(base.runAvgR, [summarize(byHand).avgR, summarize(byHand).avgR]);
 });
 
 test("replay applies the trend dial as the live desk does: in a downtrend, one long a day at half size", () => {

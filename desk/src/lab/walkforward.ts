@@ -2,7 +2,7 @@ import type { Ledger } from "../core/db.ts";
 import { fmtPct, fmtR, table } from "../core/report.ts";
 import type { Bar, DeskConfig, Outcome, Recipe } from "../core/types.ts";
 import type { DailyBarsProvider } from "../data/provider.ts";
-import { gradeDay } from "../engine/grade.ts";
+import { gradeHold } from "../engine/grade.ts";
 import { atr } from "../engine/indicators.ts";
 import { levels } from "../engine/setups.ts";
 import { loadSeries, type ReplayTrade, replay, shiftDays } from "./backtest.ts";
@@ -95,7 +95,7 @@ export interface Baseline {
 
 /**
  * For each real trade, a random stock on the same day with the same recipe's entry, stop and targets
- * drawn from that stock's own prior bar and ATR, graded the same way.
+ * drawn from that stock's own prior bar and ATR, held for as many sessions and graded the same way.
  */
 export function randomBaseline(
   trades: readonly ReplayTrade[],
@@ -119,15 +119,20 @@ export function randomBaseline(
       for (let attempt = 0; attempt < 5; attempt++) {
         const symbol = symbols[Math.floor(rand() * symbols.length)] as string;
         const bars = series.get(symbol) as readonly Bar[];
-        const i = index.get(symbol)?.get(t.worst.tradeDate);
-        if (i === undefined || i < recipe.genes.atrPeriod + 1) continue;
+        // The session after the plan's, not the exit's: a held trade is dated by the day it ended.
+        const planned = index.get(symbol)?.get(t.proposal.basedOn);
+        if (planned === undefined || planned < recipe.genes.atrPeriod) continue;
+        const i = planned + 1;
+        const hold = recipe.genes.holdDays ?? 1;
+        const held = bars.slice(i, i + hold);
+        if (held.length < hold) continue;
         const before = bars.slice(0, i);
         const range = atr(before, recipe.genes.atrPeriod);
         const last = before.at(-1);
         if (!range || !last) continue;
         const plan = levels(symbol, recipe, last, range, 0, 0, { why: "random" });
         outcomes.push(
-          gradeDay(`random:${run}`, { ...plan, shares: t.shares }, bars[i] as Bar, config.costs, "worst"),
+          gradeHold(`random:${run}`, { ...plan, shares: t.shares }, held, config.costs, "worst", hold),
         );
         break;
       }
