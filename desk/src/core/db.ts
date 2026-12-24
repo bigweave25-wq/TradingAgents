@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Costs } from "../engine/grade.ts";
 import type { TicketResult } from "../exec/adapter.ts";
 import type { OrderTicket } from "../exec/ticket.ts";
 import { type Mood, type MoodLabel, moodAt, moodSeries } from "../risk/mood.ts";
@@ -270,6 +271,7 @@ export class Ledger {
     if (!has("proposals", "anchor")) this.db.exec("ALTER TABLE proposals ADD COLUMN anchor TEXT");
     if (!has("proposals", "exit_rule")) this.db.exec("ALTER TABLE proposals ADD COLUMN exit_rule TEXT");
     if (!has("tickets", "basis")) this.db.exec("ALTER TABLE tickets ADD COLUMN basis TEXT");
+    if (!has("tickets", "costs")) this.db.exec("ALTER TABLE tickets ADD COLUMN costs TEXT");
     if (!has("outcomes", "mfe_r")) this.db.exec("ALTER TABLE outcomes ADD COLUMN mfe_r REAL");
     if (!has("outcomes", "mae_r")) this.db.exec("ALTER TABLE outcomes ADD COLUMN mae_r REAL");
     if (!has("proposals", "break_even_r")) this.db.exec("ALTER TABLE proposals ADD COLUMN break_even_r REAL");
@@ -814,9 +816,20 @@ export class Ledger {
     this.db
       .prepare(
         `UPDATE tickets SET status = 'settled', trade_date = ?, result = ?, fill = ?, exit = ?, r = ?, pnl = ?,
-           basis = ?, settled_at = ? WHERE id = ? AND status = 'working'`,
+           basis = ?, costs = ?, settled_at = ? WHERE id = ? AND status = 'working'`,
       )
-      .run(r.tradeDate, r.status, r.fill, r.exit, r.r, r.pnl, r.basis ?? "daily", now(), r.ticketId);
+      .run(
+        r.tradeDate,
+        r.status,
+        r.fill,
+        r.exit,
+        r.r,
+        r.pnl,
+        r.basis ?? "daily",
+        r.costs ? JSON.stringify(r.costs) : null,
+        now(),
+        r.ticketId,
+      );
   }
 
   cancelTicket(id: string, note: string): void {
@@ -1138,6 +1151,7 @@ function toTicketRow(row: Row): TicketRow {
             r: Number(row.r),
             pnl: Number(row.pnl),
             basis: row.basis === "minute" ? "minute" : "daily",
+            ...(row.costs == null ? {} : { costs: JSON.parse(String(row.costs)) as Costs }),
           }
         : null,
     note: row.note == null ? null : String(row.note),

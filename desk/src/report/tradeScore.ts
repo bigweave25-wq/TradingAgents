@@ -68,6 +68,8 @@ export const SCORE = {
   outlierSample: 10,
 } as const;
 
+/** The furthest a trade went against you. It is graded as a distance, so it reads as a minus. */
+const worstPoint = (maeR: number) => (maeR === 0 ? "0.00" : `-${Math.abs(maeR).toFixed(2)}`);
 const clamp01 = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0.5);
 const round2 = (x: number) => Math.round(x * 100) / 100;
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
@@ -156,7 +158,7 @@ export function postScore(o: Outcome): { score: number; parts: PostParts } | nul
   const mfe = o.mfeR ?? null;
   const mae = o.maeR ?? null;
   const capture = mfe !== null && mfe > 0 ? clamp01(o.r / mfe) : o.r >= 0 ? 1 : 0;
-  const calm = mae !== null ? clamp01(1 - Math.abs(Math.min(0, mae))) : o.r >= 0 ? 1 : 0;
+  const calm = mae !== null ? clamp01(1 - Math.abs(mae)) : o.r >= 0 ? 1 : 0;
   const score = round2(10 * (0.6 * result + 0.25 * capture + 0.15 * calm));
   return {
     score,
@@ -438,7 +440,7 @@ export function reviewOf(input: ReviewInput): Review {
   }
   if (o.fill !== null) path.push(`Filled at $${o.fill.toFixed(2)}.`);
   if (o.mfeR !== undefined && o.mfeR !== null && o.maeR !== undefined && o.maeR !== null)
-    path.push(`Best point ${o.mfeR >= 0 ? "+" : ""}${o.mfeR.toFixed(2)}R, worst ${o.maeR.toFixed(2)}R.`);
+    path.push(`Best point ${o.mfeR >= 0 ? "+" : ""}${o.mfeR.toFixed(2)}R, worst ${worstPoint(o.maeR)}R.`);
   path.push(
     `${o.status === "stop" ? "Stopped out" : o.status.startsWith("target") ? "Hit its target" : "Closed at the time stop"}${o.exit !== null ? ` at $${o.exit.toFixed(2)}` : ""}: ${o.r >= 0 ? "+" : ""}${o.r.toFixed(2)}R.`,
   );

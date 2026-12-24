@@ -100,6 +100,7 @@ export class PaperAdapter implements ExecutionAdapter {
     outcome ??= gradeDay(t.proposalId, plan, session, costs, "worst");
     return {
       basis,
+      costs,
       ticketId: t.id,
       tradeDate: outcome.tradeDate,
       status: outcome.status,

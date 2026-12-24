@@ -3,10 +3,16 @@ import { completedBars, newYorkNow } from "../core/clock.ts";
 import type { Ledger, TicketRow } from "../core/db.ts";
 import type { Bar, DeskConfig } from "../core/types.ts";
 import { type DailyBarsProvider, DataError } from "../data/provider.ts";
-import { minimumTopUp } from "../engine/grade.ts";
+import { type Costs, minimumTopUp } from "../engine/grade.ts";
 import { bootstrapLowerMean } from "../lab/stats.ts";
 import { type ExecutionAdapter, requirePaper, type TicketResult } from "./adapter.ts";
 import { executionSettings, type OrderTicket } from "./ticket.ts";
+
+/** The least a paper trade pays (lab/lab.ts harshCosts): three times the slippage, 10 bps a side or more. */
+const leastPaperCosts = (base: Costs): Costs => ({
+  ...base,
+  slippageBps: Math.max(10, 3 * base.slippageBps),
+});
 
 /** Saves a new ticket to the ledger and hands it to the (paper) adapter. */
 export async function fileTicket(
@@ -144,15 +150,18 @@ export function gateScore(
   const avgRFloor = bootstrapLowerMean(rs);
   if (trades >= needed && (avgRFloor === null || avgRFloor <= 0))
     missing.push("an average R whose cautious floor (5th percentile) is above zero, not just luck");
-  const slip = config.costs.slippageBps / 10_000;
   const doubled = filledRows.map((row) => {
     const res = row.result as TicketResult;
     const t = row.ticket;
     const far = t.side === "long" ? t.entry.high : t.entry.low;
     const risk = Math.abs(far - t.stop);
-    const minimum = t.quantity > 0 ? minimumTopUp(t.quantity, config.costs) / t.quantity : 0;
+    // The costs this ticket really paid, once more. Tickets from before they were kept are charged the
+    // rate every paper trade pays at least (exec/paperCosts.ts), never the desk's lower base guess.
+    const costs = res.costs ?? leastPaperCosts(config.costs);
+    const slip = costs.slippageBps / 10_000;
+    const minimum = t.quantity > 0 ? minimumTopUp(t.quantity, costs) / t.quantity : 0;
     const cost =
-      ((res.fill ?? 0) + (res.exit ?? res.fill ?? 0)) * slip + 2 * config.costs.commissionPerShare + minimum;
+      ((res.fill ?? 0) + (res.exit ?? res.fill ?? 0)) * slip + 2 * costs.commissionPerShare + minimum;
     return risk > 0 ? res.r - cost / risk : res.r;
   });
   const avgRDoubleCost = trades ? doubled.reduce((a, b) => a + b, 0) / trades : null;
