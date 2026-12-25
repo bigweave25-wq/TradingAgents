@@ -1,0 +1,40 @@
+name: Risk flag
+
+# Names any limit, setting or timer that a pull request changes, in one comment on it, before the owner merges.
+# pull_request_target runs this file and the script as they are on main, never the pull request's own copies, so a pull
+# request can't switch off its own warning. Its files are only read as text. No secrets, and nothing is blocked.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write # for the one comment
+
+concurrency:
+  group: risk-flag-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  flag:
+    name: Risk flag
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Name what it changes
+        shell: bash # stops on an error in the script, so a check that didn't work shows red
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node --disable-warning=ExperimentalWarning scripts/risk-flag.ts HEAD "$HEAD" --post "$PR" | tee -a "$GITHUB_STEP_SUMMARY"

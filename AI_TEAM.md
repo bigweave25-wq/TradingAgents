@@ -58,9 +58,10 @@ Grok's signals are one input, never a trigger on their own.
    - `APPROVE`, `QUESTIONS`, or `CHANGES NEEDED`
    - the top 3 issues at most, each with the file and line
    - anything that could lose money, place a wrong order, or leak an API key (always flagged first)
-4. If Grok says `CHANGES NEEDED`, the review goes back to Claude, who fixes it or explains why not.
-5. If Claude and Grok disagree, Claude decides and writes down why in the PR. Claude asks Ryan only when the point is a rule change, real money, something hard to undo, or Claude is genuinely unsure. No endless back and forth.
-6. Ryan merges. Nothing reaches the live desk without his merge.
+4. A second GitHub Action (`risk-flag.yml`, free) names every limit, setting, timer and safety check that the PR changes, in one PR comment, so the owner sees it before merging. It runs its own code from main, never from the PR, and blocks nothing. It can't see a number written inside a function, so no comment doesn't prove a change is harmless.
+5. If Grok says `CHANGES NEEDED`, the review goes back to Claude, who fixes it or explains why not.
+6. If Claude and Grok disagree, Claude decides and writes down why in the PR. Claude asks Ryan only when the point is a rule change, real money, something hard to undo, or Claude is genuinely unsure. No endless back and forth.
+7. Ryan merges. Nothing reaches the live desk without his merge.
 
 ---
 
