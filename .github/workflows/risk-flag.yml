@@ -1,6 +1,6 @@
 name: Risk flag
 
-# Names any limit, setting or timer that a pull request changes, in one comment on it, before Ryan merges.
+# Names any limit, setting or timer that a pull request changes, in one comment on it, before the owner merges.
 # pull_request_target runs this file and the script as they are on main, never the pull request's own copies, so a pull
 # request can't switch off its own warning. Its files are only read as text. No secrets, and nothing is blocked.
 on:
