@@ -10,6 +10,7 @@ import { moodBars, readMood } from "../risk/mood.ts";
 import { shortsOff, stopTooTight } from "../risk/riskDesk.ts";
 import { panelLine } from "./panel.ts";
 import { holdsOf, type ReviewResult, review } from "./review.ts";
+import { isBenched } from "./selfReview.ts";
 
 export interface SideIdea {
   proposal: Proposal;
@@ -24,7 +25,7 @@ export interface SideResult {
   /** The last finished day the ideas were drawn from. */
   day: string | null;
   ideas: SideIdea[];
-  /** Logged and graded, but over the day's budget or too small to size. */
+  /** Logged and graded, but not sent: over the day's budget, too small to size, or from a benched champion. */
   logged: number;
   repeats: number;
   /** Futures ideas left out because the stop sat under the minimum distance from the entry. */
@@ -254,6 +255,19 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     const perUnit = Math.abs(far - proposal.stop);
     const raw = perUnit > 0 ? Math.min(riskDollars / perUnit, maxValue / far) : 0;
     const quantity = cls.fractional ? Math.floor(raw * 1e6) / 1e6 : Math.floor(raw);
+    // The bench holds here too: a benched champion's idea is logged and graded, and leaves the day's budget
+    // and the pair or fund to the champions still in play.
+    if (isBenched(ledger, idea.recipeId)) {
+      ledger.addProposal(proposal, quantity, "shadow");
+      ledger.addVerdict({
+        proposalId: proposal.id,
+        by: "risk-desk",
+        kind: "comment",
+        reason: `${cls.kind}: champion benched by the self-review, graded in shadow, never alerted`,
+      });
+      result.logged++;
+      continue;
+    }
     const noShorts = proposal.side === "short" ? shortsOff(config) : null;
     const send =
       budget > 0 && quantity > 0 && !symbolsToday.has(proposal.symbol) && !result.stopped && !noShorts;

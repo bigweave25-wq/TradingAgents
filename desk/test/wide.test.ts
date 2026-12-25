@@ -4,7 +4,7 @@ import { bucketOf } from "../src/core/buckets.ts";
 import { loadRecipes } from "../src/core/config.ts";
 import { Ledger } from "../src/core/db.ts";
 import { checkUniverseRequest, GuardError } from "../src/core/guard.ts";
-import type { Bar } from "../src/core/types.ts";
+import type { Bar, Recipe } from "../src/core/types.ts";
 import { alpacaDaily, type BatchDailyBars, withFallback } from "../src/data/alpacaDaily.ts";
 import { DataError } from "../src/data/provider.ts";
 import { averageRangePct, parseDirectory, scanSymbols } from "../src/data/universe.ts";
@@ -441,6 +441,53 @@ test("a crypto scan told to stop (taps unread) logs its ideas but sends none", a
     assert.ok(ledger.proposals().every((p) => p.status === "shadow"));
   } finally {
     ledger.close();
+  }
+});
+
+test("a benched champion's crypto and futures ideas are graded in shadow and take no place", async () => {
+  const up = series(80, (i) => 50 + i * 0.5);
+  const last = up.at(-1)?.date ?? "";
+  const benched = recipe("benched");
+  const playing = recipe("playing", { target2R: 4 });
+  const config = {
+    ...CONFIG,
+    crypto: { symbols: ["BTC/USD"], riskPerTradePct: 0.25, maxPerDay: 1 },
+    futures: { standIns: { GLD: "gold futures" }, riskPerTradePct: 0.25, maxPerDay: 1 },
+  };
+  const provider = fakeProvider(
+    new Map([
+      ["BTC/USD", up],
+      ["GLD", up],
+    ]),
+  );
+  for (const scan of [cryptoScan, futuresScan]) {
+    const run = async (recipes: Recipe[], bench: string) => {
+      const ledger = new Ledger(":memory:");
+      try {
+        ledger.setState(`benched:${benched.id}`, bench);
+        const now = new Date(`${last}T23:59:00Z`);
+        const result = await scan({ ledger, config, recipes, provider, now });
+        const rows = ledger.proposals().map((p) => ({ id: p.recipeId.split("~")[0], status: p.status }));
+        return { sent: result.ideas.map((i) => i.proposal.recipeId.split("~")[0]), rows, result };
+      } finally {
+        ledger.close();
+      }
+    };
+    const alone = await run([benched], "its last 24 graded ideas over 6 days average -0.20R");
+    assert.deepEqual(alone.sent, [], `${scan.name}: nothing is sent`);
+    assert.deepEqual(
+      alone.rows,
+      [{ id: benched.id, status: "shadow" }],
+      "but it is still logged, to be graded",
+    );
+    assert.equal(alone.result.logged, 1);
+
+    // It comes first in the list, but the one place of the day goes to the champion still in play.
+    const both = await run([benched, playing], "it fell 8.4R below its best (the limit is 8R)");
+    assert.deepEqual(both.sent, [playing.id]);
+
+    // Reinstated (the self-review clears the bench), it alerts again.
+    assert.deepEqual((await run([benched], "")).sent, [benched.id]);
   }
 });
 
