@@ -161,16 +161,28 @@ test("timers that come, go or are commented out are named, and so is any other c
   assert.match(moved[1] ?? "", /Timer added:\*\* `0 1 \* \* \*`/);
   assert.equal(names(JOB, null, old).length, 2);
   assert.equal(names(JOB, old, null).length, 2);
-  assert.match(names(JOB, old, old.replace('- cron: "23', '# - cron: "23'))[0] ?? "", /Timer removed/);
+  const off = names(JOB, old, old.replace('- cron: "23', '# - cron: "23'));
+  assert.equal(off.length, 1);
+  assert.match(off[0] ?? "", /Timer removed/);
   assert.match(names(JOB, "on:\n", "on:\n  - cron: 1 2 * * *\n")[0] ?? "", /Timer added/);
-  assert.match(names(JOB, old, `${old}permissions: write-all\n`)[0] ?? "", /Automatic job changed/);
+  assert.match(
+    names(JOB, old, `${old}permissions: write-all\n`)[0] ?? "",
+    /Automatic job changed.*with the same timers/,
+  );
   assert.match(names(".github/workflows/risk-flag.yml", "a", "b")[0] ?? "", /Automatic job changed/);
+});
+
+test("a new timer doesn't hide another change to the same job", () => {
+  const old = 'on:\n  schedule:\n    - cron: "23 1 * * *"\n';
+  const found = names(JOB, old, `${old.replace("23 1", "0 1")}permissions: write-all\n`);
+  assert.equal(found.length, 3);
+  assert.match(found[2] ?? "", /Automatic job changed.*in more than its timers/);
 });
 
 test("the real timers of the desk are all seen", () => {
   const text = read(".github/workflows/desk.yml");
   const on = (parse(text) as { on: { schedule: { cron: string }[] } }).on.schedule.map((s) => s.cron);
-  const found = names(".github/workflows/desk.yml", text, "on: {}\n");
+  const found = names(".github/workflows/desk.yml", text, text.replace(/^\s*- cron:.*\n/gm, ""));
   assert.equal(found.length, new Set(on).size);
   for (const cron of on)
     assert.ok(

@@ -119,6 +119,9 @@ export function timers(text: string): Set<string> {
   );
 }
 
+/** The rest of a workflow file. A timer that is commented out is left out too: it is named as removed. */
+const besidesTimers = (text: string) => text.replace(/^\s*(?:#\s*)?-\s*cron:.*\n?/gm, "");
+
 function differ(kind: string, f: Changed, read: (text: string) => Map<string, string>): string[] {
   const holds = "which holds limits or settings";
   if (f.before === null) return [];
@@ -162,6 +165,8 @@ export function findings(files: readonly Changed[]): string[] {
       for (const t of added) out.push(`**Timer added:** ${show(t)} in ${show(f.path)} (times are UTC)`);
       if (!gone.length && !added.length)
         out.push(`**Automatic job changed:** ${show(f.path)}, with the same timers`);
+      else if (f.before && f.after && besidesTimers(f.before) !== besidesTimers(f.after))
+        out.push(`**Automatic job changed:** ${show(f.path)}, in more than its timers`);
     }
     const guard = Object.hasOwn(GUARDS, f.path) ? GUARDS[f.path] : undefined;
     if (guard) out.push(`**Safety check changed:** ${show(f.path)}, ${guard}`);
