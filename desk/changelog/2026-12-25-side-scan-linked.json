@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-25",
+  "change": "changed",
+  "what": "The daily crypto and futures scans now use the stock scans' linked-trade rule among their own ideas of the day: a second idea on the same side that moves with one already sent (0.8 correlation or more over 60 sessions) is graded in shadow instead of alerted. A second run the same day also remembers what the first one sent. No limit's number changed.",
+  "why": "Two funds that follow the same market, such as USO and BNO for crude oil, could both be alerted on one day: one bet at twice the size. The stock scans already refuse that. A test on made-up prices showed it; it had not happened live."
+}

@@ -6,6 +6,7 @@ import { type DailyBarsProvider, DataError } from "../data/provider.ts";
 import { averageRangePct, DEFAULT_MIN_RANGE_PCT } from "../data/universe.ts";
 import { runSetup } from "../engine/setups.ts";
 import { type CouncilRun, councilScan } from "../lab/council.ts";
+import { linkedTo, type Position } from "../risk/linked.ts";
 import { moodBars, readMood } from "../risk/mood.ts";
 import { shortsOff, stopTooTight } from "../risk/riskDesk.ts";
 import { panelLine } from "./panel.ts";
@@ -230,11 +231,14 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     .filter((i) => i !== null)
     .sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol));
 
-  const alreadyToday = ledger
+  // What this lane has already sent for the day, by an earlier run too: the count for the budget, and the
+  // positions a new idea must not double.
+  const sent: Position[] = ledger
     .proposals()
-    .filter((p) => p.basedOn === day && p.recipeId.endsWith(cls.suffix) && p.status === "alerted").length;
-  let budget = Math.max(0, cls.maxPerDay - alreadyToday);
-  const symbolsToday = new Set<string>();
+    .filter((p) => p.basedOn === day && p.recipeId.endsWith(cls.suffix) && p.status === "alerted")
+    .map((p) => ({ symbol: p.symbol, side: p.side }));
+  let budget = Math.max(0, cls.maxPerDay - sent.length);
+  const symbolsToday = new Set(sent.map((p) => p.symbol));
   const riskDollars = (config.account.size * cls.riskPerTradePct) / 100;
   const maxValue = (config.account.size * config.risk.maxPositionPct) / 100;
   for (const idea of ideas) {
@@ -255,8 +259,16 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     const raw = perUnit > 0 ? Math.min(riskDollars / perUnit, maxValue / far) : 0;
     const quantity = cls.fractional ? Math.floor(raw * 1e6) / 1e6 : Math.floor(raw);
     const noShorts = proposal.side === "short" ? shortsOff(config) : null;
+    // The linked-trade rule of the stock scans: two crude-oil funds bought together are one bet at twice
+    // the size. Only this lane's own ideas of the day count; the stock account keeps its own check.
+    const link = linkedTo(proposal, sent, bars, () => null, config.risk.maxCorrelation);
     const send =
-      budget > 0 && quantity > 0 && !symbolsToday.has(proposal.symbol) && !result.stopped && !noShorts;
+      budget > 0 &&
+      quantity > 0 &&
+      !symbolsToday.has(proposal.symbol) &&
+      !result.stopped &&
+      !noShorts &&
+      !link;
     ledger.addProposal(proposal, quantity, send ? "alerted" : "shadow");
     ledger.addVerdict({
       proposalId: proposal.id,
@@ -268,7 +280,9 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
           ? `${cls.kind}: ${noShorts}, graded in shadow`
           : quantity <= 0
             ? `${cls.kind}: too small to size`
-            : `${cls.kind}: over today's budget, graded in shadow`,
+            : link
+              ? `${cls.kind}: ${link}, graded in shadow`
+              : `${cls.kind}: over today's budget, graded in shadow`,
     });
     if (!send) {
       result.logged++;
@@ -276,6 +290,7 @@ async function sideScan(opts: ScanOpts, cls: SideClass): Promise<SideResult> {
     }
     budget--;
     symbolsToday.add(proposal.symbol);
+    sent.push({ symbol: proposal.symbol, side: proposal.side });
     // The bars and recipe it was drawn from, so `desk replay` can show it again (stand-ins: with the
     // share floor off, as standInSetup ran it).
     const recipe = champions.find((r) => r.id === idea.recipeId);

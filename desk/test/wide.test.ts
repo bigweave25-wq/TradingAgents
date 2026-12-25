@@ -334,7 +334,15 @@ test("crypto can produce an idea at real coin volumes: the share floors skip pai
       provider: fakeProvider(data),
       now: new Date(`${last}T23:59:00Z`),
     });
-    assert.deepEqual(result.ideas.map((i) => i.proposal.symbol).sort(), ["BTC/USD", "ETH/USD", "SOL/USD"]);
+    // Every pair gets its idea. These three rise in step, so the linked-trade rule sends one of them.
+    assert.deepEqual(
+      ledger
+        .proposals()
+        .map((p) => p.symbol)
+        .sort(),
+      ["BTC/USD", "ETH/USD", "SOL/USD"],
+    );
+    assert.equal(result.ideas.length, 1);
     // A stock at the same volume still gets nothing.
     const stock = await futuresScan({
       ledger,
@@ -493,4 +501,83 @@ test("the futures scan leaves out an idea whose stop is under the minimum distan
   assert.equal(strict.result.ideas.length, 0);
   assert.equal(strict.result.tooTight, 1);
   assert.equal(strict.logged, 0, "an idea the stop rule blocks never enters the record");
+});
+
+test("two funds that move as one are one bet: the futures scan sends the first and shadows the second", async () => {
+  // Two crude-oil funds that move together, and a gold fund that goes its own way.
+  const oil = (scale: number) => series(80, (i) => scale * (50 + i * 0.5 + (i % 2 ? 0.6 : 0)));
+  const gold = series(80, (i) => 50 + i * 0.5 + (i % 4 < 2 ? 0.6 : 0));
+  const last = gold.at(-1)?.date ?? "";
+  const run = async (names: string[], first: string[] = []) => {
+    const ledger = new Ledger(":memory:");
+    try {
+      const all = new Map([
+        ["USO", oil(1)],
+        ["BNO", oil(1.1)],
+        ["GLD", gold],
+      ]);
+      const scan = (symbols: string[]) =>
+        futuresScan({
+          ledger,
+          config: {
+            ...CONFIG,
+            futures: {
+              standIns: Object.fromEntries(symbols.map((s) => [s, `${s} futures`])),
+              riskPerTradePct: 0.25,
+              maxPerDay: 3,
+            },
+          },
+          recipes: [recipe("long")],
+          provider: fakeProvider(all),
+          now: new Date(`${last}T23:00:00Z`),
+        });
+      const before = first.length ? (await scan(first)).ideas : [];
+      const sent = [...before, ...(await scan(names)).ideas].map((i) => i.proposal.symbol).sort();
+      const held = ledger.proposals().filter((p) => p.status === "shadow");
+      const why = held.flatMap((p) => ledger.verdicts(p.id).map((v) => v.reason)).join("; ");
+      return { sent, held: held.map((p) => p.symbol), why };
+    } finally {
+      ledger.close();
+    }
+  };
+  const got = await run(["USO", "BNO", "GLD"]);
+  assert.equal(got.sent.length, 2, "one oil fund and the gold fund");
+  assert.ok(got.sent.includes("GLD"), "a fund that moves on its own is still sent");
+  assert.equal(got.held.length, 1);
+  assert.match(got.why, /futures: moves with open (USO|BNO) long, correlation 1\.00 .*graded in shadow/);
+
+  // A second run the same day remembers what the first one sent.
+  const twice = await run(["USO", "BNO"], ["USO"]);
+  assert.deepEqual(twice.sent, ["USO"]);
+  assert.deepEqual(twice.held, ["BNO"]);
+});
+
+test("two coins that move together are one bet: the crypto scan sends one, though the day has room for two", async () => {
+  const ledger = new Ledger(":memory:");
+  try {
+    const up = series(80, (i) => 50 + i * 0.5 + (i % 2 ? 0.6 : 0));
+    const last = up.at(-1)?.date ?? "";
+    const result = await cryptoScan({
+      ledger,
+      config: {
+        ...CONFIG,
+        crypto: { symbols: ["BTC/USD", "ETH/USD"], riskPerTradePct: 0.25, maxPerDay: 2 },
+      },
+      recipes: [recipe("long")],
+      provider: fakeProvider(
+        new Map([
+          ["BTC/USD", up],
+          ["ETH/USD", up.map((b) => ({ ...b }))],
+        ]),
+      ),
+      now: new Date(`${last}T23:59:00Z`),
+    });
+    assert.deepEqual(
+      result.ideas.map((i) => i.proposal.symbol),
+      ["BTC/USD"],
+    );
+    assert.equal(result.logged, 1, "the other is still logged and graded");
+  } finally {
+    ledger.close();
+  }
 });
