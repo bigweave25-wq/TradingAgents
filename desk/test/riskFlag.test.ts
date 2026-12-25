@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -313,8 +322,9 @@ test("risk-flag.yml runs main's own copy, reads code, writes one comment, and sh
     permissions: Record<string, string>;
     jobs: Record<string, { if: string; permissions?: unknown; steps: Record<string, unknown>[] }>;
   };
+  // pull_request_target never starts here: GitHub blocks it by default in public repositories.
   assert.deepEqual(w.on, {
-    pull_request_target: { types: ["opened", "synchronize", "reopened", "ready_for_review"] },
+    pull_request: { types: ["opened", "synchronize", "reopened", "ready_for_review"] },
   });
   assert.deepEqual(w.permissions, { contents: "read", "pull-requests": "write" });
   assert.deepEqual(Object.keys(w.jobs), ["flag"]);
@@ -336,4 +346,15 @@ test("risk-flag.yml runs main's own copy, reads code, writes one comment, and sh
   );
   assert.equal(steps.filter((s) => s.run).length, 1);
   assert.doesNotMatch(text, /secrets\.|continue-on-error/);
+});
+
+test("no job waits for an event that GitHub blocks in a public repository", () => {
+  const dir = ".github/workflows";
+  const files = readdirSync(join(root, dir)).filter((f) => /\.ya?ml$/.test(f));
+  assert.ok(files.length > 5);
+  for (const f of files) {
+    const on = (parse(read(`${dir}/${f}`)) as { on: unknown }).on;
+    const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on as object);
+    assert.ok(!events.includes("pull_request_target"), f);
+  }
 });

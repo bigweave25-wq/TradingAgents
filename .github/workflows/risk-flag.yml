@@ -1,10 +1,12 @@
 name: Risk flag
 
 # Names any limit, setting or timer that a pull request changes, in one comment on it, before the owner merges.
-# pull_request_target runs this file and the script as they are on main, never the pull request's own copies, so a pull
-# request can't switch off its own warning. Its files are only read as text. No secrets, and nothing is blocked.
+# It runs the script as it is on main, never the pull request's own copy, and only reads the pull request's files as text.
+# This file is the pull request's own copy: a pull request that changes how this job runs fails desk/test/riskFlag.test.ts.
+# Not pull_request_target, which GitHub blocks by default in public repositories since December 2, 2026: the job never
+# started. No secrets, and nothing is blocked.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
