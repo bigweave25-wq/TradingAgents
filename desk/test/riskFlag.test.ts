@@ -11,6 +11,7 @@ import {
   constants,
   findings,
   GUARDS,
+  LISTED,
   MARKER,
   MAX_LINES,
   SETTINGS,
@@ -29,8 +30,8 @@ const names = (path: string, before: string | null, after: string | null) =>
   findings([{ path, before, after }]);
 
 test("every value in the real settings files is seen", () => {
-  assert.deepEqual([...SETTINGS], [CONFIG, "desk/broker/settings.example.json"]);
-  for (const path of SETTINGS) {
+  for (const path of [CONFIG, "desk/broker/settings.example.json"]) {
+    assert.match(path, SETTINGS);
     const text = read(path);
     const whole = JSON.parse(text) as Record<string, unknown>;
     let seen = 0;
@@ -151,6 +152,40 @@ test("words, comments, layout and new names in the code are not", () => {
 test("two long values that look alike are still named", () => {
   const long = `const BIG = [${"1, ".repeat(60)}`;
   assert.match(names(TS, `${long}2];`, `${long}3];`)[0] ?? "", /too long to show/);
+});
+
+test("the limits and settings in a brand-new file are named, after every change", () => {
+  const NEW = "desk/config/made-up.json";
+  assert.deepEqual(names(TS, null, 'const MOST = 5;\nconst R = { on: true };\nconst N = "a";\nlet c = 1;'), [
+    `**New file:** \`${TS}\`, with \`MOST = 5\`, \`R.on = true\``,
+  ]);
+  assert.deepEqual(names(PY, null, 'MOST = 5  # five\nNAME = "a"'), [
+    `**New file:** \`${PY}\`, with \`MOST = 5\``,
+  ]);
+  assert.deepEqual(names(NEW, null, '{"risk":{"most":5},"off":false}'), [
+    `**New file:** \`${NEW}\`, with \`risk.most = 5\`, \`off = false\``,
+  ]);
+  assert.match(names(NEW, '{"most":5}', '{"most":9}')[0] ?? "", /`5` → `9`/, "and its later changes too");
+  assert.match(names(NEW, null, "{")[0] ?? "", /Can't be read/);
+  for (const [path, text] of [
+    [TS, 'const NAME = "a";'],
+    [NEW, "{}"],
+    ["README.md", "MOST = 5"],
+    ["desk/test/x.test.ts", "const MOST = 5;"],
+  ] as const)
+    assert.deepEqual(names(path, null, text), [], path);
+  const lines = Array.from({ length: LISTED + 2 }, (_, i) => `const A${i} = ${i};`).join("\n");
+  const last = LISTED - 1;
+  assert.ok(names(TS, null, lines)[0]?.includes(`\`A${last} = ${last}\` and 2 more`));
+  const nasty = names(NEW, null, JSON.stringify({ a: "x` @someone\n# big" }))[0] ?? "";
+  assert.equal(nasty.split("`").length - 1, 4);
+  assert.doesNotMatch(nasty, /\n/);
+  const both = findings([
+    { path: TS, before: null, after: "const A = 1;" },
+    { path: CONFIG, before: '{"a":1}', after: '{"a":2}' },
+  ]);
+  assert.match(both[0] ?? "", /`1` → `2`/);
+  assert.match(both[1] ?? "", /New file/);
 });
 
 test("timers that come, go or are commented out are named, and so is any other change to an automatic job", () => {
@@ -304,6 +339,8 @@ test("what main changed meanwhile is not blamed on the pull request, and a renam
   repo.git("mv", CONFIG, "elsewhere.json");
   repo.commit({});
   assert.match(repo.go().stdout, /File removed/);
+  repo.commit({ [TS]: "const MOST = 5;" });
+  assert.match(repo.go().stdout, /New file:.*MOST = 5/);
 });
 
 test("risk-flag.yml runs main's own copy, reads code, writes one comment, and shows red when it fails", () => {

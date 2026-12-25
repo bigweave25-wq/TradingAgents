@@ -7,17 +7,14 @@ import { pathToFileURL } from "node:url";
  *
  * Run by .github/workflows/risk-flag.yml, always from main's copy, never the pull request's, so a pull request
  * can't switch off its own warning. The pull request's files are only read as text. It can't see a number
- * written inside a function, so no comment doesn't prove that a change is harmless. Uses Node's own modules
- * only, so the job installs nothing.
+ * written inside a function, or a new one in a code file that was already there, so no comment doesn't prove
+ * that a change is harmless. Uses Node's own modules only, so the job installs nothing.
  *
  *   node scripts/risk-flag.ts BASE HEAD           prints the comment, or that there is none
  *   node scripts/risk-flag.ts BASE HEAD --post 7  also writes it on pull request 7
  */
 
-export const SETTINGS: ReadonlySet<string> = new Set([
-  "desk/config/desk.json",
-  "desk/broker/settings.example.json",
-]);
+export const SETTINGS = /^desk\/(?:config|broker)\/[^/]+\.json$/;
 export const CODE =
   /^(?:desk\/(?:src|broker\/ibkr_bridge|quant|intraday|research)|scripts)\/(?!(?:.*\/)?tests?\/).+\.(?:ts|py)$/;
 /** Files that hold a limit in place, and what each one does. */
@@ -34,6 +31,8 @@ export const GUARDS: Readonly<Record<string, string>> = {
 export const MARKER = "<!-- risk-flag -->";
 /** Lines in one comment. The rest are counted. */
 export const MAX_LINES = 40;
+/** Values shown for one new file. The rest are counted. */
+export const LISTED = 8;
 
 /** One file of a pull request: its text before and after, null where there is no file. */
 export interface Changed {
@@ -122,7 +121,22 @@ export function timers(text: string): Set<string> {
 /** The rest of a workflow file. A timer that is commented out is left out too: it is named as removed. */
 const besidesTimers = (text: string) => text.replace(/^\s*(?:#\s*)?-\s*cron:.*\n?/gm, "");
 
-function differ(kind: string, f: Changed, read: (text: string) => Map<string, string>): string[] {
+type Read = (text: string) => Map<string, string>;
+
+/** One line for a new file, with the first few of the limits or settings it brings. */
+function arrives(f: Changed, read: Read): string[] {
+  let held: string[];
+  try {
+    held = [...read(f.after ?? "")].map(([name, value]) => show(`${name} = ${value}`));
+  } catch {
+    return [`**Can't be read:** ${show(f.path)}, a new file that may hold limits or settings`];
+  }
+  if (!held.length) return [];
+  const more = held.length > LISTED ? ` and ${held.length - LISTED} more` : "";
+  return [`**New file:** ${show(f.path)}, with ${held.slice(0, LISTED).join(", ")}${more}`];
+}
+
+function differ(kind: string, f: Changed, read: Read): string[] {
   const holds = "which holds limits or settings";
   if (f.before === null) return [];
   if (f.after === null) return [`**File removed:** ${show(f.path)}, ${holds}`];
@@ -152,10 +166,12 @@ function differ(kind: string, f: Changed, read: (text: string) => Map<string, st
 /** One line for each limit, setting, timer or safety check that these files change. */
 export function findings(files: readonly Changed[]): string[] {
   const out: string[] = [];
+  const arrived: string[] = [];
   for (const f of files) {
-    if (SETTINGS.has(f.path)) out.push(...differ("Setting", f, settings));
-    else if (CODE.test(f.path))
-      out.push(...differ("Number in the code", f, (t) => constants(t, f.path.endsWith(".py"))));
+    const inCode: Read = (text) => constants(text, f.path.endsWith(".py"));
+    const read = SETTINGS.test(f.path) ? settings : CODE.test(f.path) ? inCode : null;
+    if (read && f.before === null) arrived.push(...arrives(f, read));
+    else if (read) out.push(...differ(read === settings ? "Setting" : "Number in the code", f, read));
     else if (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(f.path)) {
       const old = timers(f.before ?? "");
       const now = timers(f.after ?? "");
@@ -171,7 +187,7 @@ export function findings(files: readonly Changed[]): string[] {
     const guard = Object.hasOwn(GUARDS, f.path) ? GUARDS[f.path] : undefined;
     if (guard) out.push(`**Safety check changed:** ${show(f.path)}, ${guard}`);
   }
-  return out;
+  return [...out, ...arrived]; // New files last, so a long list of them can't push a change out of the comment.
 }
 
 /** The comment for these findings, or "" when there are none. */
@@ -179,12 +195,12 @@ export function comment(found: readonly string[]): string {
   if (!found.length) return "";
   return [
     MARKER,
-    "**This pull request changes something that controls risk or timing.**",
+    "**This pull request changes or adds something that controls risk or timing.**",
     "",
     ...found.slice(0, MAX_LINES).map((line) => `- ${line}`),
     ...(found.length > MAX_LINES ? [`- and ${found.length - MAX_LINES} more`] : []),
     "",
-    "This isn't an error. Merge only if you meant to change these.",
+    "This isn't an error. Merge only if you meant these.",
   ].join("\n");
 }
 
@@ -202,7 +218,7 @@ export function changed(base: string, head: string): Changed[] {
     .split("\0")
     .filter(
       (p) =>
-        SETTINGS.has(p) || Object.hasOwn(GUARDS, p) || CODE.test(p) || p.startsWith(".github/workflows/"),
+        SETTINGS.test(p) || Object.hasOwn(GUARDS, p) || CODE.test(p) || p.startsWith(".github/workflows/"),
     )
     .map((path) => ({ path, before: at(from, path), after: at(head, path) }));
 }
