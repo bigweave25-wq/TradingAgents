@@ -9,6 +9,8 @@ name: Market research
 #   survivorship  the same entries and a momentum sleeve with delisted stocks added back
 #   gamma         dealer gamma exposure (index funds) and the options-flow lean (large stocks) from Unusual
 #                 Whales' API history, tested against the next day and the next 5 days, and as a SPY sizing dial
+#   rotation      the monthly sector rotation with bonds and gold against SPY, once, under the rules fixed in
+#                 desk/research/ROTATION.md; none of the settings below apply to it
 # It reads daily bars from Alpaca's market data host with the desk's own read-only data keys, and filings from
 # the SEC's own hosts, and prints aggregate results only: counts, averages and ranges. No ticker, no price, no
 # date of a trade.
@@ -23,7 +25,8 @@ name: Market research
 #
 # Repository secrets: ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY (the desk's own); SEC_CONTACT_EMAIL (optional;
 # a repository variable of the same name works too, as for the desk); UNUSUAL_WHALES_API_KEY (gamma only; an
-# Unusual Whales API plan key, used in one request header and never printed; the feed's rows stay in memory).
+# Unusual Whales API plan key, used in one request header and never printed; the feed's rows stay in memory);
+# ALPHAVANTAGE_API_KEY (rotation only; the desk's own free key, never printed: 14 of its 25 calls a day).
 
 on:
   workflow_dispatch:
@@ -37,6 +40,7 @@ on:
           - fundamentals
           - thirteenf
           - gamma
+          - rotation
       start:
         description: First day of daily bars (YYYY-MM-DD)
         default: "2015-12-01"
@@ -111,6 +115,7 @@ jobs:
           RESEARCH_TOP_FUNDS: ${{ inputs.top_funds }}
           RESEARCH_MAX_DEAD: ${{ inputs.max_dead }}
           UNUSUAL_WHALES_API_KEY: ${{ inputs.task == 'gamma' && secrets.UNUSUAL_WHALES_API_KEY || '' }}
+          ALPHAVANTAGE_API_KEY: ${{ inputs.task == 'rotation' && secrets.ALPHAVANTAGE_API_KEY || '' }}
           RESEARCH_GAMMA_TIMEFRAME: ${{ inputs.gamma_timeframe }}
           RESEARCH_GAMMA_NAMES: ${{ inputs.gamma_names }}
         run: |

@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-25",
+  "change": "added",
+  "what": "A one-time test on past prices for one strategy: a monthly sector rotation that also holds bonds and gold, against SPY. Its rules, pass mark and quit rule were written down first, in desk/research/ROTATION.md. It is started by hand under Market research and prints one verdict. Research only: no pick, alert, setting or paper trade changes.",
+  "why": "The desk keeps testing ideas and has proven none. This picks one, fixes what counts as a pass before anyone sees a result, and drops it if it fails."
+}

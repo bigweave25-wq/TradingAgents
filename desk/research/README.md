@@ -1,12 +1,12 @@
 # Market research
 
-Research only. Four tests that need data this repository does not keep, started by hand from the Actions tab
+Research only. Five tests that need data this repository does not keep, started by hand from the Actions tab
 (**Market research**, `.github/workflows/market-research.yml`, pick a task). It reads daily bars from Alpaca's
 market data host and filings from the SEC's own hosts, and prints aggregate results. It places no orders,
 talks to no broker, and touches no desk state, ledger or `desk.yml`. Bars and filings stay in memory for the run.
 
-Every test is **after costs** (5 bps slippage and 0.7 bps commission each way; 5 bps per unit traded in the
-sleeves), split into a **dev half** and a **held-out half** (default: before / from 2022-01-01), and reports a 95%
+Every test but `rotation`, which has its own fixed rules, is **after costs** (5 bps slippage and 0.7 bps commission
+each way; 5 bps per unit traded in the sleeves), split into a **dev half** and a **held-out half** (default: before / from 2022-01-01), and reports a 95%
 range that resamples whole months so clustered trades do not look independent.
 
 ## The tasks
@@ -16,6 +16,7 @@ range that resamples whole months so clustered trades do not look independent.
 | `thirteenf`    | Does what the biggest funds hold and add help a mid or long hold?            | SEC 13F-HR filings; SEC fails-to-deliver files (CUSIPs) |
 | `fundamentals` | Does a Buffett-style quality screen help, using figures as they were public? | SEC XBRL company facts                                  |
 | `survivorship` | How much does today's stock list flatter the key tests?                      | Alpaca inactive assets and their daily bars             |
+| `rotation`     | Does a monthly sector rotation with bonds and gold beat SPY?                 | Alpha Vantage monthly prices (the desk's free key)      |
 | `gamma`        | Do dealer gamma and the options-flow lean say anything about the next days?  | Unusual Whales API history (paid API plan)              |
 
 ### thirteenf
@@ -70,6 +71,14 @@ bars. Net gamma = call gamma minus the size of put gamma. Every row counts only 
 The window is one or two years, split at its midpoint into a dev half and a held-out half (the `split` input is
 not used here). The feed's numbers are licensed: they stay in memory and the log shows aggregates only.
 
+### rotation
+
+The one strategy picked to prove. Its rules, pass mark and quit rule are fixed in [ROTATION.md](ROTATION.md), written
+before the test was run, and the run ends in one of three verdicts: dropped, worth paper trading, or proven on history.
+It ignores every setting below: a second version would be a new idea. It uses 14 of the free Alpha Vantage key's 25
+calls a day, so run it once, and not on a day the key is already busy. If a month is missing or the prices don't add
+up, it stops without a verdict.
+
 ## Limits worth knowing
 
 - The stock list is today's (`../intraday/universe.txt`), so even the "with dead stocks" run only adds back the
@@ -88,7 +97,8 @@ not used here). The feed's numbers are licensed: they stay in memory and the log
 
 `RESEARCH_TASK`, `RESEARCH_START`, `RESEARCH_END`, `RESEARCH_SPLIT`, `RESEARCH_FEED`, `RESEARCH_MAX_SYMBOLS`,
 `RESEARCH_TOP_FUNDS`, `RESEARCH_MAX_DEAD` (the workflow inputs set them). Keys:
-`ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`; optional `SEC_CONTACT_EMAIL` for the SEC's required User-Agent.
+`ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`; optional `SEC_CONTACT_EMAIL` for the SEC's required User-Agent;
+`ALPHAVANTAGE_API_KEY` for `rotation`.
 
 ## Tests
 
