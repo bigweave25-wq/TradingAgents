@@ -310,13 +310,19 @@ async function addBreakouts(
     if (bars.length < SESSION_BARS) {
       // Nothing yet, or a day the market never opened: only a later session with prices can tell.
       if (date >= first) empty.push(date);
+      // An older day's range would put the next stop in the wrong place, so the count starts over.
+      closeBefore = null;
+      range = null;
       continue;
     }
-    if (date >= first) {
-      if (range === null) {
-        trouble = "no prices for the sessions before";
-        break;
-      }
+    if (date >= first && range === null && empty.length === 0) {
+      trouble = "no prices for the sessions before";
+      break;
+    }
+    if (date >= first && range === null) {
+      // Prices are back after a gap, but the day before still has no true range to measure from.
+      empty.push(date);
+    } else if (date >= first && range !== null) {
       record.missed.push(...empty);
       empty = [];
       const trades = breakoutDay(bars, range);
