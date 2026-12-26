@@ -196,6 +196,7 @@ import {
   runLeague,
 } from "./lab/league.ts";
 import { gateOn, updateGate } from "./lab/moodGate.ts";
+import { trackerRound } from "./lab/qqqTrackers.ts";
 import { testRule } from "./lab/ruleTest.ts";
 import { safeScoreboard, scoreboardOn } from "./lab/scoreboardRound.ts";
 import { summarize } from "./lab/stats.ts";
@@ -1400,6 +1401,17 @@ async function league(ledger: Ledger, config: DeskConfig, base: Recipe[]): Promi
   });
   console.log(`\n${forward.join("\n")}`);
   weekly.add(forward.join("\n"));
+  // Two QQQ rules followed on paper, reporting only (lab/qqqTrackers.ts).
+  const minuteKeys = alpacaKeys();
+  const minuteSource = minuteKeys ? alpacaMinutes(minuteKeys, patient()) : null;
+  const trackers = await trackerRound({
+    ledger,
+    daily: (symbol, start) => data().provider.dailyBars(symbol, start),
+    minutes: minuteSource ? (symbol, date) => minuteSource.minuteBars(symbol, date) : null,
+    today,
+  });
+  console.log(`\n${trackers.join("\n")}`);
+  weekly.add(trackers.join("\n"));
   // What the desk learned this week, in plain words, ahead of the long report (report/learningLog.ts).
   const learned = learnedBlock(ledger, current, today);
   console.log(`\n${learned}`);

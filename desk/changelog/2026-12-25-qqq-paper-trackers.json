@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-25",
+  "change": "added",
+  "what": "Two QQQ rules followed on paper from Dec 28, reporting only: an opening breakout (a quarter of yesterday's range from the open, sized to the cash in the account) and a daily dip rule (a sharp short-term drop in a rising market). Each Saturday the finished sessions are replayed from the desk's own price source, the results are kept in the ledger, and the weekly report gets one line a rule. They send no alerts, open no paper tickets and change no picks, sizes or limits.",
+  "why": "Both rules came from posts on X and were tested on past prices: about 10% a year for the breakout and 5% for the dip rule, less than holding QQQ, and neither passed the check for luck. Prices nobody had seen when the rules were written down are the honest test, and the freeze is no reason to wait, because nothing the desk does depends on them."
+}

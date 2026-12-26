@@ -107,6 +107,9 @@ it would drop, month by month, with the same kind of minimums and t as the same-
 the research found useless runs beside them as a check that the test doesn't find noise. Nothing is
 switched on by it; a filter that proves itself becomes a change for the owner to approve.
 
+Two QQQ rules from outside the desk (an opening breakout and a daily dip rule) are followed the same way,
+on new prices only, in their own block of the weekly report. They send no alerts and change nothing.
+
 ## What would make it better next
 
 - More trades: the gate and every test get stronger with sample size.

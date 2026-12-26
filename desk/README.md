@@ -843,6 +843,28 @@ is written down with the first signal day it counts (Dec 16, 2026, when the ledg
   switching it on is a code change for you to approve. A test checks that nothing in the trade paths reads
   this file. Quality and big-fund (13F) filters need SEC data on every stock and come later.
 
+## QQQ paper trackers (reporting only)
+
+Two rules from posts on X, followed on paper on prices nobody had seen when they were written down
+(`src/lab/qqqTrackers.ts`, in the Saturday `weekly` job). Neither proved an edge on past prices: both made
+less than holding QQQ, and neither passed the check for luck. The first session that counts is Dec 28, 2026.
+
+- **Opening breakout.** Buy QQQ a quarter of yesterday's true range above the open, or sell it short the
+  same distance below. The stop is the same distance from the entry, and goes to the entry price once the
+  trade has gone half that range in favor. At most three entries a day, none from 1 PM New York time, and
+  everything is closed at 3:55 PM. Each trade risks 1% of the account and never uses more than its cash.
+  Cost: 0.01% a side. Past test, 2020 to 2026: about 10% a year, worst fall 22%.
+- **Daily dip.** When RSI(3) closes under 22, the 100-day average is higher than five sessions ago and the
+  close is at least 1% under the 10-day volume-weighted price, buy the next open. Sell at the first close
+  with RSI(3) over 55. No stop. Cost: 0.10% a side. Past test, 2019 to 2026: about 5% a year, worst fall
+  11.5%.
+- **The record.** Each Saturday the finished sessions are read from the desk's minute and daily bars and
+  added once to the ledger; only results are kept, never prices. A session without prices waits for a later
+  run. The weekly report has a QQQ PAPER TRACKERS block, one line a rule, with holding QQQ beside it. It says
+  "too early to judge" until there are 250 breakout sessions or 20 closed dip trades.
+- **Reporting only, always.** The trackers send no alerts, open no paper tickets and change no picks, sizes
+  or limits. A test checks that nothing in the trade paths reads this file.
+
 ## The scoreboard (in shadow)
 
 A ranking of how much **evidence** each strategy has, not how much it made. It runs in the Saturday
