@@ -579,6 +579,8 @@ test("two funds that move as one are one bet: the futures scan sends the first a
           now: new Date(`${last}T23:00:00Z`),
         });
       const before = first.length ? (await scan(first)).ideas : [];
+      // A run's id is its start time to the millisecond, so two runs in one millisecond would clash.
+      if (first.length) await new Promise((resolve) => setTimeout(resolve, 5));
       const sent = [...before, ...(await scan(names)).ideas].map((i) => i.proposal.symbol).sort();
       const held = ledger.proposals().filter((p) => p.status === "shadow");
       const why = held.flatMap((p) => ledger.verdicts(p.id).map((v) => v.reason)).join("; ");
