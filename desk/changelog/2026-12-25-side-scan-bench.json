@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-25",
+  "change": "changed",
+  "what": "The daily crypto and futures scans now follow the bench: a benched champion's ideas there are logged and graded in shadow, send no alert and take none of the day's places. The scans, the levels and the grading are unchanged. While every champion is benched, these two scans send nothing.",
+  "why": "The bench's own rule says a benched champion is graded in shadow and never alerted. The morning and 15-minute scans followed it, but the crypto and futures scans never looked, so a paused strategy could still have sent an idea. A test on made-up prices showed it; it had not happened live."
+}
