@@ -13,7 +13,7 @@ range that resamples whole months so clustered trades do not look independent.
 
 | Task           | Question                                                                     | Data                                                   |
 | -------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `thirteenf`    | Does what the biggest funds hold and add help a mid or long hold?            | SEC EDGAR 13F-HR filings; OpenFIGI for CUSIP to ticker |
+| `thirteenf`    | Does what the biggest funds hold and add help a mid or long hold?            | SEC 13F-HR filings; SEC fails-to-deliver files (CUSIPs) |
 | `fundamentals` | Does a Buffett-style quality screen help, using figures as they were public? | SEC XBRL company facts                                 |
 | `survivorship` | How much does today's stock list flatter the key tests?                      | Alpaca inactive assets and their daily bars            |
 | `gamma`        | Do dealer gamma and the options-flow lean say anything about the next days?  | Unusual Whales API history (paid API plan)             |
@@ -26,8 +26,14 @@ quarter end but is public up to 45 days later), so nothing here knows what the m
 stock and day: how many funds hold it, the sum of their portfolio weights in it, and how many funds' latest
 filing is new in it or raised the shares by 25%+. They are tested two ways: as a filter on a base set of long
 entries (a close above the prior 20-day high, above the 200-day, $10M+ a day) under three exit rules, and as a
-monthly long-only sleeve of the top 30 against all liquid stocks and SPY. CUSIPs are mapped to tickers with
-OpenFIGI's free service, only for CUSIPs held by three or more funds, and only tickers in the stock list count.
+monthly long-only sleeve of the top 30 against all liquid stocks and SPY. The trades that pass the 3+ funds filter
+are also set against SPY over the same days.
+
+Filings name a stock by its CUSIP, not its ticker. The two are matched with the SEC's own fails-to-deliver files,
+which list both side by side twice a month (the fails themselves are not used). A stock with no matching CUSIP is
+**not matched**, which is not the same as "not held": its entries are counted on their own line and are on neither
+side of the filter. A stock whose older CUSIP can't be linked counts as not matched until the funds' next filings
+carry the new one.
 
 ### fundamentals
 
@@ -81,7 +87,7 @@ not used here). The feed's numbers are licensed: they stay in memory and the log
 ## Settings
 
 `RESEARCH_TASK`, `RESEARCH_START`, `RESEARCH_END`, `RESEARCH_SPLIT`, `RESEARCH_FEED`, `RESEARCH_MAX_SYMBOLS`,
-`RESEARCH_TOP_FUNDS`, `RESEARCH_MAX_CUSIPS`, `RESEARCH_MAX_DEAD` (the workflow inputs set them). Keys:
+`RESEARCH_TOP_FUNDS`, `RESEARCH_MAX_DEAD` (the workflow inputs set them). Keys:
 `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`; optional `SEC_CONTACT_EMAIL` for the SEC's required User-Agent.
 
 ## Tests

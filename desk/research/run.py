@@ -62,20 +62,12 @@ def main() -> str:
         funds = tf.resolve_funds(cli, quarters, tf.FUNDS)
         print(f"funds matched on EDGAR: {len(funds)} of {len(tf.FUNDS)}", flush=True)
         filings = tf.load_filings(cli, dict(list(funds.items())[:top_n]), start)
-        held_by: dict[str, set[str]] = {}
-        for f in filings:
-            for c in f["hold"]:
-                held_by.setdefault(c, set()).add(f["fund"])
-        want = sorted((c for c, v in held_by.items() if len(v) >= 3), key=lambda c: -len(held_by[c]))
-        cap = int(cm.env_num("RESEARCH_MAX_CUSIPS", 3000, 100, 20000))
-        print(f"{len(filings)} filings; {len(held_by)} CUSIPs held, {len(want)} held by 3+ funds (mapping up to {cap})", flush=True)
-        cs = tf.map_cusips(want[:cap])
         names = [s for s in w.C.columns if s not in cm.SECTOR_ETFS]
         w2 = w.subset(names + (["SPY"] if "SPY" in w.C else []))
-        cs = {c: s for c, s in cs.items() if s in w2.C.columns}
-        print(f"CUSIPs matched to the stock list: {len(cs)}", flush=True)
+        cs, since = tf.match_cusips(tf.load_tickers(cli, start, end), names)
+        print(f"{len(filings)} filings; {len(since)} of {len(names)} stocks matched to a CUSIP", flush=True)
         count, wsum, adds = tf.build_signals(filings, cs, w2.idx, list(w2.C.columns))
-        lines = tf.analyze(w2, count, wsum, adds, split)
+        lines = tf.analyze(w2, count, wsum, adds, tf.known_days(w2, since), split)
     elif task == "fundamentals":
         from . import fundamentals as fd
 

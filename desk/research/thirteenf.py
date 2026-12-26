@@ -8,16 +8,12 @@ costs, dev half against held-out half. Research only: no orders, no desk state.
 
 from __future__ import annotations
 
-import json
-import time
-import urllib.request
-from typing import Callable
-
 import numpy as np
 import pandas as pd
 
 from . import common as cm
-from .edgar import Client, EdgarError, list_filings, norm_name, pad_cik, parse_form_idx, parse_infotable, pick_infotable
+from .edgar import (FAILS_PAGE, Client, EdgarError, fails_links, list_filings, norm_name, pad_cik, parse_fails, parse_form_idx,
+                    parse_infotable, pick_infotable)
 
 # Large hedge funds and active investment firms, matched by the start of the name on EDGAR (the run prints
 # how many matched). Passive index managers are left out: their holdings are the index, not a view.
@@ -84,39 +80,81 @@ def load_filings(cli: Client, funds: dict[str, int], since: str, max_filings: in
     return out
 
 
-OPENFIGI = "https://api.openfigi.com/v3/mapping"
+def load_tickers(cli: Client, start: str, end: str) -> dict[str, dict[str, tuple[str, str]]]:
+    """{CUSIP: {ticker: (first day, last day) seen}} from the SEC's fails-to-deliver files between two dates."""
+    links = fails_links(cli.get(FAILS_PAGE))
+    want = sorted(k for k in links if start[:7].replace("-", "") <= k[:6] <= end[:7].replace("-", ""))
+    seen: dict[str, dict[str, tuple[str, str]]] = {}
+    read = 0
+    for k in want:
+        try:
+            rows = parse_fails(cli.raw(links[k]))
+        except EdgarError:
+            rows = []
+        read += bool(rows)
+        for day, cusip, sym in rows:
+            a, b = seen.setdefault(cusip, {}).get(sym, (day, day))
+            seen[cusip][sym] = (min(a, day), max(b, day))
+    print(f"CUSIP and ticker files read: {read} of {len(want)}", flush=True)
+    if not want or read < 0.95 * len(want):  # a thin list would quietly turn into "not matched"
+        raise SystemExit("::error::too few of the SEC's CUSIP and ticker files could be read")
+    return seen
 
 
-def _post(url: str, body: list[dict]) -> list[dict]:
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as res:
-        return json.loads(res.read().decode())
+def match_cusips(seen: dict[str, dict[str, tuple[str, str]]], symbols: list[str],
+                 slack: int = 60) -> tuple[dict[str, str], dict[str, str]]:
+    """({CUSIP: ticker}, {ticker: first day its CUSIP was seen}) for today's stock list.
 
-
-def map_cusips(cusips: list[str], post: Callable[[str, list[dict]], list[dict]] = _post,
-               sleep: Callable[[float], None] = time.sleep, pace: float = 2.6, per_req: int = 10) -> dict[str, str]:
-    """CUSIP to US ticker with OpenFIGI's free mapping (25 requests a minute without a key, 10 CUSIPs each)."""
+    A CUSIP belongs to the last ticker it was seen under, so a renamed company keeps its history. A ticker's
+    earlier CUSIP counts too when it is the same company: the same issuer (first six characters), or the newer
+    CUSIP first appeared within `slack` days of the older one's last day. Anything else is a ticker that another
+    company used before, and is left out."""
+    by_sym: dict[str, list[tuple[str, str, str]]] = {}
+    want = set(symbols)
+    for cusip, tickers in seen.items():
+        sym = max(tickers, key=lambda s: tickers[s][1])
+        if sym in want:
+            by_sym.setdefault(sym, []).append((max(b for _, b in tickers.values()), min(a for a, _ in tickers.values()), cusip))
     out: dict[str, str] = {}
-    for i in range(0, len(cusips), per_req):
-        chunk = cusips[i : i + per_req]
-        body = [dict(idType="ID_CUSIP", idValue=c, exchCode="US") for c in chunk]
-        for attempt in range(4):
-            sleep(pace)
-            try:
-                res = post(OPENFIGI, body)
-                break
-            except Exception:
-                sleep(15.0 * (attempt + 1))
-        else:
+    since: dict[str, str] = {}
+    for sym, rows in by_sym.items():
+        rows.sort(reverse=True)
+        issuers: set[str] = set()
+        for last, first, cusip in rows:
+            near = sym in since and abs((pd.Timestamp(last) - pd.Timestamp(since[sym])).days) <= slack
+            if issuers and cusip[:6] not in issuers and not near:
+                continue
+            issuers.add(cusip[:6])
+            out[cusip] = sym
+            since[sym] = min(first, since.get(sym, first))
+    return out, since
+
+
+def known_days(w: cm.Wide, since: dict[str, str], lag: int = 140) -> np.ndarray:
+    """(days, symbols) True where the funds' filings can say whether they hold the stock. False = not matched, and
+    a stock that is not matched is never read as "not held". A stock counts from the day its CUSIP was first seen;
+    if it already traded well before that (an older CUSIP we could not link), only `lag` days later, once the
+    funds' next quarterly filings carry the new CUSIP."""
+    out = np.zeros(w.C.shape, dtype=bool)
+    for j, s in enumerate(w.C.columns):
+        first_bar = w.C[s].first_valid_index()
+        if s not in since or first_bar is None:
             continue
-        for c, r in zip(chunk, res):
-            data = r.get("data") or []
-            pick = next((d for d in data if d.get("securityType2") == "Common Stock"), data[0] if data else None)
-            if pick and pick.get("ticker"):
-                out[c] = pick["ticker"].upper()
-        if (i // per_req) % 50 == 0:
-            print(f"cusips mapped: {min(i + per_req, len(cusips))}/{len(cusips)}", flush=True)
+        day = pd.Timestamp(since[s])
+        if first_bar < day - pd.Timedelta(days=30):
+            day += pd.Timedelta(days=lag)
+        out[w.idx.searchsorted(day):, j] = True
+    return out
+
+
+def by_symbol(hold: dict[str, tuple[float, float]], cusip_sym: dict[str, str]) -> dict[str, tuple[float, float]]:
+    """One filing's holdings per ticker, so a stock with an old and a new CUSIP is one holding, not two."""
+    out: dict[str, tuple[float, float]] = {}
+    for cusip, (shares, value) in hold.items():
+        sym = cusip_sym.get(cusip)
+        if sym:
+            s, v = out.get(sym, (0.0, 0.0))
+            out[sym] = (s + shares, v + value)
     return out
 
 
@@ -141,27 +179,53 @@ def build_signals(filings: list[dict], cusip_sym: dict[str, str], idx: pd.Dateti
             if a >= T or a >= b:
                 continue
             total = sum(v for _, v in f["hold"].values()) or 1.0
-            prev = fl[k - 1]["hold"] if k else None
-            for cusip, (shares, value) in f["hold"].items():
-                j = col.get(cusip_sym.get(cusip, ""))
+            prev = by_symbol(fl[k - 1]["hold"], cusip_sym) if k else None
+            for sym, (shares, value) in by_symbol(f["hold"], cusip_sym).items():
+                j = col.get(sym)
                 if j is None:
                     continue
                 count[a:b, j] += 1
                 wsum[a:b, j] += value / total
                 if prev is not None:
-                    before = prev.get(cusip, (0.0, 0.0))[0]
+                    before = prev.get(sym, (0.0, 0.0))[0]
                     if before == 0 or shares >= add_ratio * before:
                         adds[a:b, j] += 1
     return count, wsum, adds
 
 
-def analyze(w: cm.Wide, count: np.ndarray, wsum: np.ndarray, adds: np.ndarray, split: str, top: int = 30) -> list[str]:
+def against_spy(w: cm.Wide, ev: pd.DataFrame, split: str) -> list[str]:
+    """The trades that pass the filter against SPY bought and sold on the same days (SPY without costs)."""
+    if "SPY" not in w.C or ev.empty:
+        return []
+    o, c = w.O["SPY"].to_numpy(), w.C["SPY"].to_numpy()
+    spy = (c[ev.i + ev.days] / o[ev.i + 1] - 1) * 100
+    lines = ["ENTRIES HELD BY 3+ FUNDS AGAINST SPY OVER THE SAME DAYS (% per trade; 95% range by month blocks)",
+             f"  {'exit rule / half':44s} {'n':>7s} {'trade%':>7s} {'SPY%':>7s} {'gap [95%]':>20s}"]
+    late = pd.to_datetime(ev.date) >= pd.Timestamp(split)
+    for ex in sorted(ev.exit.unique()):
+        for lab, m in (("all", ev.exit == ex), ("dev", (ev.exit == ex) & ~late), ("held-out", (ev.exit == ex) & late)):
+            t = ev[m]
+            if len(t) < 30:
+                continue
+            both = pd.concat([t, t.assign(pct=spy[m.to_numpy()])], ignore_index=True)
+            g, lo, hi = cm.month_gap(both, np.arange(len(both)) < len(t))
+            lines.append(f"  {ex + ' / ' + lab:44s} {len(t):7d} {t.pct.mean():+7.2f} {spy[m.to_numpy()].mean():+7.2f} {g:+7.2f} [{lo:+6.2f},{hi:+6.2f}]")
+    return lines
+
+
+def analyze(w: cm.Wide, count: np.ndarray, wsum: np.ndarray, adds: np.ndarray, known: np.ndarray, split: str,
+            top: int = 30) -> list[str]:
     lines: list[str] = []
     cols = {s: j for j, s in enumerate(w.C.columns)}
     # ---- (a) a filter on a base set of long entries
     ev = cm.base_events(w)
     lines.append(f"\nBASE ENTRIES: {ev.groupby('exit').size().to_dict()} (close above the prior 20-day high, above the 200-day, $10M+ a day)")
-    lines.append("SMART-MONEY FILTER ON THE ENTRIES (net % per trade after costs; gap = pass minus fail, 95% range by month blocks)")
+    stocks = [k for k, s in enumerate(w.C.columns) if s not in cm.SECTOR_ETFS]
+    gaps = (~known[:, stocks] & w.C.iloc[:, stocks].notna().to_numpy())
+    never = int((~known[:, stocks]).all(axis=0).sum())
+    lines.append(f"STOCKS NOT MATCHED TO A CUSIP: {never} of {len(stocks)} never, {int(gaps.any(axis=0).sum()) - never} more for part of their history")
+    lines.append("SMART-MONEY FILTER ON THE ENTRIES (net % per trade after costs; gap = pass minus fail, 95% range by month blocks;")
+    lines.append(" entries in stocks not matched to a CUSIP are on neither side)")
     lines.append(f"  {'exit rule / filter':44s} {'pass n':>7s} {'pass%':>7s} {'fail%':>7s} {'gap [95%]':>20s} | {'dev gap':>8s} {'held gap':>9s}")
     j = ev.s.map(cols).to_numpy()
     i = ev.i.to_numpy()
@@ -171,8 +235,10 @@ def analyze(w: cm.Wide, count: np.ndarray, wsum: np.ndarray, adds: np.ndarray, s
         "a fund added to it (new or +25%)": adds[i, j] >= 1,
         "2+ funds added to it": adds[i, j] >= 2,
     }
+    seen = known[i, j]
     late = (pd.to_datetime(ev.date) >= pd.Timestamp(split)).to_numpy()
-    for ex, sub in ev.groupby("exit"):
+    for ex, every in ev.groupby("exit"):
+        sub = every[seen[every.index]]
         ix = sub.index.to_numpy()
         for nm, m in sets.items():
             mm = m[ix]
@@ -184,6 +250,9 @@ def analyze(w: cm.Wide, count: np.ndarray, wsum: np.ndarray, adds: np.ndarray, s
             h = cm.month_gap(sub[late[ix]], mm[late[ix]])[0]
             lines.append(f"  {ex + ' / ' + nm:44s} {mm.sum():7d} {sub.pct[mm].mean():+7.2f} {sub.pct[~mm].mean():+7.2f}"
                          f" {g:+7.2f} [{lo:+6.2f},{hi:+6.2f}] | {d:+8.2f} {h:+9.2f}")
+        out = every[~seen[every.index]]
+        lines.append(f"  {ex + ' / not matched, left out':44s} {len(out):7d} {out.pct.mean():+7.2f}")
+    lines += against_spy(w, ev[seen & sets["held by 3+ of the funds"]], split)
     # ---- (b) a monthly long-only sleeve
     liquid = cm.liquid_mask(w)
     me = [k for k in cm.month_end_index(w.idx) if k >= 260]
