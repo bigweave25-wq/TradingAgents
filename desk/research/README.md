@@ -11,12 +11,12 @@ range that resamples whole months so clustered trades do not look independent.
 
 ## The tasks
 
-| Task           | Question                                                                     | Data                                                   |
-| -------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Task           | Question                                                                     | Data                                                    |
+| -------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `thirteenf`    | Does what the biggest funds hold and add help a mid or long hold?            | SEC 13F-HR filings; SEC fails-to-deliver files (CUSIPs) |
-| `fundamentals` | Does a Buffett-style quality screen help, using figures as they were public? | SEC XBRL company facts                                 |
-| `survivorship` | How much does today's stock list flatter the key tests?                      | Alpaca inactive assets and their daily bars            |
-| `gamma`        | Do dealer gamma and the options-flow lean say anything about the next days?  | Unusual Whales API history (paid API plan)             |
+| `fundamentals` | Does a Buffett-style quality screen help, using figures as they were public? | SEC XBRL company facts                                  |
+| `survivorship` | How much does today's stock list flatter the key tests?                      | Alpaca inactive assets and their daily bars             |
+| `gamma`        | Do dealer gamma and the options-flow lean say anything about the next days?  | Unusual Whales API history (paid API plan)              |
 
 ### thirteenf
 
