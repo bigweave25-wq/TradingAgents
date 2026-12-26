@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-26",
+  "change": "fixed",
+  "what": "The QQQ opening breakout tracker no longer scores a session from an older day's range after a day with missing prices. It passes over that day and the next two, then carries on once it has a fresh range to measure from.",
+  "why": "The stop distance comes from the session just before. With a day missing, the tracker used the range from the day before the gap, and a result is kept for good once it is recorded. Counting starts Dec 28, so nothing was recorded with it."
+}

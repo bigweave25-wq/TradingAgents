@@ -190,9 +190,28 @@ test("a session without prices waits, and is passed over only once a later one h
   gone.delete("2026-12-31");
   await trackerRound({ ledger, daily: DAILY, minutes, today: "2027-01-09" });
   const record = trackerRecord(ledger);
-  assert.deepEqual(record.missed, ["2026-12-30"]);
+  assert.deepEqual(record.missed, ["2026-12-30", "2026-12-31", "2027-01-04"]);
   assert.equal(record.days.at(-1)?.date, "2027-01-08");
   assert.equal(new Set(record.days.map((d) => d.date)).size, record.days.length);
+});
+
+test("after a gap, no session is scored from an older day's range", async () => {
+  const ledger = new Ledger(":memory:");
+  const minutes = async (_: string, date: string) => (date === "2026-12-29" ? [] : rising(date));
+  await trackerRound({ ledger, daily: DAILY, minutes, today: "2027-01-02" });
+  const early = trackerRecord(ledger);
+  assert.deepEqual(
+    early.days.map((d) => d.date),
+    ["2026-12-28"],
+  );
+  assert.deepEqual(early.missed, [], "nothing is passed over until a later session is scored");
+  await trackerRound({ ledger, daily: DAILY, minutes, today: "2027-01-09" });
+  const record = trackerRecord(ledger);
+  assert.deepEqual(record.missed, ["2026-12-29", "2026-12-30", "2026-12-31"]);
+  assert.deepEqual(
+    record.days.map((d) => d.date),
+    ["2026-12-28", "2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08"],
+  );
 });
 
 test("trouble is one line and never an error", async () => {
