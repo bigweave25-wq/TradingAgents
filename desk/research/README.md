@@ -77,7 +77,8 @@ The one strategy picked to prove. Its rules, pass mark and quit rule are fixed i
 before the test was run, and the run ends in one of three verdicts: dropped, worth paper trading, or proven on history.
 It ignores every setting below: a second version would be a new idea. It uses 14 of the free Alpha Vantage key's 25
 calls a day, so run it once, and not on a day the key is already busy. If a month is missing or the prices don't add
-up, it stops without a verdict.
+up, it stops without a verdict and names the fund and the month. The service leaves out the part month in which a fund
+began, so GLD, XLRE and XLC are measured from the first open of their first full month.
 
 ## Limits worth knowing
 
