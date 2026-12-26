@@ -93,10 +93,19 @@ function minutesOf(date: string, price: (i: number) => number, n = 390): MinuteB
 }
 
 test("minute bars become regular-hours five-minute bars, and stop at 13:00 on an early close", () => {
-  const bars = fiveMinutes("2026-12-28", minutesOf("2026-12-28", (i) => 100 + i));
+  const bars = fiveMinutes(
+    "2026-12-28",
+    minutesOf("2026-12-28", (i) => 100 + i),
+  );
   assert.equal(bars.length, 78);
   assert.deepEqual(bars[1], { at: 575, open: 105, high: 109.1, low: 104.9, close: 109 });
-  assert.equal(fiveMinutes("2026-12-24", minutesOf("2026-12-24", () => 100)).length, 42);
+  assert.equal(
+    fiveMinutes(
+      "2026-12-24",
+      minutesOf("2026-12-24", () => 100),
+    ).length,
+    42,
+  );
 });
 
 /** Daily bars on trading days up to `end`, closing at close(i). */
@@ -130,7 +139,13 @@ test("the dip rule buys the open after a sharp drop in a rising market and sells
   assert.equal(cut.open?.in, t.in);
   // Signals before the first day that counts are left out, and a falling market gives none.
   assert.equal(dipTrades(bars, (bars[145] as Bar).date).closed.length, 0);
-  assert.equal(dipTrades(dailyTo("2027-03-31", 160, (i) => 400 - i), "2026-01-01").closed.length, 0);
+  assert.equal(
+    dipTrades(
+      dailyTo("2027-03-31", 160, (i) => 400 - i),
+      "2026-01-01",
+    ).closed.length,
+    0,
+  );
 });
 
 test("RSI reads 100 after only rises and 0 after only falls", () => {
