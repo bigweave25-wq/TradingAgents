@@ -59,9 +59,6 @@ on:
       top_funds:
         description: thirteenf, most funds to read
         default: "40"
-      max_cusips:
-        description: thirteenf, most CUSIPs to look up (about 13 minutes per 3,000)
-        default: "3000"
       max_dead:
         description: survivorship, most delisted stocks to read
         default: "2500"
@@ -112,7 +109,6 @@ jobs:
           RESEARCH_FEED: ${{ inputs.feed }}
           RESEARCH_MAX_SYMBOLS: ${{ inputs.max_symbols }}
           RESEARCH_TOP_FUNDS: ${{ inputs.top_funds }}
-          RESEARCH_MAX_CUSIPS: ${{ inputs.max_cusips }}
           RESEARCH_MAX_DEAD: ${{ inputs.max_dead }}
           UNUSUAL_WHALES_API_KEY: ${{ inputs.task == 'gamma' && secrets.UNUSUAL_WHALES_API_KEY || '' }}
           RESEARCH_GAMMA_TIMEFRAME: ${{ inputs.gamma_timeframe }}

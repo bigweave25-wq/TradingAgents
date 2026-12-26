@@ -3,6 +3,7 @@
 import io
 import json
 import urllib.error
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -129,16 +130,120 @@ def test_symbols_outside_the_map_are_ignored_and_funds_add_up():
     assert count[-1].tolist() == [2]
 
 
-def test_map_cusips_with_a_fake_service():
-    calls = []
+def fails_zip(*rows):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("cnsfails.txt", "\n".join(["SETTLEMENT DATE|CUSIP|SYMBOL|QUANTITY (FAILS)|DESCRIPTION|PRICE",
+                                               *("|".join(r) + "|100|SOME|CO|1.00" for r in rows), "Trailer record count 9"]))
+    return buf.getvalue()
 
-    def post(url, body):
-        calls.append(len(body))
-        return [{"data": [{"ticker": "aaa", "securityType2": "Common Stock"}]} if c["idValue"] != "BAD" else {"warning": "none"}
-                for c in body]
 
-    out = thirteenf.map_cusips(["C1", "BAD", "C2"], post=post, sleep=lambda s: None, per_req=2)
-    assert out == {"C1": "AAA", "C2": "AAA"} and calls == [2, 1]
+def test_fails_files_give_cusip_and_ticker_side_by_side():
+    html = ('<a href="/files/data/fails-deliver-data/cnsfails202001a.zip">x</a>'
+            '<a href="/files/data/fails-deliver-data/cnsfails202001b_0.zip">y</a><a href="/other.zip">z</a>')
+    assert edgar.fails_links(html) == {
+        "202001a": "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202001a.zip",
+        "202001b": "https://www.sec.gov/files/data/fails-deliver-data/cnsfails202001b_0.zip"}
+    assert edgar.parse_fails(fails_zip(("20200102", "037833100", "aapl"), ("20200102", "037833100", ""))) == [
+        ("2020-01-02", "037833100", "AAPL")]
+    assert edgar.parse_fails(b"not a zip") == []
+
+
+class FailsCli:
+    def __init__(self, files):
+        self.files = files
+
+    def get(self, url):
+        return "".join(f'<a href="/f/cnsfails{k}.zip">' for k in self.files)
+
+    def raw(self, url):
+        return self.files[url[-11:-4]]
+
+
+def test_load_tickers_reads_the_months_asked_and_stops_on_a_thin_list():
+    files = {"201912b": fails_zip(("20191220", "0" * 9, "OLD")), "202001a": fails_zip(("20200103", "1" * 9, "AAA")),
+             "202001b": fails_zip(("20200120", "1" * 9, "AAA"), ("20200121", "1" * 9, "BBB"))}
+    assert thirteenf.load_tickers(FailsCli(files), "2020-01-01", "2020-02-01") == {
+        "1" * 9: {"AAA": ("2020-01-03", "2020-01-20"), "BBB": ("2020-01-21", "2020-01-21")}}
+    with pytest.raises(SystemExit):
+        thirteenf.load_tickers(FailsCli({**files, "202001b": b"broken"}), "2020-01-01", "2020-02-01")
+
+
+def test_match_cusips_follows_the_company_not_the_ticker():
+    seen = {
+        "RENAMED01": {"OLDN": ("2016-01-04", "2021-05-03"), "NEWN": ("2021-05-04", "2026-01-02")},  # renamed: all of it is NEWN
+        "FUNDX0001": {"NEWN": ("2019-01-02", "2020-01-02")},  # an unrelated earlier user of the ticker NEWN
+        "REORG0002": {"RRR": ("2020-03-02", "2026-01-02")},  # new CUSIP the week the old one stops
+        "BEFORE001": {"RRR": ("2016-01-04", "2020-02-25")},
+        "SAMECO202": {"SSS": ("2022-01-03", "2026-01-02")},  # same issuer, long gap
+        "SAMECO101": {"SSS": ("2016-01-04", "2018-01-02")},
+        "ELSEWHERE": {"ZZZ": ("2016-01-04", "2026-01-02")},
+    }
+    cs, since = thirteenf.match_cusips(seen, ["NEWN", "RRR", "SSS", "NONE"])
+    assert cs == {"RENAMED01": "NEWN", "REORG0002": "RRR", "BEFORE001": "RRR", "SAMECO202": "SSS", "SAMECO101": "SSS"}
+    assert since == {"NEWN": "2016-01-04", "RRR": "2016-01-04", "SSS": "2016-01-04"}
+
+
+def test_an_old_and_a_new_cusip_are_one_holding():
+    f = [filing("F", "2020-01-10", {"C1": (100.0, 500.0)}), filing("F", "2020-02-10", {"C1": (40.0, 200.0), "C2": (60.0, 300.0)})]
+    count, wsum, adds = thirteenf.build_signals(f, {"C1": "AAA", "C2": "AAA"}, IDX, ["AAA"])
+    assert count[-1].tolist() == [1] and wsum[-1].tolist() == pytest.approx([1.0])
+    assert adds.sum() == 0  # the new CUSIP is not a new position
+
+
+def test_known_days_waits_when_an_older_cusip_is_missing():
+    idx = pd.bdate_range("2020-01-01", periods=300)
+    c = pd.DataFrame(1.0, index=idx, columns=["ALL", "LATE", "NEW", "NONE"])
+    c.loc[: idx[99], "NEW"] = np.nan
+    w = cm.Wide(c, c, c, c, c)
+    day = str(idx[100].date())
+    k = thirteenf.known_days(w, {"ALL": "2020-01-02", "LATE": day, "NEW": day})
+    assert k[5:, 0].all() and not k[:, 3].any()
+    assert not k[:100, 2].any() and k[100:, 2].all()  # listed that day: no filing could have held it before
+    first = int(np.argmax(k[:, 1]))
+    assert idx[first] >= idx[100] + pd.Timedelta(days=140) and k[first:, 1].all()
+
+
+def test_entries_in_unmatched_stocks_are_on_neither_side_of_the_filter():
+    rng = np.random.default_rng(3)
+    idx = pd.bdate_range("2019-01-01", periods=900)
+    names = [f"S{k}" for k in range(40)] + ["SPY"]
+    c = pd.DataFrame(50 * np.exp(np.cumsum(rng.normal(0.001, 0.02, (900, 41)), axis=0)), index=idx, columns=names)
+    w = cm.Wide(c.shift(1).fillna(50.0), c * 1.01, c * 0.99, c, c * 0 + 1e7)
+    count = np.zeros(c.shape)
+    count[:, :20] = 5  # held by 5 funds; the next ten are matched and held by none; the last ten are not matched
+    known = np.ones(c.shape, dtype=bool)
+    known[:, 30:] = False
+
+    def rows(cnt):
+        text = thirteenf.analyze(w, cnt, cnt / 100, cnt, known, "2021-01-01")
+        return text, [ln.split() for ln in text if ln.startswith("  day-20 / ")]
+
+    text, got = rows(count)
+    assert "STOCKS NOT MATCHED TO A CUSIP: 10 of 40 never, 0 more for part of their history" in text
+    ev = cm.base_events(w)
+    ev = ev[ev.exit == "day-20"]
+    held, none, out = ev[ev.s.isin(names[:20])], ev[ev.s.isin(names[20:30])], ev[ev.s.isin(names[30:40])]
+    first = next(r for r in got if "held by 3+" in " ".join(r))
+    assert int(first[8]) == len(held) and float(first[9]) == pytest.approx(held.pct.mean(), abs=0.006)
+    assert float(first[10]) == pytest.approx(none.pct.mean(), abs=0.006)
+    left = next(r for r in got if "matched," in r)
+    assert int(left[-2]) == len(out)
+    # whatever the count says about a stock that is not matched changes nothing in the filter table
+    other = count.copy()
+    other[:, 30:40] = 9
+    assert rows(other)[1] == got
+
+
+def test_trades_against_spy_over_the_same_days():
+    idx = pd.bdate_range("2020-01-01", periods=400)
+    c = pd.DataFrame({"SPY": np.linspace(100.0, 200.0, 400)}, index=idx)
+    w = cm.Wide(c, c, c, c, c)
+    ev = pd.DataFrame(dict(i=np.arange(300), s="AAA", exit="day-20", pct=5.0, days=20, date=idx[1:301]))
+    ev["month"] = ev.date.dt.to_period("M").astype(str)
+    want = np.mean([(c.SPY.iloc[k + 20] / c.SPY.iloc[k + 1] - 1) * 100 for k in range(300)])
+    line = thirteenf.against_spy(w, ev, "2030-01-01")[2]
+    assert line.split()[4:6] == ["+5.00", f"{want:+.2f}"]
 
 
 def test_resolve_funds_picks_the_cik_with_most_filings():

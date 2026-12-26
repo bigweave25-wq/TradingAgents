@@ -8,6 +8,7 @@ status and nothing from the response body.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 from typing import Callable
 
 HOSTS = {"www.sec.gov", "data.sec.gov"}
@@ -40,6 +42,9 @@ class Client:
         return cls(os.environ.get("SEC_CONTACT_EMAIL", "").strip(), **kw)
 
     def get(self, url: str) -> str:
+        return self.raw(url).decode("utf-8", "replace")
+
+    def raw(self, url: str) -> bytes:
         if urllib.parse.urlparse(url).hostname not in HOSTS:  # belt and braces: the SEC's own hosts only
             raise EdgarError("refusing a request to another host")
         last = 0
@@ -49,7 +54,7 @@ class Client:
             req = urllib.request.Request(url, headers=self._headers, method="GET")
             try:
                 with self._open(req, timeout=90) as res:  # type: ignore[call-arg]
-                    return res.read().decode("utf-8", "replace")
+                    return res.read()
             except urllib.error.HTTPError as e:
                 last = e.code
                 if e.code == 404:
@@ -150,3 +155,28 @@ def pick_infotable(index: dict) -> str | None:
         return None
     hit = [x for x in xml if "info" in x[0].lower() or "table" in x[0].lower()]
     return max(hit or xml, key=lambda x: x[1])[0]
+
+
+FAILS_PAGE = "https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data"
+
+
+def fails_links(html: str) -> dict[str, str]:
+    """{"YYYYMMa" or "YYYYMMb": URL} of the half-month files linked on the SEC's fails-to-deliver page."""
+    return {m[2]: urllib.parse.urljoin(FAILS_PAGE, m[1])
+            for m in re.finditer(r'href="([^"]*cnsfails(\d{6}[ab])[^"/]*\.zip)"', html, re.I)}
+
+
+def parse_fails(blob: bytes) -> list[tuple[str, str, str]]:
+    """[(YYYY-MM-DD, CUSIP, ticker)] of one fails-to-deliver file: the only free, official list that names the
+    CUSIP and the ticker of a stock side by side on each day. The fails themselves are not used."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            text = "\n".join(z.read(n).decode("latin-1") for n in z.namelist())
+    except zipfile.BadZipFile:
+        return []
+    out = []
+    for ln in text.splitlines():
+        p = [x.strip().upper() for x in ln.split("|", 3)]
+        if len(p) == 4 and re.fullmatch(r"\d{8}", p[0]) and len(p[1]) == 9 and p[2]:
+            out.append((f"{p[0][:4]}-{p[0][4:6]}-{p[0][6:]}", p[1], p[2]))
+    return out
