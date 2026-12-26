@@ -25,20 +25,28 @@ def series(growth, gap=0.0, months=MONTHS, div=0.0):
 
 def world(**special):
     raw = {s: series(0.001 * (i % 5)) for i, s in enumerate((*ro.SECTORS, ro.BOND, ro.SPY))}
-    raw[ro.GOLD] = series(0.002, months=MONTHS[-265:])
-    for s, begins in ro.LATE.items():
-        raw[s] = series(0.0, months=MONTHS[MONTHS >= begins])
+    for s, begins in ro.BEGAN.items():
+        raw[s] = series(0.002 if s == ro.GOLD else 0.0, months=MONTHS[MONTHS > begins])
     raw.update(special)
     return raw
 
 
 def noisy(seed=1):
+    """Every fund with its launch month, and no overnight move out of it (the one thing the service can't show)."""
     rng = np.random.default_rng(seed)
     raw = {}
     for s in (*ro.FUNDS, ro.SPY):
-        months = MONTHS[MONTHS >= ro.LATE[s]] if s in ro.LATE else MONTHS[-265:] if s == ro.GOLD else MONTHS
-        raw[s] = series(rng.normal(0.006, 0.05, len(months)), rng.normal(0, 0.005, len(months)), months, 0.001)
+        months = MONTHS[MONTHS >= ro.BEGAN[s]] if s in ro.BEGAN else MONTHS
+        gap = rng.normal(0, 0.005, len(months))
+        if s in ro.BEGAN:
+            gap[1] = 0.0
+        raw[s] = series(rng.normal(0.006, 0.05, len(months)), gap, months, 0.001)
     return raw
+
+
+def as_served(raw):
+    """The same funds as the price service gives them: no launch month."""
+    return {s: d[d.index > ro.BEGAN[s]] if s in ro.BEGAN else d for s, d in raw.items()}
 
 
 def test_the_numbers_are_the_ones_locked_in_writing():
@@ -59,7 +67,7 @@ def test_the_numbers_are_the_ones_locked_in_writing():
 def test_picks_the_top_three_and_fills_empty_slots_with_bonds_and_gold():
     i = 30
     up = dict(XLK=series(0.03), XLF=series(0.02), XLV=series(0.01))
-    flat = {s: series(-0.01) for s in ro.SECTORS if s not in up and s not in ro.LATE}
+    flat = {s: series(-0.01) for s in ro.SECTORS if s not in up and s not in ro.BEGAN}
     t = lambda **k: ro.target(ro.build(world(**{**flat, **k})).adj, i)  # noqa: E731
     assert t(**up) == dict(XLK=0.25, XLF=0.25, XLV=0.25, IEF=0.125, GLD=0.125)
     down = dict(XLF=series(-0.001), XLV=series(-0.001))
@@ -69,11 +77,25 @@ def test_picks_the_top_three_and_fills_empty_slots_with_bonds_and_gold():
 
 
 def test_a_newer_fund_waits_for_twelve_full_months():
-    months = MONTHS[MONTHS >= "2015-10"]
-    p = ro.build(world(XLRE=series(0.05, months=months)))
+    rising = {s: series(0.05, months=MONTHS[MONTHS > ro.BEGAN[s]]) for s in ("XLRE", "XLC")}
+    p = ro.build(world(**rising))
     at = lambda m: ro.target(p.adj, MONTHS.get_loc(pd.Period(m, "M")))  # noqa: E731
-    assert "XLRE" not in at("2016-09")
-    assert "XLRE" in at("2016-10")
+    assert "XLRE" not in at("2016-09") and "XLRE" in at("2016-10")  # first full month: November 2015
+    assert "XLC" not in at("2019-05") and "XLC" in at("2019-06")  # first full month: July 2018
+
+
+def test_the_month_the_service_leaves_out_changes_nothing_it_should_not():
+    full = noisy(7)
+    a, b = ro.build(full), ro.build(as_served(full))
+    for k in ("ret", "gap", "adj"):
+        pd.testing.assert_frame_equal(getattr(a, k), getattr(b, k))  # a launch month is never read
+    i = MONTHS.get_loc(pd.Period("2016-10", "M"))
+    d = full["XLRE"].adj
+    assert b.adj["XLRE"].iloc[i] / b.adj["XLRE"].iloc[i - 12] == pytest.approx(d.iloc[12] / d.iloc[0])
+    # Gold is bought at the first open of December 2004, so its first month is that open to that close.
+    gold, m = full[ro.GOLD], pd.Period("2004-12", "M")
+    assert (1 + b.ret[ro.GOLD][m]) / (1 + b.gap[ro.GOLD][m]) == pytest.approx(
+        (gold.close[m] + gold["div"][m]) / gold.open[m])
 
 
 def test_nothing_later_than_the_decision_changes_a_month():
@@ -100,9 +122,8 @@ def test_buys_at_the_open_not_at_the_close_before():
     i = MONTHS.get_loc(pd.Period("2004-12", "M"))
     jump[i] = 0.10
     raw = {s: series(0.0) for s in (*ro.FUNDS, ro.SPY)}
-    raw[ro.GOLD] = series(0.0, months=MONTHS[-265:])
-    for s, b in ro.LATE.items():
-        raw[s] = series(0.0, months=MONTHS[MONTHS >= b])
+    for s, b in ro.BEGAN.items():
+        raw[s] = series(0.0, months=MONTHS[MONTHS > b])
     raw["XLB"] = series(jump, gap=jump)
     x, _ = ro.simulate(ro.build(raw))
     assert x.iloc[0] == pytest.approx(1 / 1.001 - 1)  # only the cost of buying
@@ -110,7 +131,7 @@ def test_buys_at_the_open_not_at_the_close_before():
 
 def test_against_a_slow_second_version_written_from_the_rules():
     raw = noisy(5)
-    p = ro.build(raw)
+    p = ro.build(as_served(raw))
     fast, trades = ro.simulate(p)
     value, cash, old, slow, count = {}, 1.0, {}, [], []
     for m in MONTHS[MONTHS >= "2004-12"]:
@@ -196,8 +217,13 @@ def test_worth_paper_trading_is_reachable():
 def test_stops_rather_than_guess():
     raw = world()
     raw["XLE"] = raw["XLE"].drop(pd.Period("2010-05", "M"))
-    with pytest.raises(ro.DataError, match="XLE: a month is missing"):
+    with pytest.raises(ro.DataError, match=r"XLE: a month is missing or empty \(1 in all, the first is 2010-05\)"):
         ro.build(raw)
+    for s, first in (("GLD", "2004-12"), ("XLRE", "2015-11"), ("XLC", "2018-07")):
+        raw = world()
+        raw[s] = raw[s].iloc[1:]  # a first full month is never made up
+        with pytest.raises(ro.DataError, match=f"{s}: a month is missing or empty .*{first}"):
+            ro.build(raw)
     raw = world()
     raw["XLF"].loc[pd.Period("2016-09", "M"):, ["open", "close"]] *= 0.8  # a payout the adjusted price ignores
     with pytest.raises(ro.DataError, match="XLF: adjusted and raw prices disagree"):

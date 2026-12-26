@@ -30,7 +30,8 @@ COST = 0.0010  # of every buy and every sell
 FIRST, LAST = "2004-12", "2026-11"  # months held
 SECOND_HALF, LEFT_OUT = "2016-01", 2022
 PROVEN = 3.6
-LATE = {"XLRE": "2015-10", "XLC": "2018-06"}  # the month each newer fund began
+# Funds that began inside the window, with their launch month. The price service leaves that part month out.
+BEGAN = {GOLD: "2004-11", "XLRE": "2015-10", "XLC": "2018-06"}
 
 HOST = "www.alphavantage.co"
 
@@ -79,6 +80,14 @@ class Prices:
     adj: pd.DataFrame
 
 
+def from_first_open(d: pd.DataFrame) -> pd.DataFrame:
+    """Puts the first open in place of the launch month's close, which the service leaves out, so the fund's
+    first full month runs from its open to its close. Any launch month in `d` must already be cut."""
+    a = d.iloc[0]
+    base = dict(open=a.open, close=a.open, adj=a.adj * a.open / (a.close + a["div"]), div=0.0)
+    return pd.concat([pd.DataFrame(base, index=d.index[:1] - 1), d])
+
+
 def build(raw: dict[str, pd.DataFrame]) -> Prices:
     """Aligns the funds and stops, rather than guess, when a month is missing or the figures disagree."""
     months = pd.period_range(pd.Period(FIRST, "M") - LOOKBACK - 1, LAST, freq="M")
@@ -86,10 +95,12 @@ def build(raw: dict[str, pd.DataFrame]) -> Prices:
     for s in (*FUNDS, SPY):
         if s not in raw:
             raise DataError(f"{s}: not read")
-        need = months[months >= LATE[s]] if s in LATE else months[-265:] if s == GOLD else months
-        d = raw[s].reindex(need)
-        if not np.isfinite(d.to_numpy(dtype=float)).all() or (d[["open", "close", "adj"]] <= 0).any(axis=None):
-            raise DataError(f"{s}: a month is missing or empty")
+        d = raw[s].reindex(months[months > BEGAN[s]] if s in BEGAN else months)
+        bad = ~np.isfinite(d.to_numpy(dtype=float)).all(axis=1) | (d[["open", "close", "adj"]] <= 0).any(axis=1)
+        if bad.any():
+            raise DataError(f"{s}: a month is missing or empty ({bad.sum()} in all, the first is {d.index[bad][0]})")
+        if s in BEGAN:
+            d = from_first_open(d)
         r = d.adj / d.adj.shift(1) - 1
         # Adjusted and raw prices must tell the same story: they may differ only by a whole-number split.
         ratio = ((1 + r) * d.close.shift(1) / (d.close + d["div"])).dropna()

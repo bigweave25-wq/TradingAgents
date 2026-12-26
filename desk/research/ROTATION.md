@@ -52,3 +52,11 @@ Drop it at the first of these. There is no second version with adjusted settings
 - It fails any of the four checks on history.
 - On paper, it is 10 points or more behind SPY at any month end from month 6 on.
 - On paper, it is behind SPY after 24 months.
+
+## Data note, added 2026-12-25
+
+Nothing above this line has changed. The first run stopped before giving any result, because the price service leaves
+out the part month in which a fund began: November 2004 for GLD, October 2015 for XLRE and June 2018 for XLC. Each of
+those funds is now measured from the first open of its first full month. For gold that is the moment the test buys it,
+so nothing is lost. For XLRE and XLC, the first 12-month return each is ranked on misses the overnight move into that
+first full month, and they join the ranking when the rule says.

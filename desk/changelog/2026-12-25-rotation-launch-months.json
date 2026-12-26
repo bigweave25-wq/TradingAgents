@@ -1,0 +1,6 @@
+{
+  "date": "2026-12-25",
+  "change": "changed",
+  "what": "Research only: the sector rotation history test no longer stops on the launch month of GLD, XLRE and XLC, which the price service leaves out. Each is measured from the first open of its first full month. The rules, window, pass mark and quit rule are unchanged, and the stop message now names the missing month.",
+  "why": "The first run stopped on XLRE without a verdict. GLD and XLC have the same gap and would have stopped it next."
+}
