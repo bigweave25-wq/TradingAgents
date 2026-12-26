@@ -1,8 +1,8 @@
 """Runs one research task and prints aggregates only. Research only: reads market data and SEC filings.
 
-RESEARCH_TASK is thirteenf, fundamentals, survivorship or gamma (the last reads Unusual Whales with
-UNUSUAL_WHALES_API_KEY). Settings come from RESEARCH_* environment variables;
-the Alpaca keys from ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY, the optional SEC contact from SEC_CONTACT_EMAIL.
+RESEARCH_TASK is thirteenf, fundamentals, survivorship, gamma (reads Unusual Whales with UNUSUAL_WHALES_API_KEY)
+or rotation (reads Alpha Vantage with ALPHAVANTAGE_API_KEY; its rules are fixed and take no setting). Settings
+come from RESEARCH_* environment variables; the Alpaca keys from ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY, the optional SEC contact from SEC_CONTACT_EMAIL.
 Nothing is written to disk: bars and filings live in memory for the run, and the log shows counts, averages and
 ranges only (no price, no date of a trade, no position).
 """
@@ -21,8 +21,12 @@ from intraday.alpaca import Client as AlpacaClient
 
 def main() -> str:
     task = os.environ.get("RESEARCH_TASK", "")
-    if task not in ("thirteenf", "fundamentals", "survivorship", "gamma"):
-        raise SystemExit("RESEARCH_TASK must be thirteenf, fundamentals, survivorship or gamma")
+    if task not in ("thirteenf", "fundamentals", "survivorship", "gamma", "rotation"):
+        raise SystemExit("RESEARCH_TASK must be thirteenf, fundamentals, survivorship, gamma or rotation")
+    if task == "rotation":
+        from . import rotation
+
+        return _report(task, rotation.run())
     if task == "gamma" and not os.environ.get("UNUSUAL_WHALES_API_KEY", "").strip():
         # Stop before any slow part: this task reads its history from Unusual Whales' API plan.
         raise SystemExit("::error::UNUSUAL_WHALES_API_KEY must be set as a repository secret for the gamma task.")

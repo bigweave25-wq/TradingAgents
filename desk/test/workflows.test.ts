@@ -657,9 +657,14 @@ test("market-research.yml: by hand only, read-only, the data keys in one step, n
     withSecrets[0]?.env?.UNUSUAL_WHALES_API_KEY,
     gh("inputs.task == 'gamma' && secrets.UNUSUAL_WHALES_API_KEY || ''"),
   );
+  // So does the desk's Alpha Vantage key, for the rotation task.
+  assert.equal(
+    withSecrets[0]?.env?.ALPHAVANTAGE_API_KEY,
+    gh("inputs.task == 'rotation' && secrets.ALPHAVANTAGE_API_KEY || ''"),
+  );
   assert.doesNotMatch(
     text,
-    /secrets\.(?!ALPACA_API_(KEY_ID|SECRET_KEY)\b|SEC_CONTACT_EMAIL\b|UNUSUAL_WHALES_API_KEY\b)[A-Z_]+/,
+    /secrets\.(?!ALPACA_API_(KEY_ID|SECRET_KEY)\b|SEC_CONTACT_EMAIL\b|(UNUSUAL_WHALES|ALPHAVANTAGE)_API_KEY\b)[A-Z_]+/,
     "no other secret",
   );
   assert.doesNotMatch(
